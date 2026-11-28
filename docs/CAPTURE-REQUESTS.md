@@ -266,6 +266,109 @@ Output (both config logs and node-a):
 
 ```
 
+### R4-3. Does a trunk send its default VLAN tagged?
+Unblocks: the VOSS default-VLAN reading (D20). The tool now reads the default
+VLAN of an `encapsulation dot1q` port as tagged (BOTH), unless
+`untag-port-default-vlan enable` is set. If that is wrong, a VOSS->FE move puts
+that VLAN on `c-vid` where it belongs on `untagged-traffic`, or the reverse.
+
+Needs no fabric and nothing from R4-1/R4-2: it works on fresh nodes too. Plain
+VLAN 50, two VPCS, one trunk between the nodes:
+
+```
+node-a 1/5  <--->  node-b 1/5      (trunk)
+node-a 1/6  <--->  VPCS-3
+node-b 1/6  <--->  VPCS-4
+```
+
+The test: node-a's trunk has **default VLAN 50**, node-b's trunk has default
+VLAN 1 and VLAN 50 **tagged**. If node-a sends VLAN 50 tagged, node-b puts it
+in VLAN 50 and the ping works. If node-a sends it untagged, node-b puts it in
+VLAN 1 and the ping fails.
+
+**1.** node-a:
+
+```
+enable
+configure terminal
+interface gigabitEthernet 1/5-1/6
+no auto-sense enable
+exit
+vlan create 50 name "test-50" type port-mstprstp 0
+interface gigabitEthernet 1/5
+encapsulation dot1q
+exit
+vlan members remove 1 1/6
+vlan members add 50 1/5-1/6
+interface gigabitEthernet 1/5
+default-vlan-id 50
+no shutdown
+exit
+interface gigabitEthernet 1/6
+default-vlan-id 50
+no shutdown
+exit
+end
+```
+
+node-b, the same **without** `default-vlan-id 50` on 1/5:
+
+```
+enable
+configure terminal
+interface gigabitEthernet 1/5-1/6
+no auto-sense enable
+exit
+vlan create 50 name "test-50" type port-mstprstp 0
+interface gigabitEthernet 1/5
+encapsulation dot1q
+exit
+vlan members remove 1 1/6
+vlan members add 50 1/5-1/6
+interface gigabitEthernet 1/5
+no shutdown
+exit
+interface gigabitEthernet 1/6
+default-vlan-id 50
+no shutdown
+exit
+end
+```
+
+VPCS-3: `ip 10.50.0.13/24` · VPCS-4: `ip 10.50.0.14/24` · on VPCS-3:
+`ping 10.50.0.14`. Then on **node-a** and **node-b**:
+
+```
+show interfaces gigabitEthernet vlan 1/5-1/6
+show vlan members 50
+```
+
+**2.** Turn on untagging of the default VLAN on node-a's trunk:
+
+```
+configure terminal
+interface gigabitEthernet 1/5
+untag-port-default-vlan enable
+exit
+end
+```
+
+On VPCS-3: `ping 10.50.0.14` again (expected now: fails). Then on **node-a**:
+
+```
+show interfaces gigabitEthernet vlan 1/5
+show running-config
+```
+
+Output (both config logs, both pings, the shows):
+
+```text
+
+```
+
+If a command is refused, paste the error and carry on; the refusal is an
+answer too. (`vlan members remove 1 1/6` may say 1/6 is not in VLAN 1; fine.)
+
 ---
 
 ## B — ERS / BOSS, from work (real gear)

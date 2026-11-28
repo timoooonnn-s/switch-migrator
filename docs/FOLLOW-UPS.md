@@ -56,14 +56,25 @@ The one generated combination not yet seen working: an LACP MLT carrying
 LACP MLTs up as VLAN trunks. It stays `[UNVERIFIED]` in the generated header
 until R4-2 shows it up.
 
-## 4. AixBOMS import
+## 4. The default VLAN of a VOSS trunk
+
+**Waits on:** lab R4-3.
+
+`voss_config._member_tagging` reads the default VLAN of an `encapsulation
+dot1q` port as BOTH (tagged out, untagged in) unless `untag-port-default-vlan
+enable` is set; that is the VOSS CLI reference, not a capture. If R4-3's first
+ping fails, the reading is wrong and flips back to UNTAGGED (one function, and
+its tests in `test_voss_config`). R4-3 also shows how the running-config prints
+`untag-port-default-vlan`, which the parser assumes.
+
+## 5. AixBOMS import
 
 **Waits on:** C3 (an export of one switch, CSV and Excel).
 
 Designed in council D5: classify values by shape, find our side of each row,
 reconcile against LLDP, and list unplaced rows instead of dropping them.
 
-## 5. Smaller
+## 6. Smaller
 
 * **`lacp smlt-sys-id`** in `--preflight`: an LACP SMLT needs the same value on
   both peers. Waits on C4.1 (is it ZTP's?) and a config that shows how it

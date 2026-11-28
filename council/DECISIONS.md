@@ -672,3 +672,7 @@ Behaviour changes to confirm: the ERS unknown-age rule above (it changes what
 the plan places - R7 is kept, the definition of 'uncertain' is narrower), and
 the VOSS default-VLAN reading (from the VOSS CLI reference; no capture shows
 `untag-port-default-vlan` either way).
+
+Confirmed 2026-11-28: the ERS unknown-age rule (user: "is okay"). The VOSS
+default-VLAN reading stays provisional until lab R4-3 (CAPTURE-REQUESTS)
+shows whether a dot1q trunk sends its default VLAN tagged.
