@@ -9,7 +9,7 @@ from switch_migrator import mlt_generate as G
 HEADERS = ["Port ID", "Type", "End device / neighbor", "NEW switch", "NEW port",
            "NEW MLT ID", "NEW MLT name", "NEW VLAN", "Old switch", "Old port",
            "MLT ID", "MLT name", "LACP", "MLT VLANs", "Port VLANs", "Port I-SIDs",
-           "Usage"]
+           "Usage", "Plan note"]
 
 
 def _sheet(tmp_path: Path, rows: list[dict]) -> CS.Sheet:
@@ -222,12 +222,14 @@ def test_the_emitted_block_matches_the_devices_own_syntax(tmp_path):
     ]))
     text = G.render(result, source="cabling.xlsx")
     assert 'mlt 35 enable name "MLT035.srv"' in text
-    assert "mlt 35 member 1/11,1/12" in text
-    assert "interface mlt 35" in text
-    assert "smlt" in text
-    assert "lacp enable key 35" in text
-    assert "flex-uni enable" in text
-    assert text.count("exit") == 1
+    # an LACP MLT: members join from the port side, after auto-sense is off
+    assert "mlt 35 member" not in text
+    assert "interface GigabitEthernet 1/11-1/12\nno auto-sense enable\nexit" in text
+    for port in ("1/11", "1/12"):
+        assert (f"interface GigabitEthernet {port}\nlacp key 35 aggregation enable\n"
+                f"lacp enable\nexit") in text
+    assert "interface mlt 35\nsmlt\nlacp enable key 35\nflex-uni enable\nexit" in text
+    assert text.rstrip().endswith("lacp enable")         # on globally, last
     # the context a human needs to check it against reality
     assert "carried VLAN(s): 695" in text
     assert "I-SID(s): 2500695" in text
@@ -279,3 +281,46 @@ def test_members_are_ordered_numerically_not_alphabetically(tmp_path):
     result = G.plan(_sheet(tmp_path, [
         _member("1/1", "1/2"), _member("1/2", "1/10"), _member("1/3", "1/1")]))
     assert result.plans[0].members == ["1/1", "1/2", "1/10"]
+
+
+def test_on_a_planned_sheet_a_blank_new_mlt_id_means_a_plain_port(tmp_path):
+    """--plan turns a one-link MLT into a plain port and leaves NEW MLT ID
+    blank. Regrouping by the old MLT id brought back an MLT that the
+    per-switch config from the same plan does not have."""
+    result = G.plan(_sheet(tmp_path, [
+        _member("1/1", "1/24", **{"Plan note": "single-homed; was MLT 35 with "
+                                               "one link - planned as a plain port"}),
+        _member("1/5", "1/1", **{"MLT ID": "36", "NEW MLT ID": "401",
+                                 "Plan note": "dual-homed (MLT 36 on gx-01)"}),
+    ]))
+    assert [p.mlt_id for p in result.plans] == [401]
+
+
+def test_without_a_plan_the_old_mlt_still_groups_its_links(tmp_path):
+    result = G.plan(_sheet(tmp_path, [_member("1/1", "1/11"), _member("1/2", "1/12")]))
+    assert [p.mlt_id for p in result.plans] == [35]
+
+
+def test_a_static_mlt_keeps_its_member_line_and_tagging_is_global(tmp_path):
+    """Without LACP the members are named on the MLT; a tagged MLT says so at
+    the global level - inside `interface mlt` 9.4 calls it invalid input."""
+    result = G.plan(_sheet(tmp_path, [
+        _member("1/1", "1/11", LACP="no", **{"Port VLANs": "695"}),
+        _member("1/2", "1/12", LACP="no", **{"Port VLANs": "695"}),
+    ]))
+    for p in result.plans:
+        p.tagged = True
+    text = G.render(result)
+    assert "mlt 35 member 1/11,1/12" in text
+    assert "mlt 35 encapsulation dot1q" in text
+    assert "lacp" not in text.split("MLT INTERFACE CONFIGURATION")[1]
+
+
+def test_an_old_id_a_voss_switch_cannot_take_is_named(tmp_path):
+    """An ERS LACP bundle with no MLT behind it carries an id above any real
+    one (1030); carried over it would be `mlt 1030` on a VOSS switch."""
+    result = G.plan(_sheet(tmp_path, [
+        _member("7", "1/11", **{"MLT ID": "1030", "MLT name": "lacp key 30"}),
+        _member("8", "1/12", **{"MLT ID": "1030", "MLT name": "lacp key 30"}),
+    ]))
+    assert any("set a NEW MLT ID" in p for p in result.plans[0].problems)

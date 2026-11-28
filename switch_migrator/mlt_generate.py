@@ -38,9 +38,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from switch_migrator import usage
+from switch_migrator import standard, usage
 from switch_migrator.cabling_sheet import CablingRow, Sheet
-from switch_migrator.parsers.common import port_sort_key
+from switch_migrator.parsers.common import SLOT_PORT_PARTS, port_sort_key
 
 # the far end of an SMLT is a vIST pair: two neighbours
 SMLT_PAIR = 2
@@ -63,6 +63,22 @@ class MltPlan:
     vlans: list[int] = field(default_factory=list)
     isids: list[int] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    tagged: bool = False            # carries c-vids: 'mlt N encapsulation dot1q'
+
+
+@dataclass
+class MltSections:
+    """The parts of the MLT config for one switch, in paste order.
+
+    `ports_first` turns auto-sense off on every member port: a factory-default
+    Fabric Engine has it on everywhere and refuses `mlt N member` on such a
+    port ("Manual configuration not allowed on Auto-Sense port" - 9.4 lab).
+    `ports_last` holds the LACP member lines, which go on the port, after the
+    MLT exists."""
+    ports_first: list[str] = field(default_factory=list)
+    definitions: list[str] = field(default_factory=list)
+    interfaces: list[str] = field(default_factory=list)
+    ports_last: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -97,18 +113,21 @@ class _GroupKey(NamedTuple):
         return str(("old", self.switch, self.old_switch, self.mlt_id))
 
 
-def _group(rows: list[CablingRow]) -> dict[_GroupKey, list[CablingRow]]:
+def _group(rows: list[CablingRow], planned: bool) -> dict[_GroupKey, list[CablingRow]]:
     """Group migrated links into the aggregations they will form.
 
     The planner's NEW MLT ID wins when they set one - that is the whole point
     of the column, and it is how two old MLTs get consolidated onto one new
-    one. Otherwise links stay grouped by the old MLT they came from.
+    one. Otherwise links stay grouped by the old MLT they came from - unless
+    the sheet came from --plan, where a blank NEW MLT ID is the plan's own
+    decision (a plain port), and regrouping by the old id produced an MLT
+    the per-switch config from the same plan does not have.
     """
     groups: dict[_GroupKey, list[CablingRow]] = {}
     for row in rows:
         if row.new_mlt_id is not None:
             key = _GroupKey(row.new_switch, row.new_mlt_id, "")
-        elif row.mlt_id is not None:
+        elif row.mlt_id is not None and not planned:
             key = _GroupKey(row.new_switch, row.mlt_id, row.old_switch)
         else:
             continue                    # a plain access port is not an MLT
@@ -148,7 +167,8 @@ def plan(sheet: Sheet, smlt: bool = True, lacp: bool | None = None,
             "those in as the links are re-patched, then run this again")
         return result
 
-    for key, members in sorted(_group(rows).items(), key=lambda kv: kv[0].order):
+    for key, members in sorted(_group(rows, sheet.planned).items(),
+                               key=lambda kv: kv[0].order):
         switch, mlt_id = key.switch, key.mlt_id
         first = members[0]
         id_source = "sheet" if key.from_sheet else f"carried over from {first.old_switch}"
@@ -167,6 +187,8 @@ def plan(sheet: Sheet, smlt: bool = True, lacp: bool | None = None,
             vlans=sorted({v for r in members for v in r.expected_vlans}),
             isids=sorted({i for r in members
                           for i in (r.port_isids or r.mlt_isids)}),
+            tagged=any(r.tagging.strip().lower() in ("tagged", "mixed")
+                       for r in members),
         )
         if p.lacp is None:
             p.problems.append(
@@ -177,6 +199,14 @@ def plan(sheet: Sheet, smlt: bool = True, lacp: bool | None = None,
             p.problems.append(
                 "the old member links disagree on LACP (some yes, some no) - "
                 "LACP is emitted; check the far end")
+        if not 1 <= mlt_id <= standard.MLT_ID_MAX:
+            # an ERS aggregation `show mlt` does not list (an LACP-only key,
+            # an SLT) carries an id of its own above any real one
+            p.problems.append(
+                f"MLT id {mlt_id} does not exist on a VOSS switch (1-"
+                f"{standard.MLT_ID_MAX}) - it names an aggregation the old switch "
+                f"had no MLT for ({p.old_mlt or p.name}); set a NEW MLT ID in the "
+                f"sheet")
         not_yet = _members_not_recorded(sheet.rows, members)
         if not_yet:
             p.problems.append(
@@ -318,42 +348,97 @@ _HEADER = """\
 """
 
 
-def render_sections(plans: list[MltPlan],
-                    interface_extra: dict[int, list[str]] | None = None
-                    ) -> tuple[list[str], list[str]]:
-    """The two sections a VOSS box prints for its MLTs, for one switch:
-    (MLT CONFIGURATION lines, MLT INTERFACE CONFIGURATION lines). Shared by
-    --generate-mlt and the per-new-switch config; `interface_extra` adds lines
-    to an MLT's interface block (by MLT id)."""
-    definitions: list[str] = []
-    interfaces: list[str] = []
+# LACP on globally. A fresh 9.4 switch has it off and no port runs LACP
+# without it (lab); the lab builds set it last, after every LACP port.
+LACP_ON = ["lacp enable"]
+
+
+def _runs(ports: list[str]) -> list[str]:
+    """'1/1', '1/2', '1/3', '1/7' -> '1/1-1/3', '1/7': consecutive ports of one
+    slot as a range, the form a 9.4 switch takes after `interface
+    gigabitEthernet`. Anything else (a channelized 1/17/1) stays on its own."""
+    out: list[str] = []
+    start = prev = None
+    for port in sorted(set(ports), key=port_sort_key):
+        parts = port.split("/")
+        simple = len(parts) == SLOT_PORT_PARTS and all(p.isdigit() for p in parts)
+        if simple and prev is not None and parts[0] == prev.split("/")[0] \
+                and int(parts[1]) == int(prev.split("/")[1]) + 1:
+            prev = port
+            continue
+        if start is not None:
+            out.append(start if start == prev else f"{start}-{prev}")
+        start = prev = port if simple else None
+        if not simple:
+            out.append(port)
+    if start is not None:
+        out.append(start if start == prev else f"{start}-{prev}")
+    return out
+
+
+def auto_sense_off(ports: list[str]) -> list[str]:
+    """`no auto-sense enable` on every port the config touches - a safety net.
+
+    The data centre runs with auto-sense off (it is used during ZTP only, and
+    switched off right after), and on a port where it is off the line is
+    silently accepted (9.4 lab, round 3). But a port where it was left on
+    refuses to become an MLT member ("Manual configuration not allowed on
+    Auto-Sense port"), so one forgotten port would cost a refused line on the
+    night. Ranges keep it to a block per run of ports."""
+    out: list[str] = []
+    for run in _runs(ports):
+        out += [f"interface GigabitEthernet {run}", "no auto-sense enable", "exit"]
+    return out
+
+
+def _about(p: MltPlan) -> list[str]:
+    """The comment lines above one MLT: where it came from, what it carries,
+    what is wrong with it."""
+    out = [f"# MLT {p.mlt_id} \"{p.name}\" - id/name {p.id_source}"]
+    if p.old_mlt:
+        out.append(f"#   was: {p.old_mlt}")
+    if p.neighbors:
+        out.append(f"#   far end: {', '.join(p.neighbors)}")
+    if p.vlans:
+        out.append(f"#   carried VLAN(s): {','.join(map(str, p.vlans))}"
+                   + (f"  I-SID(s): {','.join(map(str, p.isids))}" if p.isids else ""))
+    return out + [f"# [!] {problem}" for problem in p.problems]
+
+
+def render_sections(plans: list[MltPlan]) -> MltSections:
+    """The sections a VOSS box prints for its MLTs, for one switch.
+
+    A static MLT gets `mlt N member`. An LACP MLT does not: its members join
+    from the port side (`lacp key N aggregation enable`, `lacp enable`), the
+    form a 9.4 switch accepted. Tagging is `mlt N encapsulation dot1q` at the
+    global level - the form the switch prints; inside `interface mlt` it is
+    invalid input. Shared by --generate-mlt and the per-new-switch config."""
+    sec = MltSections(ports_first=auto_sense_off([m for p in plans for m in p.members]))
     for p in plans:
-        definitions.append("")
-        definitions.append(f"# MLT {p.mlt_id} \"{p.name}\" - id/name {p.id_source}")
-        if p.old_mlt:
-            definitions.append(f"#   was: {p.old_mlt}")
-        if p.neighbors:
-            definitions.append(f"#   far end: {', '.join(p.neighbors)}")
-        if p.vlans:
-            definitions.append(f"#   carried VLAN(s): {','.join(map(str, p.vlans))}"
-                               + (f"  I-SID(s): {','.join(map(str, p.isids))}"
-                                  if p.isids else ""))
-        for problem in p.problems:
-            definitions.append(f"# [!] {problem}")
-        definitions.append(f"mlt {p.mlt_id} enable name \"{p.name}\"")
-        definitions.append(f"mlt {p.mlt_id} member {','.join(p.members)}")
-    for p in plans:
-        interfaces.append("")
-        interfaces.append(f"interface mlt {p.mlt_id}")
-        if p.smlt:
-            interfaces.append("smlt")
+        sec.definitions += ["", *_about(p), f"mlt {p.mlt_id} enable name \"{p.name}\""]
         if p.lacp:
-            interfaces.append(f"lacp enable key {p.mlt_id}")
+            sec.definitions.append(f"# members join from the port side (LACP key "
+                                   f"{p.mlt_id}): {','.join(p.members)}")
+        else:
+            sec.definitions.append(f"mlt {p.mlt_id} member {','.join(p.members)}")
+        if p.tagged:
+            sec.definitions.append(f"mlt {p.mlt_id} encapsulation dot1q")
+    for p in plans:
+        sec.interfaces.append("")
+        sec.interfaces.append(f"interface mlt {p.mlt_id}")
+        if p.smlt:
+            sec.interfaces.append("smlt")
+        if p.lacp:
+            sec.interfaces.append(f"lacp enable key {p.mlt_id}")
         if p.flex_uni:
-            interfaces.append("flex-uni enable")
-        interfaces += (interface_extra or {}).get(p.mlt_id, [])
-        interfaces.append("exit")
-    return definitions, interfaces
+            sec.interfaces.append("flex-uni enable")
+        sec.interfaces.append("exit")
+        if p.lacp:
+            for port in p.members:
+                sec.ports_last += [f"interface GigabitEthernet {port}",
+                                   f"lacp key {p.mlt_id} aggregation enable",
+                                   "lacp enable", "exit"]
+    return sec
 
 
 def render(result: MltGenerateResult, source: str = "") -> str:
@@ -367,10 +452,18 @@ def render(result: MltGenerateResult, source: str = "") -> str:
         return "\n".join(out) + "\n"
 
     for switch, plans in sorted(result.by_switch.items()):
-        definitions, interfaces = render_sections(plans)
+        sec = render_sections(plans)
         out.append(f"\n#\n# ===== {switch} =====\n#")
-        out.append("#\n# MLT CONFIGURATION\n#")
-        out += definitions
+        out.append("#\n# PORTS: AUTO-SENSE OFF - a safety net; a port left in "
+                   "auto-sense refuses MLT members\n#")
+        out += sec.ports_first
+        out.append("\n#\n# MLT CONFIGURATION\n#")
+        out += sec.definitions
         out.append("\n#\n# MLT INTERFACE CONFIGURATION\n#")
-        out += interfaces
+        out += sec.interfaces
+        if sec.ports_last:
+            out.append("\n#\n# LACP MEMBER PORTS\n#")
+            out += sec.ports_last
+            out.append("\n#\n# LACP CONFIGURATION - on globally, last\n#")
+            out += LACP_ON
     return "\n".join(out).rstrip() + "\n"

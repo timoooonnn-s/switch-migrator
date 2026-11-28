@@ -107,4 +107,22 @@ def test_a_missing_file_is_skipped_rather_than_fatal(tmp_path):
 def test_the_config_directory_gets_a_blurb_like_every_other_entry(tmp_path):
     _, bundle = _bundle(tmp_path)
     page = (bundle / "index.html").read_text()
-    assert "Per-device configuration" in page
+    assert "the config for each NEW switch from the plan" in page
+
+
+def test_the_checks_around_the_change_get_their_blurbs(tmp_path):
+    """The menu writes these workbooks; copied in without a word they are the
+    files a reviewer cannot place."""
+    out = tmp_path / "out"
+    out.mkdir()
+    files = []
+    for name in ("preflight-1.xlsx", "config-check-1.xlsx",
+                 "changes-since-plan-1.xlsx", "verification-1.xlsx"):
+        (out / name).write_text("x")
+        files.append(out / name)
+    bundle = handover.build(out, handover.Contents(files, _tables(), _audits(),
+                                                   stamp="20260101-000000"))
+    page = (bundle / "index.html").read_text()
+    for blurb in ("Before the paste", "After the paste", "changed on the old switches",
+                  "every re-patched link"):
+        assert blurb in page

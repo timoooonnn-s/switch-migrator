@@ -1,0 +1,4 @@
+IST enabled: TRUE
+IST VLAN: 4000
+IST Peer-IP: 10.1.2.2
+Session Status: Up

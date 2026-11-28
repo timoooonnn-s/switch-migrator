@@ -57,6 +57,8 @@ class PortVerdict:
     neighbor_found: str = ""
     vlans_expected: list[int] = field(default_factory=list)
     vlans_found: list[int] = field(default_factory=list)
+    isids_expected: list[int] = field(default_factory=list)
+    isids_found: list[int] = field(default_factory=list)
     mlt_expected: int | None = None
     mlt_found: int | None = None
 
@@ -108,16 +110,21 @@ def _same_neighbor(expected: str, found: str) -> bool:
 
 
 def _verify_row(row: CablingRow, audit: SwitchAudit | None,
-                ports: dict[str, PortState]) -> PortVerdict:
-    """The verdict ladder for one link, strongest evidence first."""
+                ports: dict[str, PortState], planned: bool = False) -> PortVerdict:
+    """The verdict ladder for one link, strongest evidence first.
+
+    On a sheet from --plan only the NEW MLT ID says which MLT a port joins:
+    the plan turns a one-link MLT into a plain port, and expecting the old MLT
+    id there warned on every such port."""
     v = PortVerdict(uid=row.uid, old_switch=row.old_switch,
                     old_port=row.old_port, new_switch=row.new_switch,
                     new_port=row.new_port, result=FAIL,
                     neighbor_expected=row.neighbor,
                     vlans_expected=row.expected_vlans,
+                    isids_expected=row.port_isids or row.mlt_isids,
                     macs_expected=len(row.macs),
                     mlt_expected=row.new_mlt_id if row.new_mlt_id is not None
-                    else row.mlt_id)
+                    or planned else row.mlt_id)
 
     if audit is None:
         v.reasons.append(f"'{row.new_switch}' was not collected - add it to "
@@ -139,6 +146,11 @@ def _verify_row(row: CablingRow, audit: SwitchAudit | None,
     v.link = "up" if port.oper_up else ("down" if port.oper_up is False else "?")
     v.neighbor_found = port.lldp_neighbor or port.lldp_neighbor_ip or ""
     v.vlans_found = list(port.vlans)
+    # a member port carries its MLT's services too; the per-port I-SID table
+    # does not list MLT endpoints (`c-vid ... mlt N`)
+    mlt = next((m for m in audit.mlts if m.mlt_id == port.mlt_id), None) \
+        if port.mlt_id is not None else None
+    v.isids_found = sorted(set(port.isids) | set(mlt.isids if mlt else []))
     v.mlt_found = port.mlt_id
     found_macs = _norm_macs(port.macs)
     overlap = _norm_macs(row.macs) & found_macs
@@ -201,6 +213,21 @@ def _check_neighbor(row: CablingRow, v: PortVerdict, notes: list[str]) -> None:
 
 
 def _check_vlans(row: CablingRow, v: PortVerdict, notes: list[str]) -> None:
+    """Does the new port carry the old port's services?
+
+    On a flex-UNI port the I-SID is the service and the VLAN number only
+    survives for tagged traffic: the old untagged VLAN arrives as
+    `untagged-traffic` with no VLAN at all. So when the sheet knows the old
+    port's I-SIDs and the new port has every one of them, the services moved -
+    comparing VLAN numbers alone warned on every port with a native VLAN. A
+    NEW VLAN set by the planner is a VLAN decision and is checked as one.
+    """
+    expected_isids = set(v.isids_expected)
+    if row.new_vlan is None and expected_isids \
+            and expected_isids <= set(v.isids_found):
+        notes.append(f"every expected I-SID is on the new port "
+                     f"({','.join(map(str, sorted(expected_isids)))})")
+        return
     expected_vlans = set(row.expected_vlans)
     if expected_vlans:
         missing = sorted(expected_vlans - set(v.vlans_found))
@@ -250,7 +277,7 @@ def verify(sheet: Sheet, audits: list[SwitchAudit]) -> VerifyReport:
             continue
         report.verdicts.append(_verify_row(
             row, by_name.get(row.new_switch),
-            ports_by_name.get(row.new_switch, {})))
+            ports_by_name.get(row.new_switch, {}), sheet.planned))
 
     report.verdicts.sort(key=lambda v: (_RANK[v.result], v.new_switch, v.uid))
     report.problems += [f"sheet row {r.row_number}: {p}"

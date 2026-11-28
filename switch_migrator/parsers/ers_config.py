@@ -57,10 +57,30 @@ class ErsMlt:
 
 
 @dataclass
+class ErsLacp:
+    """A port's LACP settings, as far as the config states them."""
+    key: int | None = None
+    mode: str = ""                # active / passive / off
+    aggregation: bool = False     # `lacp aggregation ... enable`
+
+
+@dataclass
 class ErsModel:
     vlans: dict[int, ErsVlan] = field(default_factory=dict)
     ports: dict[str, ErsPort] = field(default_factory=dict)
     mlts: list[ErsMlt] = field(default_factory=list)
+    # aggregation beyond the MLT table: the IST, SMLT ids, single-port SMLTs
+    # and LACP. DOC-DERIVED: the syntax is Nortel's SMLT guide (NN48500-518
+    # v3.8, ERS 5520) and Extreme KB 000118263 (ERS 4900/5900) - no captured
+    # ERS config has shown these lines yet (docs/CAPTURE-REQUESTS.md, B1)
+    ist_mlt: int | None = None
+    ist_peer: str = ""
+    ist_vlan: int | None = None
+    smlt: dict[int, int] = field(default_factory=dict)          # MLT id -> SMLT id
+    slt: dict[str, int] = field(default_factory=dict)           # port -> SLT id
+    lacp: dict[str, ErsLacp] = field(default_factory=dict)      # port -> LACP
+    lacp_key_mlt: dict[int, int] = field(default_factory=dict)  # key -> MLT id
+    context: str = ""             # the `interface ...` block a line sits in
 
     def port(self, p: str) -> ErsPort:
         return self.ports.setdefault(p, ErsPort(port=p))
@@ -78,6 +98,12 @@ def parse_ers_config(text: str) -> ErsModel:
     for raw in text.splitlines():
         s = raw.strip()
         if not s or s.startswith("!"):
+            continue
+        if s.lower().startswith("interface "):
+            m.context = s
+            continue
+        if s.lower() == "exit":
+            m.context = ""
             continue
         # the first rule whose pattern matches AND that takes the line wins
         for pattern, apply in _LINE_RULES:
@@ -150,6 +176,91 @@ def _mlt(m: ErsModel, mm: re.Match[str]) -> bool:
     return True
 
 
+_MLT_CONTEXT = re.compile(r"interface mlt (\d+)$", re.IGNORECASE)
+_PORT_CONTEXT = re.compile(r"interface (?:fastEthernet|gigabitEthernet|Ethernet)\s+(\S+)$",
+                           re.IGNORECASE)
+
+
+def _context_mlt(m: ErsModel) -> int | None:
+    found = _MLT_CONTEXT.match(m.context)
+    return int(found.group(1)) if found else None
+
+
+def _context_ports(m: ErsModel) -> list[str]:
+    """The ports of an `interface fastEthernet 1/5-6` block; none for ALL."""
+    found = _PORT_CONTEXT.match(m.context)
+    if not found or found.group(1).upper() == "ALL":
+        return []
+    return expand_port_list(found.group(1))
+
+
+def _ist(m: ErsModel, mm: re.Match[str]) -> bool:
+    """`ist enable peer-ip 10.1.2.2 vlan 2` (5520) or `ist peer-ip ... vlan ...`
+    inside `interface mlt N`."""
+    mlt = _context_mlt(m)
+    if mlt is None:
+        return False
+    m.ist_mlt, m.ist_peer, m.ist_vlan = mlt, mm.group(1), int(mm.group(2))
+    return True
+
+
+def _ist_enable(m: ErsModel, mm: re.Match[str]) -> bool:
+    mlt = _context_mlt(m)
+    if mlt is None:
+        return False
+    m.ist_mlt = mlt
+    return True
+
+
+def _smlt(m: ErsModel, mm: re.Match[str]) -> bool:
+    """`smlt 2` inside `interface mlt N`: MLT N is one leg of SMLT 2."""
+    mlt = _context_mlt(m)
+    if mlt is None:
+        return False
+    m.smlt[mlt] = int(mm.group(1))
+    return True
+
+
+def _slt(m: ErsModel, mm: re.Match[str]) -> bool:
+    """`smlt port 11 33`: port 11 is single-port SMLT 33."""
+    for p in expand_port_list(mm.group(1)):
+        m.slt[p] = int(mm.group(2))
+    return True
+
+
+def _lacp_key_mlt(m: ErsModel, mm: re.Match[str]) -> bool:
+    """`lacp key 20 mlt-id 2`: LACP key 20 forms MLT 2."""
+    m.lacp_key_mlt[int(mm.group(1))] = int(mm.group(2))
+    return True
+
+
+def _lacp_ports(m: ErsModel, spec: str | None) -> list[str]:
+    return expand_port_list(spec) if spec else _context_ports(m)
+
+
+def _lacp_key(m: ErsModel, mm: re.Match[str]) -> bool:
+    """`lacp key port 1/49-50 20` (under `interface Ethernet ALL`) or
+    `lacp key 13` inside `interface fastEthernet 33-34`."""
+    ports = _lacp_ports(m, mm.group(1))
+    for p in ports:
+        m.lacp.setdefault(p, ErsLacp()).key = int(mm.group(2))
+    return bool(ports)
+
+
+def _lacp_mode(m: ErsModel, mm: re.Match[str]) -> bool:
+    ports = _lacp_ports(m, mm.group(1))
+    for p in ports:
+        m.lacp.setdefault(p, ErsLacp()).mode = mm.group(2).lower()
+    return bool(ports)
+
+
+def _lacp_aggregation(m: ErsModel, mm: re.Match[str]) -> bool:
+    ports = _lacp_ports(m, mm.group(1))
+    for p in ports:
+        m.lacp.setdefault(p, ErsLacp()).aggregation = mm.group(2).lower() == "enable"
+    return bool(ports)
+
+
 # port ids are flat on a standalone ('5') and unit-qualified on a stack
 # ('1/5') - both forms appear in the same commands
 _LINE_RULES: tuple[tuple[re.Pattern[str], Callable[[ErsModel, re.Match[str]], bool]], ...] = (
@@ -162,6 +273,17 @@ _LINE_RULES: tuple[tuple[re.Pattern[str], Callable[[ErsModel, re.Match[str]], bo
     (re.compile(r"shutdown port\s+(\S+)"), _port_shutdown),
     # 'mlt 1 name "x" enable member 49-50'
     (re.compile(r"mlt\s+(\d+)\b(.*)"), _mlt),
+    # aggregation beyond the MLT table (doc-derived, see ErsModel)
+    (re.compile(r"ist (?:enable )?peer-ip (\S+) vlan (\d+)", re.IGNORECASE), _ist),
+    (re.compile(r"ist enable$", re.IGNORECASE), _ist_enable),
+    (re.compile(r"smlt port (\S+) (\d+)$", re.IGNORECASE), _slt),
+    (re.compile(r"smlt (\d+)$", re.IGNORECASE), _smlt),
+    (re.compile(r"lacp key (\d+) mlt-id (\d+)", re.IGNORECASE), _lacp_key_mlt),
+    (re.compile(r"lacp key(?: port (\S+))? (\d+)$", re.IGNORECASE), _lacp_key),
+    (re.compile(r"lacp mode(?: port (\S+))? (active|passive|off)$", re.IGNORECASE),
+     _lacp_mode),
+    (re.compile(r"lacp aggregation(?: port (\S+))? (enable|disable)$", re.IGNORECASE),
+     _lacp_aggregation),
 )
 
 

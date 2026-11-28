@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import fnmatch
 import logging
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 from switch_migrator.config import Config, SwitchTarget
 from switch_migrator.connection import CommandError, CommandSource
 from switch_migrator.models import (
+    IstState,
     LldpNeighbor,
     MltState,
     Platform,
@@ -26,6 +28,7 @@ from switch_migrator.parsers.common import (
     parse_lldp_neighbors,
     parse_lldp_neighbors_summary,
     parse_mac_table,
+    port_sort_key,
 )
 from switch_migrator.usage import (
     classify_audit,
@@ -53,15 +56,18 @@ class Reads:
     config: bool = False        # `show running-config`: the only tagging source
     macs: bool = False          # MAC tables, optics, counters, uptime
     keep_config: bool = True    # keep the config text; False drops it once read
+    auto_sense: bool = False    # VOSS port auto-sense state (new switches only)
 
     @staticmethod
     def for_run(*, extract_config: bool = False, migration_sheets: bool = False,
-                verify: bool = False) -> Reads:
+                verify: bool = False, check_config: bool = False) -> Reads:
         """The usual derivation: the sheets need the running-config for
         tagging, the sheets and the verification need the MACs, and only the
-        config extract keeps the config's text."""
-        return Reads(config=extract_config or migration_sheets,
-                     macs=migration_sheets or verify, keep_config=extract_config)
+        config extract and the config check keep the config's text."""
+        return Reads(config=extract_config or migration_sheets or check_config,
+                     macs=migration_sheets or verify,
+                     keep_config=extract_config or check_config,
+                     auto_sense=check_config)
 
 
 # the default: the always-needed reads only
@@ -70,10 +76,36 @@ NO_EXTRA_READS = Reads()
 
 def collect_switch(target: SwitchTarget, runner: CommandSource, cfg: Config,
                    reads: Reads = NO_EXTRA_READS) -> SwitchAudit:
+    """Everything one switch is read for.
+
+    A crash part-way keeps what was read before it, with the crash as an error
+    of this switch - it was reachable, and its ports and VLANs are still worth
+    having. The config text is dropped either way when it was not asked to be
+    kept: a partial audit goes into a snapshot like any other."""
     audit = SwitchAudit(name=target.name, host=target.host,
                         platform=target.platform, reachable=True)
     # session-setup problems (e.g. paging disable rejected) must be visible
     audit.warnings.extend(getattr(runner, "setup_warnings", []))
+    try:
+        _read_switch(audit, target, runner, cfg, reads)
+    except Exception as exc:  # broad on purpose: keep what was read
+        audit.errors.append(f"collection stopped part-way ({exc.__class__.__name__}: "
+                            f"{exc}) - what was read before it is kept, and is "
+                            f"incomplete")
+        log.exception("[%s] collection stopped part-way", target.name)
+    finally:
+        if not reads.keep_config:
+            # The config was read for the tagging it carries, which is now in
+            # the bindings. The text itself holds RADIUS keys, SNMP users and
+            # the SPB identity, and it would otherwise travel on into the
+            # snapshot - a file meant to be handed to a colleague. Only
+            # --extract-config and the config checks keep the original.
+            audit.running_config = ""
+    return audit
+
+
+def _read_switch(audit: SwitchAudit, target: SwitchTarget, runner: CommandSource,
+                 cfg: Config, reads: Reads) -> None:
     if target.platform is Platform.VOSS:
         _collect_voss(audit, runner)
     else:
@@ -84,12 +116,19 @@ def collect_switch(target: SwitchTarget, runner: CommandSource, cfg: Config,
     if reads.config:
         out = _run(audit, runner, "show running-config", required=False, absent_ok=True)
         audit.running_config = out or ""
+        if out:
+            _complete_vlan_names(audit, out)
         if not out:
             # absent_ok keeps this out of the warnings, but it is exactly the
             # invisibility the coverage sheet exists to end: without the config
             # the tagging columns are empty, and nothing else would say why
             audit.record_source("running-config", False,
                                 "the device returned no running-config")
+    if reads.auto_sense and target.platform is Platform.VOSS:
+        # 8.x has no auto-sense: its absence is version variance, not a finding
+        out = _run(audit, runner, "show interfaces gigabitEthernet auto-sense",
+                   required=False, absent_ok=True)
+        audit.auto_sense = voss_parsers.parse_port_auto_sense(out) if out else {}
     # Who this box is and what it runs. One read-only command on every run,
     # not only the ones that pull MACs: a report is read months later, and
     # which release printed the tables behind it is part of what it rests on.
@@ -98,17 +137,9 @@ def collect_switch(target: SwitchTarget, runner: CommandSource, cfg: Config,
     # rebooted an hour ago).
     _read_identity(audit, runner)
     _enrich(audit, runner, cfg, pull_macs=reads.macs)
-    if not reads.keep_config:
-        # The config was read for the tagging it carries, which is now in the
-        # bindings. The text itself holds RADIUS keys, SNMP users and the SPB
-        # identity, and it would otherwise travel on into the snapshot - a file
-        # meant to be handed to a colleague. Only --extract-config, which
-        # exists to produce a neutralized version of it, keeps the original.
-        audit.running_config = ""
     if reads.macs:
         classify_audit(audit, unused_after_days=cfg.unused_after_days,
                        uptime_days=audit.uptime_days)
-    return audit
 
 
 def _read_identity(audit: SwitchAudit, runner: CommandSource) -> None:
@@ -251,7 +282,8 @@ def _read_voss_vlans(audit: SwitchAudit, runner: CommandSource) -> None:
     for vlan in audit.vlans:
         # the VLAN's own name; if 'show vlan basic' didn't cover it, fall back
         # to the I-SID name so the name column is never needlessly blank
-        vlan.name = vlan.name or names.get(vlan.vlan_id, "") or vlan.isid_name
+        vlan.name = (full_vlan_name(vlan.name, names.get(vlan.vlan_id, ""))
+                     or vlan.isid_name)
     # configured port membership per VLAN (for the inventory report); optional
     # and quiet - not every release has it and it is never load-bearing
     out = _run(audit, runner, "show vlan members", required=False, absent_ok=True)
@@ -259,6 +291,40 @@ def _read_voss_vlans(audit: SwitchAudit, runner: CommandSource) -> None:
         members = voss_parsers.parse_vlan_members(out)
         for vlan in audit.vlans:
             vlan.members = members.get(vlan.vlan_id, vlan.members)
+
+
+_VLAN_CREATE_NAME = re.compile(r'^\s*vlan create (\d+) name "([^"]*)"', re.MULTILINE)
+
+
+def _complete_vlan_names(audit: SwitchAudit, running_config: str) -> None:
+    """Whole VLAN names from the running-config, for the ones a table cut.
+
+    9.4 cuts a VLAN name with '~' in both tables that print it: `show vlan
+    i-sid` at 31 characters, `show vlan basic` at 15 (lab). Only the config
+    holds it whole, and it is read anyway whenever the sheets or a config
+    output are made."""
+    if audit.platform is not Platform.VOSS:
+        return
+    whole = {int(m.group(1)): m.group(2)
+             for m in _VLAN_CREATE_NAME.finditer(running_config)}
+    for vlan in audit.vlans:
+        if vlan.name.endswith("~") and whole.get(vlan.vlan_id, "").startswith(
+                vlan.name[:-1]):
+            vlan.name = whole[vlan.vlan_id]
+
+
+def full_vlan_name(from_isid_table: str, from_basic: str) -> str:
+    """The VLAN's name, whole where possible.
+
+    9.x `show vlan i-sid` cuts a long VLAN name at its column and marks it with
+    '~' ('dc1-servers-production-backend-~', 9.4 lab). `show vlan basic` may
+    carry it whole: it is taken when it continues the cut name, and the cut
+    one, '~' and all, otherwise - a visible cut beats a silent guess."""
+    if not from_isid_table:
+        return from_basic
+    if from_isid_table.endswith("~") and from_basic.startswith(from_isid_table[:-1]):
+        return from_basic
+    return from_isid_table
 
 
 def _merge_port_isids(audit: SwitchAudit,
@@ -316,12 +382,32 @@ def _collect_fdb(audit: SwitchAudit, runner: CommandSource
                    required=False, absent_ok=True)
         return parse_mac_table(out) if out else {}
 
+    table = _collect_vlan_fdb(audit, runner)
+    # flex-UNI MACs are in the I-SID FDB, not the VLAN FDB (decision 0007), and
+    # every port the new-switch config writes is flex-UNI: without this read a
+    # verification on the new switches found no MAC on any of them
+    out = _run(audit, runner, "show i-sid mac-address-entry", required=False,
+               absent_ok=True)
+    for key, entries in (voss_parsers.parse_isid_mac_table(out) if out else {}).items():
+        known = {mac for mac, _ in table.get(key, [])}
+        table.setdefault(key, []).extend(e for e in entries if e[0] not in known)
+    return table
+
+
+def _collect_vlan_fdb(audit: SwitchAudit, runner: CommandSource
+                      ) -> dict[str, list[tuple[str, int | None]]]:
+    """The VLAN FDB of a VOSS switch, whole box first, per up port if not.
+
+    Per port only when the release REFUSED the bare command. A bare command
+    that answered with an empty table is an answer: a flex-UNI leaf has
+    nothing in its VLAN FDB (9.4 lab: '0 out of 2 entries'), and asking each
+    up port again cost up to 48 commands on every verification run. (No text
+    at all is not an answer - a real one has its header - which is also what
+    keeps --dry-run listing the per-port form.)"""
     out = _run(audit, runner, "show interfaces gigabitEthernet fdb-entry",
                required=False, absent_ok=True)
-    if out:
-        whole_box = parse_mac_table(out)
-        if whole_box:
-            return whole_box
+    if out and out.strip():
+        return parse_mac_table(out)
 
     table: dict[str, list[tuple[str, int | None]]] = {}
     up_ports = [p.port for p in audit.ports if p.oper_up]
@@ -568,6 +654,8 @@ def _enrich_migration_fields(audit: SwitchAudit, runner: CommandSource,
 
     if not pull_macs:
         return
+    if audit.platform is Platform.VOSS and not audit.running_config:
+        _read_mlt_services(audit, runner)
     _apply_learned_macs(audit, by_port, _collect_fdb(audit, runner), mac_cap)
     if audit.platform is Platform.VOSS:
         _apply_optics(by_port, _run(audit, runner, "show pluggable-optical-modules basic",
@@ -575,6 +663,25 @@ def _enrich_migration_fields(audit: SwitchAudit, runner: CommandSource,
         _apply_traffic_counters(by_port, _run(
             audit, runner, "show interfaces gigabitEthernet statistics",
             required=False, absent_ok=True))
+
+
+def _read_mlt_services(audit: SwitchAudit, runner: CommandSource) -> None:
+    """The I-SIDs of each MLT, from `show i-sid`, when no config was read.
+
+    The verification reads the new switches without their config, and the
+    per-port I-SID table does not list MLT endpoints - so a member port's
+    services could not be compared. One command, no secret in its output."""
+    out = _run(audit, runner, "show i-sid", required=False, absent_ok=True)
+    if not out:
+        return
+    endpoints = voss_parsers.parse_isid_mlt_endpoints(out)
+    for mlt in audit.mlts:
+        # as bindings, so the I-SID survives the report's resolution step
+        # (which rebuilds every holder's I-SID list from its bindings)
+        _merge_bindings(mlt.bindings, [VlanBinding(vlan=None, isid=isid,
+                                                   source="show i-sid")
+                                       for isid in sorted(endpoints.get(mlt.mlt_id, ()))])
+        mlt.isids = sorted({b.isid for b in mlt.bindings if b.isid is not None})
 
 
 def _apply_learned_macs(audit: SwitchAudit, by_port: dict[str, PortState],
@@ -647,9 +754,89 @@ def _apply_traffic_counters(by_port: dict[str, PortState], output: str | None) -
             port.has_traffic = bool(port.has_traffic) or any(c > 0 for c in counters)
 
 
+# ids for ERS aggregations `show mlt` does not list: an LACP key with no MLT
+# bound to it, and a single-port SMLT. Above any ERS MLT id (at most 64 on a
+# 5900), so they never collide with a real one.
+LACP_KEY_MLT_BASE = 1000
+SLT_MLT_BASE = 2000
+
+
+def _apply_ers_aggregation(audit: SwitchAudit) -> None:
+    """The ERS aggregation the MLT table does not show, from the running-config.
+
+    `show mlt` lists configured MLTs, but not which is the IST (recognised by
+    its name alone so far), which ones are SMLT legs and under which SMLT id
+    the two cores pair them, the single-port SMLTs, or the ports LACP bundles.
+    Without them a server dual-homed to an ERS IST pair was planned as two
+    unrelated links, and an LACP bundle as loose ports. DOC-DERIVED syntax
+    (ers_config.ErsModel); a real config replaces the guesswork (B1).
+    """
+    if audit.platform is not Platform.ERS or not audit.running_config:
+        return
+    try:
+        model = ers_config.parse_ers_config(audit.running_config)
+    except Exception as exc:                      # never lose a run to a config
+        audit.warnings.append(f"running-config: aggregation not read ({exc})")
+        return
+    by_id = {m.mlt_id: m for m in audit.mlts}
+    _apply_ers_ist(audit, model, by_id)
+    for mlt_id, smlt_id in model.smlt.items():
+        if mlt_id in by_id:
+            by_id[mlt_id].smlt_id = smlt_id
+    _apply_ers_lacp(audit, model, by_id)
+    for port, slt_id in sorted(model.slt.items()):
+        audit.mlts.append(MltState(SLT_MLT_BASE + slt_id, name=f"SLT {slt_id}",
+                                   admin="Enabled", members=[port], smlt_id=slt_id,
+                                   origin=f"single-port SMLT {slt_id} (running-config)"))
+    # the config was read: an aggregation none of whose ports runs LACP is
+    # known not to - 'LACP unknown' would send someone to check every one
+    for mlt in audit.mlts:
+        if mlt.lacp is None:
+            mlt.lacp = any(model.lacp.get(p, ers_config.ErsLacp()).aggregation
+                           for p in mlt.members)
+
+
+def _apply_ers_ist(audit: SwitchAudit, model: ers_config.ErsModel,
+                   by_id: dict[int, MltState]) -> None:
+    if model.ist_mlt is None:
+        return
+    if model.ist_mlt in by_id:
+        by_id[model.ist_mlt].is_ist = True
+    if audit.ist is None:
+        audit.ist = IstState(peer_ip=model.ist_peer, vlan=model.ist_vlan, enabled=True,
+                             raw="from the running-config")
+    elif not audit.ist.peer_ip:
+        audit.ist.peer_ip = model.ist_peer
+
+
+def _apply_ers_lacp(audit: SwitchAudit, model: ers_config.ErsModel,
+                    by_id: dict[int, MltState]) -> None:
+    """Ports with LACP aggregation on, grouped by key: into the MLT the key is
+    bound to (`lacp key 20 mlt-id 2`), or into an LACP-only bundle."""
+    keys: dict[int, list[str]] = {}
+    for port, lacp in model.lacp.items():
+        if lacp.aggregation and lacp.key is not None and lacp.mode != "off":
+            keys.setdefault(lacp.key, []).append(port)
+    for key, ports in sorted(keys.items()):
+        bound = model.lacp_key_mlt.get(key)
+        mlt_id = bound if bound is not None else LACP_KEY_MLT_BASE + key
+        mlt = by_id.get(mlt_id)
+        if mlt is None:
+            mlt = MltState(mlt_id, name=f"lacp key {key}", admin="Enabled",
+                           smlt_id=model.smlt.get(mlt_id),
+                           origin=(f"LACP key {key} -> MLT {mlt_id} (running-config)"
+                                   if bound is not None else
+                                   f"LACP key {key}, no MLT bound (running-config)"))
+            audit.mlts.append(mlt)
+            by_id[mlt_id] = mlt
+        mlt.members = sorted(set(mlt.members) | set(ports), key=port_sort_key)
+        mlt.lacp = True
+
+
 def _enrich(audit: SwitchAudit, runner: CommandSource, cfg: Config,
             pull_macs: bool = False) -> None:
     """LLDP neighbor names, uplink flags and MLT member-up counts."""
+    _apply_ers_aggregation(audit)
     neighbors = _read_lldp(audit, runner)
     have_port_state = bool(audit.ports)
     port_oper = {}

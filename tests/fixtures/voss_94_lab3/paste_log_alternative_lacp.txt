@@ -1,0 +1,91 @@
+   ```text
+5520-24T-FabricEngine:1(config)#int gi 1/1-1/26
+int gi 1/1-1/26
+5520-24T-FabricEngine:1(config-if)#no auto-sense ena
+no auto-sense ena
+5520-24T-FabricEngine:1(config-if)#
+
+5520-24T-FabricEngine:1(config-if)#1 2026-11-28T14:47:30.392Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/1 entered OFF state
+1 2026-11-28T14:47:30.392Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/2 entered OFF state
+1 2026-11-28T14:47:30.392Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/3 entered OFF state
+1 2026-11-28T14:47:30.392Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/4 entered OFF state
+1 2026-11-28T14:47:30.392Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/5 entered OFF state
+1 2026-11-28T14:47:30.392Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/6 entered OFF state
+1 2026-11-28T14:47:30.392Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/7 entered OFF state
+1 2026-11-28T14:47:30.392Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/8 entered OFF state
+1 2026-11-28T14:47:30.392Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/9 entered OFF state
+1 2026-11-28T14:47:30.392Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/10 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/11 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/12 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/13 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/14 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/15 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/16 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/17 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/21 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/22 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/23 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/24 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/25 entered OFF state
+1 2026-11-28T14:47:30.393Z 5520-24T-FabricEngine CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/26 entered OFF state
+
+
+5520-24T-FabricEngine:1(config-if)#
+
+
+5520-24T-FabricEngine:1(config-if)#
+5520-24T-FabricEngine:1(config-if)#
+
+5520-24T-FabricEngine:1(config-if)#exi
+exi
+5520-24T-FabricEngine:1(config)#
+
+5520-24T-FabricEngine:1(config)#
+
+5520-24T-FabricEngine:1(config)#
+
+5520-24T-FabricEngine:1(config)#
+
+5520-24T-FabricEngine:1(config)#
+
+
+5520-24T-FabricEngine:1(config)#
+5520-24T-FabricEngine:1(config)#   no mlt 401
+   mlt 401 enable name "f11"
+   interface mlt 401
+   smlt
+   lacp enable key 401
+   flex-uni enable
+   exit
+   interface gigabitEthernet 1/1
+   lacp key 401 aggregation enable
+   lacp enable
+   exit
+   no mlt 401
+
+Error: Cannot delete flex-uni/Fabric Attach enabled MLT
+
+5520-24T-FabricEngine:1(config)#   mlt 401 enable name "f11"
+
+Error: Entry already exists
+
+5520-24T-FabricEngine:1(config)#   interface mlt 401
+5520-24T-FabricEngine:1(config-mlt)#   smlt
+
+Error: SMLT is already configured on this MLT.
+
+5520-24T-FabricEngine:1(config-mlt)#   lacp enable key 401
+5520-24T-FabricEngine:1(config-mlt)#   flex-uni enable
+
+Error: Attribute field already configured to the same value.
+
+5520-24T-FabricEngine:1(config-mlt)#   exit
+5520-24T-FabricEngine:1(config)#   interface gigabitEthernet 1/1
+5520-24T-FabricEngine:1(config-if)#   lacp key 401 aggregation enable
+5520-24T-FabricEngine:1(config-if)#   lacp enable
+5520-24T-FabricEngine:1(config-if)#   exit
+5520-24T-FabricEngine:1(config)#
+   ```
+
+Optional: a second fresh node with `paste-test-lab-b.cfg`, for the SMLT peer
+side.

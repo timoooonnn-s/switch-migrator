@@ -553,3 +553,20 @@ def test_raw_skip_survives_a_command_override(tmp_path):
     runner.run("show running-config")
     runner.run("show mlt")
     assert sorted(p.name for p in (tmp_path / "raw").glob("*")) == ["show_mlt.txt"]
+
+
+def test_a_timeout_sends_q_only_while_a_pager_can_be_stuck():
+    """With paging verified off, a timeout is a slow command: a `q` would land
+    at the prompt as a command of its own (an error on 9.4, and not harmless on
+    every release). Only when paging could not be turned off is it sent."""
+    conn = _FakeConn(None, response="")
+    runner = _make_runner(conn)
+    runner._ensure_paging_disabled()
+    runner._recover_channel()
+    assert "q\n" not in conn.channel_writes
+
+    stuck = _FakeConn(None, response="% Invalid input detected at '^' marker.")
+    runner = _make_runner(stuck)
+    runner._ensure_paging_disabled()
+    runner._recover_channel()
+    assert "q\n" in stuck.channel_writes

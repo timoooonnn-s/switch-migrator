@@ -1,0 +1,27 @@
+************************************************************************************
+                Command Execution Time: Sat Nov 28 14:32:36 2026 UTC
+************************************************************************************
+
+====================================================================================================
+                                    Port Fdb
+====================================================================================================
+VLAN            MAC                           SMLT  
+ID   STATUS     ADDRESS            INTERFACE  REMOTE
+-----------------------------------------------------------------------------------------------------------
+4051 self       02:00:11:ff:ff:ff  Port-1/1      false 
+4051 self       02:00:12:ff:ff:ff  Port-1/2      false 
+4051 self       02:00:14:ff:ff:ff  Port-1/2      false 
+4051 self       0c:8b:db:df:00:84  Port-1/2      false 
+4051 self       0c:d7:25:10:00:84  Port-1/2      false 
+4051 self       0c:f1:32:f1:00:84  Port-1/1      false 
+4052 self       02:00:11:ff:ff:ff  Port-1/1      false 
+4052 self       02:00:12:ff:ff:ff  Port-1/2      false 
+4052 self       02:00:14:ff:ff:ff  Port-1/1      false 
+4052 self       0c:8b:db:df:00:84  Port-1/2      false 
+4052 self       0c:d7:25:10:00:84  Port-1/1      false 
+4052 self       0c:f1:32:f1:00:84  Port-1/1      false 
+
+c: customer vid   u: untagged-traffic
+
+                    
+12 out of 16 entries in all fdb(s) displayed.

@@ -164,6 +164,12 @@ class MltState:
     bindings: list[VlanBinding] = field(default_factory=list)
     is_ist: bool = False
     is_uplink: bool = False
+    # the SMLT id when the MLT is one leg of an SMLT. On ERS it pairs the two
+    # cores' legs and need not equal the MLT id; on VOSS the two are the same
+    smlt_id: int | None = None
+    # where an ERS aggregation came from when `show mlt` did not list it: an
+    # LACP key with no MLT bound, or a single-port SMLT (SLT) - see ers_config
+    origin: str = ""
 
     @property
     def members_total(self) -> int:
@@ -222,6 +228,10 @@ class SwitchAudit:
     # rows from `show interfaces gigabitEthernet i-sid`, kept so the per-port
     # VLAN/I-SID columns need no second call
     port_isid_rows: list[PortIsidRow] = field(default_factory=list)
+    # {port: auto-sense STATE} for ports with auto-sense enabled, from `show
+    # interfaces gigabitEthernet auto-sense` - read only for the checks of a
+    # NEW switch (a factory-default Fabric Engine has it on every port)
+    auto_sense: dict[str, str] = field(default_factory=dict)
     # which sources answered on this device, for the coverage report
     sources: list[SourceStatus] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)

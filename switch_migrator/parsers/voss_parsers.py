@@ -11,6 +11,7 @@ from typing import TypedDict
 
 from switch_migrator.models import IstState, MltState, PortIsidRow, PortState, VlanInfo
 from switch_migrator.parsers.common import (
+    MAC_RE,
     PORT_RE,
     TEXT,
     TOKEN,
@@ -18,6 +19,7 @@ from switch_migrator.parsers.common import (
     is_port_list,
     is_vlan_id,
     name_says_ist,
+    normalize_mac,
     parse_updown,
     spilled_cells,
 )
@@ -77,6 +79,16 @@ MIN_SPBM_ISID_FIELDS = 4
 # `show vlan i-sid`: VLAN_ID | I-SID | VLAN NAME | I-SID NAME on 9.x, and the
 # same without VLAN NAME on 8.x
 VLAN_ISID_COLUMNS_9X = 4
+# `show i-sid mac-address-entry`: I-SID | STATUS | MAC | INTERFACE | TYPE at least
+ISID_FDB_FIELDS = 5
+_ISID_FDB_PORT = re.compile(r"^Port-(\d+(?:/\d+){1,2})$", re.IGNORECASE)
+_ISID_FDB_MLT = re.compile(r"^MLT-(\d+)$", re.IGNORECASE)
+# `show i-sid`: the 8.x header has six columns (ID TYPE PORT MLT ORIGIN NAME),
+# 9.x seven; MLT INTERFACES is followed by ORIGIN and NAME on both
+ISID_COLUMNS_8X = 6
+ISID_COLUMNS_AFTER_MLT = 3
+# `show interfaces gigabitEthernet auto-sense`: port | status | state at least
+AUTO_SENSE_FIELDS = 3
 # `show isis spbm i-sid all`: HOST_NAME is the sixth column on every release
 SPBM_HOST_COLUMN = 5
 # 9.x `show i-sid` ORIGIN: one flag slot per source, 'C  ---  -  ---  -  -  --'
@@ -722,3 +734,99 @@ def parse_isis_spbm_isid(output: str) -> list[SpbmIsidRow]:
             host = tokens[-1] if tokens[-1].lower() not in ("config", "discover") else ""
         rows.append({"isid": int(tokens[0]), "type": typ.lower(), "host": host})
     return rows
+
+
+def parse_port_auto_sense(output: str) -> dict[str, str]:
+    """`show interfaces gigabitEthernet auto-sense` (9.x) -> {port: STATE} for
+    the ports whose AUTO-SENSE STATUS is Enable.
+
+    Rows: <port> <Enable|Disable> <STATE> <data-isid> <wait> <no-nni>. On a
+    factory-default 5520 every port is 'Enable DOWN'; a port auto-sense has
+    turned into a fabric link says so in STATE, which is what a check before
+    pasting needs to see.
+    """
+    states: dict[str, str] = {}
+    for line in output.splitlines():
+        tokens = line.split()
+        if len(tokens) >= AUTO_SENSE_FIELDS and PORT_RE.match(tokens[0]) \
+                and tokens[1].lower() == "enable":
+            states[tokens[0]] = tokens[2]
+    return states
+
+
+def parse_isid_mac_table(output: str) -> dict[str, list[tuple[str, int | None]]]:
+    """`show i-sid mac-address-entry` -> {interface: [(mac, None)]}, in the
+    shape `parse_mac_table` returns, for the MACs learned on THIS switch's
+    user ports.
+
+    Flex-UNI (Switched UNI) MACs live in the I-SID FDB, not in the VLAN FDB
+    (decision 0007) - and every port the new-switch config writes is flex-UNI.
+    Columns, from a real 9.4 header:
+        I-SID STATUS MAC-ADDRESS INTERFACE TYPE DEST-MAC BVLAN DEST-SYSNAME ...
+    Only rows `learned` + `LOCAL` count: NON-LOCAL rows were learned over the
+    fabric (their INTERFACE is the uplink) and IST_PEER rows on the vIST
+    peer's leg - neither says anything about a port of this switch. INTERFACE
+    is 'Port-1/7' or 'MLT-401' (returned as 'mlt:401', fanned out to the
+    members by the caller). The row layout is Extreme's documented example
+    (KB 000121112); a capture with learned rows is still to come.
+    """
+    result: dict[str, list[tuple[str, int | None]]] = {}
+    for line in output.splitlines():
+        tokens = line.split()
+        if len(tokens) < ISID_FDB_FIELDS or not tokens[0].isdigit() \
+                or tokens[1].lower() != "learned" or tokens[4].upper() != "LOCAL" \
+                or not MAC_RE.match(tokens[2]):
+            continue
+        port = _ISID_FDB_PORT.match(tokens[3])
+        mlt = _ISID_FDB_MLT.match(tokens[3])
+        if port:
+            key = port.group(1)
+        elif mlt:
+            key = f"mlt:{mlt.group(1)}"
+        else:
+            key = f"name:{tokens[3]}"      # an MLT printed by its name
+        result.setdefault(key, []).append((normalize_mac(tokens[2]), None))
+    return result
+
+
+def parse_isid_mlt_endpoints(output: str) -> dict[int, set[int]]:
+    """`show i-sid` -> {MLT id: I-SIDs it is an endpoint of}.
+
+    The MLT INTERFACES column prints `c2200:401-402` for `c-vid 2200 mlt 401`
+    and `mlt 402` (9.4 lab), `u:401` for untagged traffic, and a bare MLT id
+    for a CVLAN I-SID. Per-port tables do not list MLT endpoints at all (`show
+    interfaces gigabitEthernet i-sid`: '4 out of 6'), so this is where an
+    MLT's services are read on a switch whose config is not.
+    """
+    lines = output.splitlines()
+    columns = _isid_columns(lines)
+    if columns is None or len(columns) < ISID_COLUMNS_8X:
+        return {}
+    mlt_column = len(columns) - ISID_COLUMNS_AFTER_MLT
+    result: dict[int, set[int]] = {}
+    current: int | None = None
+    for line in lines:
+        tokens = line.split()
+        if not tokens or _RULE_RE.fullmatch(line):
+            continue
+        if re.fullmatch(r"\d{1,9}", tokens[0]) and len(tokens) >= MIN_ISID_ROW_FIELDS \
+                and not tokens[1].isdigit():
+            current = None if "out of" in line.lower() else int(tokens[0])
+        elif not line.startswith(" "):
+            current = None                    # a legend or footer line
+        if current is None:
+            continue
+        for mlt_id in _mlt_ids(spilled_cells(line, columns)[mlt_column]):
+            result.setdefault(mlt_id, set()).add(current)
+    return result
+
+
+def _mlt_ids(cell_text: str) -> list[int]:
+    """'c2200:401-402,u:403' -> [401, 402, 403]; '-' -> []."""
+    ids: list[int] = []
+    for part in cell_text.split(","):
+        spec = part.split(":")[-1].strip()
+        if re.fullmatch(r"\d+(?:-\d+)?", spec):
+            lo, _, hi = spec.partition("-")
+            ids.extend(range(int(lo), int(hi or lo) + 1))
+    return ids

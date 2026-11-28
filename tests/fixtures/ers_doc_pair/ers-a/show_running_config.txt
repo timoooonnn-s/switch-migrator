@@ -1,0 +1,46 @@
+! Embedded ASCII Configuration Generator Script
+! Model = Ethernet Routing Switch 5952GTS
+! Software version = v7.9.5.011
+!
+enable
+configure terminal
+!
+snmp-server name "ers-a"
+!
+! *** VLAN ***
+!
+vlan create 695,4000 type port cist
+vlan name 695 "servers"
+vlan name 4000 "ist"
+vlan members 1 NONE
+vlan members 695 5-9,11,17,21,23
+vlan members 4000 21,23
+vlan ports 21,23 tagging tagAll
+vlan ports 5-9,11,17 pvid 695
+!
+! *** MLT (Phase 1) ***
+!
+mlt 1 name "core-peer" enable member 21,23 learning disable
+mlt 2 name "srv-db" enable member 17 learning disable
+!
+! *** IST / SMLT ***
+!
+interface mlt 1
+ist enable peer-ip 10.1.2.2 vlan 4000
+exit
+interface mlt 2
+smlt 2
+exit
+interface Ethernet ALL
+smlt port 11 33
+lacp key port 5-6 20
+lacp mode port 5-6 active
+lacp aggregation port 5-6 enable
+lacp key port 7-8 30
+lacp mode port 7-8 active
+lacp aggregation port 7-8 enable
+exit
+!
+! *** LACP ***
+!
+lacp key 20 mlt-id 4

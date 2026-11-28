@@ -129,11 +129,34 @@ encapsulation dot1q
 exit
 """)
     bindings = voss_config.port_bindings(model)
-    assert [b.render() for b in bindings["1/2"]] == ["100->10100 (u)",
+    # a tagged port sends its default VLAN tagged too (untag-port-default-vlan
+    # is off by default, VOSS CLI reference) and takes the untagged frames
+    # into it: t+u, not u
+    assert [b.render() for b in bindings["1/2"]] == ["100->10100 (t+u)",
                                                      "200->10200 (t)"]
     # 1/1 has no default-vlan-id and no dot1q - nothing in the config says how
     # it egresses, so nothing is claimed
     assert bindings["1/1"][0].tagging == ""
+
+
+def test_voss_untag_port_default_vlan_makes_the_default_vlan_untagged():
+    model = voss_config.parse_voss_config("""
+vlan create 100 name "a" type port
+vlan create 200 name "b" type port
+vlan members add 100 1/2 portmember
+vlan members add 200 1/2,1/3 portmember
+interface GigabitEthernet 1/2
+default-vlan-id 100
+encapsulation dot1q
+untag-port-default-vlan enable
+exit
+interface GigabitEthernet 1/3
+default-vlan-id 200
+exit
+""")
+    bindings = voss_config.port_bindings(model)
+    assert [b.tagging for b in bindings["1/2"]] == [UNTAGGED, TAGGED]
+    assert [b.tagging for b in bindings["1/3"]] == [UNTAGGED]       # an access port
 
 
 def test_voss_vlan_members_remove_is_honoured():

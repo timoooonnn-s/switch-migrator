@@ -9,7 +9,8 @@ from switch_migrator.models import Platform, PortState, SwitchAudit
 
 HEADERS = ["Port ID", "Type", "End device / neighbor", "NEW switch", "NEW port",
            "NEW MLT ID", "NEW VLAN", "Old switch", "Old port", "MLT ID",
-           "MLT VLANs", "Port VLANs", "MAC addresses", "Usage"]
+           "MLT VLANs", "Port VLANs", "Port I-SIDs", "MAC addresses", "Usage",
+           "Plan note"]
 
 
 def _sheet(tmp_path: Path, rows: list[dict]) -> CS.Sheet:
@@ -161,6 +162,33 @@ def test_a_missing_expected_vlan_is_a_warn(tmp_path):
     assert "735 not on the new port" in v.why
 
 
+def test_a_native_vlan_that_became_untagged_traffic_is_not_a_warn(tmp_path):
+    """On flex-UNI the old untagged VLAN arrives as `untagged-traffic`, with no
+    VLAN number on the port at all. Its I-SID is there, so the service moved;
+    comparing VLAN numbers warned on every port with a native VLAN."""
+    v = _one(tmp_path,
+             {"Old switch": "ers-01", "Old port": "7", "NEW switch": "leaf-01",
+              "NEW port": "1/9", "Port VLANs": "100,735",
+              "Port I-SIDs": "2500100,2510735",
+              "MAC addresses": "00:11:22:33:44:55"},
+             [PortState(port="1/9", oper_up=True, macs=["00:11:22:33:44:55"],
+                        vlans=[100], isids=[2500100, 2510735])])
+    assert v.result == verify.PASS
+    assert "every expected I-SID" in v.why
+
+
+def test_a_missing_isid_still_falls_back_to_the_vlan_check(tmp_path):
+    v = _one(tmp_path,
+             {"Old switch": "ers-01", "Old port": "7", "NEW switch": "leaf-01",
+              "NEW port": "1/9", "Port VLANs": "100,200",
+              "Port I-SIDs": "2500100,2500200",
+              "MAC addresses": "00:11:22:33:44:55"},
+             [PortState(port="1/9", oper_up=True, macs=["00:11:22:33:44:55"],
+                        vlans=[100], isids=[2500100])])
+    assert v.result == verify.WARN
+    assert "VLAN(s) 200 not on the new port" in v.why
+
+
 def test_the_planners_new_vlan_is_what_gets_checked(tmp_path):
     v = _one(tmp_path,
              {"Old switch": "gx-01", "Old port": "1/7", "NEW switch": "leaf-01",
@@ -255,3 +283,16 @@ def test_sheet_row_problems_reach_the_report(tmp_path):
          "NEW port": "1/1", "NEW MLT ID": "later"}])
     report = verify.verify(sheet, [_leaf([PortState(port="1/1", oper_up=True)])])
     assert any("not a number" in p for p in report.problems)
+
+
+def test_a_port_the_plan_made_plain_is_not_expected_in_its_old_mlt(tmp_path):
+    """The plan turns a one-link MLT into a plain port; the sheet still shows
+    the old MLT id beside it, and that was read as 'should be in MLT 35'."""
+    v = _one(tmp_path,
+             {"Old switch": "gx-01", "Old port": "1/7", "NEW switch": "leaf-01",
+              "NEW port": "1/9", "MLT ID": "35", "MAC addresses": "00:11:22:33:44:55",
+              "Plan note": "single-homed; was MLT 35 with one link - planned as a "
+                           "plain port"},
+             [PortState(port="1/9", oper_up=True, macs=["00:11:22:33:44:55"])])
+    assert v.result == verify.PASS
+    assert v.mlt_expected is None

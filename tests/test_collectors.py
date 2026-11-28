@@ -258,3 +258,26 @@ def test_replaying_a_capture_older_than_sys_info_is_not_a_failed_source(
                            OfflineRunner("voss", tmp_path), cfg)
     assert (audit.release, audit.model, audit.uptime_days) == ("", "", None)
     assert all(s.name != "sys-info" for s in audit.sources)
+
+
+def test_a_crash_part_way_keeps_what_was_read_and_drops_the_config(tmp_path: Path,
+                                                                   cfg: Config):
+    """Reported unreachable with nothing kept, a switch whose collection broke
+    after its ports were read lost them all - and the config text read before
+    the crash must still not reach a snapshot."""
+    device = tmp_path / "voss"
+    shutil.copytree(FIXTURES / "voss", device)
+
+    class Breaks(OfflineRunner):
+        def run(self, command: str) -> str:
+            if command == "show sys-info":
+                raise RuntimeError("socket closed")
+            return super().run(command)
+
+    audit = collect_switch(SwitchTarget("voss", "voss", Platform.VOSS),
+                           Breaks("voss", tmp_path), cfg,
+                           Reads(config=True, keep_config=False))
+    assert audit.reachable
+    assert audit.ports                                   # read before the crash
+    assert any("stopped part-way" in e for e in audit.errors)
+    assert audit.running_config == ""

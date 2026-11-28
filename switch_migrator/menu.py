@@ -28,7 +28,9 @@ from rich.panel import Panel
 from rich.table import Table as RichTable
 
 from switch_migrator import (
+    anonymize,
     cabling_sheet,
+    config_check,
     connection,
     mac_check,
     mlt_generate,
@@ -61,6 +63,7 @@ from switch_migrator.report import console as console_report
 from switch_migrator.report.excel import write_excel
 from switch_migrator.report.migration import new_switch_names
 from switch_migrator.report.progress import make_progress
+from switch_migrator.report.tables import Table
 from switch_migrator.workflow.collect import (
     CollectContext,
     CollectOptions,
@@ -71,7 +74,14 @@ from switch_migrator.workflow.collect import (
 )
 from switch_migrator.workflow.macs import after_recorder, run_mac_check
 from switch_migrator.workflow.outputs import OutputOptions, write_outputs, write_rack_sheet
-from switch_migrator.workflow.report import PlanSetup, ReportOptions, build_report
+from switch_migrator.workflow.report import (
+    PlanSetup,
+    ReportOptions,
+    build_report,
+    print_changes,
+    print_config_check,
+    print_preflight,
+)
 
 # blank answers in a row after which a closed stdin is taken as 'quit'
 MAX_IDLE_ROUNDS = 50
@@ -121,13 +131,14 @@ class Session:
         return _replace(self.cfg.locations, groups=self.location_groups)
 
     def collect_options(self, *, fabric: bool = False, extract_config: bool = False,
-                        migration_sheets: bool = False,
-                        verify: bool = False) -> CollectOptions:
+                        migration_sheets: bool = False, verify: bool = False,
+                        check_config: bool = False) -> CollectOptions:
         """How this session reaches the devices (offline replay, raw capture),
         plus what one collection reads - the same type the CLI builds."""
         return CollectOptions(
             reads=Reads.for_run(extract_config=extract_config,
-                                migration_sheets=migration_sheets, verify=verify),
+                                migration_sheets=migration_sheets, verify=verify,
+                                check_config=check_config),
             fabric=fabric, offline=self.offline_dir,
             raw_dir=(self.output_dir / "raw") if self.save_raw else None)
 
@@ -290,7 +301,10 @@ def _status_panel(s: Session) -> Panel:
     return Panel("\n".join(lines), title="switch-migrator", title_align="left")
 
 
-_NEEDS_DATA = ("3", "4", "5", "6", "7", "h", "b")
+# snapshots listed to pick from by number
+SHOW_SNAPSHOTS = 15
+
+_NEEDS_DATA = ("3", "4", "5", "6", "7", "h", "b", "d")
 
 _ENTRIES = [
     ("1", "Select switches", "pick targets from the inventory or add them by hand"),
@@ -302,11 +316,14 @@ _ENTRIES = [
     ("7", "Everything", "run 3-6 in one go with the collected data"),
     ("8", "Snapshot", "save this session's data, or load an earlier one"),
     ("9", "Dry run", "list every command a collection would send - connects to nothing"),
+    ("d", "Changes since plan", "old switches now vs the snapshot the plan was made from"),
     ("h", "Health check", "go/no-go before the window: what is already broken?"),
+    ("k", "Check new-switch config", "before the paste: does it fit? after: did it take?"),
     ("m", "Generate MLT blocks", "new switches' MLT config from a filled-in cabling sheet"),
     ("r", "Rack sheet", "print version of a filled-in cabling sheet for the technicians"),
     ("v", "Verify migration", "after the window: check every re-patched link"),
     ("c", "Compare MAC snapshots", "two saved MAC folders, by MAC - connects to nothing"),
+    ("a", "Anonymise captures", "a raw-capture folder, made safe to send - same column widths"),
     ("b", "Handover bundle", "one folder with every output and an index to hand over"),
     ("p", "Profiles", "load or save a named scenario (inventory + settings)"),
     ("s", "Settings", "change one setting at a time; nothing else is touched"),
@@ -764,13 +781,13 @@ def action_snapshot(s: Session, console: Console) -> None:
         t.add_column("#", justify="right")
         t.add_column("File")
         t.add_column("Size", justify="right")
-        for i, p in enumerate(found[:15], 1):
+        for i, p in enumerate(found[:SHOW_SNAPSHOTS], 1):
             t.add_row(str(i), str(p), f"{p.stat().st_size // 1024} KB")
         console.print(t)
     raw = _ask(console, "Snapshot to load (number or file path)", path=True)
     if not raw:
         return
-    if raw.isdigit() and found and 1 <= int(raw) <= len(found[:15]):
+    if raw.isdigit() and found and 1 <= int(raw) <= len(found[:SHOW_SNAPSHOTS]):
         path = found[int(raw) - 1]
     else:
         path = _in_path(raw)
@@ -819,6 +836,7 @@ def action_health(s: Session, console: Console) -> None:
     console.print(f"[{color}]Pre-migration health: {health.verdict}[/{color}] - "
                   f"{counts[health_mod.BLOCK]} blocked, "
                   f"{counts[health_mod.WARN]} with warnings, "
+                  f"{counts[health_mod.UNKNOWN]} not judged, "
                   f"{counts[health_mod.OK]} clean")
     if not s.collected_fabric:
         console.print("[dim]No fabric data in this session - VLANs that have "
@@ -892,8 +910,7 @@ def action_verify(s: Session, console: Console, creds_fn: CredsFn) -> None:
         return
     console.print(f"The sheet names {len(names)} new switch(es): "
                   f"{', '.join(names)}")
-    targets = [SwitchTarget(name=n, host=n, platform=Platform.VOSS)
-               for n in names]
+    targets = _targets_named(s, names)
     baselines, watching = _ask_mac_baselines(s, console)
 
     creds, _ = creds_fn(s, console)
@@ -937,6 +954,100 @@ def action_verify(s: Session, console: Console, creds_fn: CredsFn) -> None:
             run_mac_check(job, watch, console)
         except Exception as exc:  # broad on purpose: the verification is already written
             console.print(f"[red]MAC check could not run: {exc}[/red]")
+
+
+def _targets_named(s: Session, names: list[str]) -> list[SwitchTarget]:
+    """The switches called `names`: the inventory's entry where it has one -
+    its address and console line - else the name as host, assumed VOSS (new
+    switches are fabric leaves)."""
+    known = {t.name: t for t in s.all_targets}
+    return [known.get(n) or SwitchTarget(name=n, host=n, platform=Platform.VOSS)
+            for n in names]
+
+
+def _render_and_write(s: Session, console: Console, tables: list[Table],
+                      name: str) -> None:
+    console_report.render(tables, console, verbose=False)
+    s.output_dir.mkdir(parents=True, exist_ok=True)
+    out = s.output_dir / f"{name}-{datetime.now():%Y%m%d-%H%M%S}.xlsx"
+    write_excel(tables, out)
+    console.print(f"[green]Written:[/green] {out}")
+
+
+def action_new_switch_check(s: Session, console: Console, creds_fn: CredsFn) -> None:
+    """--preflight / --check-config: a generated config against its switch,
+    before the paste (does it fit?) or after it (did every line take?)."""
+    when = _ask(console, "Before the paste (b) or after it (a)?", default="b").lower()
+    if when not in ("a", "b"):
+        console.print("[yellow]b (before the paste) or a (after it).[/yellow]")
+        return
+    folder = _in_path(_ask(console, "Folder of generated configs",
+                           default=str(s.output_dir / "config" / "new"), path=True))
+    generated = config_check.load_generated(folder) if folder.exists() else {}
+    if not generated:
+        console.print(f"[red]No generated config (.cfg) in {folder} - make the plan "
+                      f"first (option 5 with a plan).[/red]")
+        return
+    targets = _targets_named(s, sorted(generated))
+    console.print(f"Reading {len(targets)} new switch(es): "
+                  f"{', '.join(t.name for t in targets)}")
+    creds, _ = creds_fn(s, console)
+    if creds is None:
+        return
+    with make_progress(console, len(targets)) as prog:
+        audits = collect(targets, creds, creds,
+                         CollectContext(s.cfg, s.collect_options(check_config=True),
+                                        prog, None)).audits
+    before = when == "b"
+    built = build_report(audits, FabricState(), s.cfg,
+                         ReportOptions(preflight=generated) if before
+                         else ReportOptions(check_config=generated))
+    _render_and_write(s, console, built.sections["preflight" if before else "config-check"],
+                      "preflight" if before else "config-check")
+    if built.preflight is not None:
+        print_preflight(built.preflight, console)
+    if built.config_check is not None:
+        print_config_check(built.config_check, console)
+
+
+def action_changes(s: Session, console: Console) -> None:
+    """--changes-since: the session's switches against the plan's snapshot."""
+    snapshots = [p for p in _find_snapshots(s) if p != s.loaded_from][:SHOW_SNAPSHOTS]
+    for i, path in enumerate(snapshots[:SHOW_SNAPSHOTS], start=1):
+        console.print(f"  {i}  {path.name}")
+    raw = _ask(console, "Snapshot the plan was made from (number or path)", path=True)
+    if not raw:
+        return
+    path = (snapshots[int(raw) - 1] if raw.isdigit() and 0 < int(raw) <= len(snapshots)
+            else _in_path(raw))
+    try:
+        before, _, _ = snapshot_mod.load(path)
+    except snapshot_mod.SnapshotError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return
+    built = build_report(s.audits, s.fabric or FabricState(), s.cfg,
+                         ReportOptions(changes_since=(before, path.name)))
+    _render_and_write(s, console, built.sections["changes"], "changes-since-plan")
+    if built.changes is not None:
+        print_changes(built.changes, console)
+
+
+def action_anonymize(s: Session, console: Console) -> None:
+    """A folder of captures, anonymised into a new one - same widths, so the
+    parsers read it like the original. Connects to nothing."""
+    src = _in_path(_ask(console, "Folder to anonymise",
+                        default=str(s.output_dir / "raw"), path=True))
+    dst = _out_path(_ask(console, "New folder for the copy",
+                         default=f"{src}-anon", path=True))
+    try:
+        summary = anonymize.anonymize_tree(src, dst)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return
+    console.print(f"[green]{summary.files} file(s) anonymised into {dst}[/green] - "
+                  f"{len(summary.names)} name(s), {summary.ips} address(es), "
+                  f"{summary.macs} MAC(s), {summary.masked} secret/location value(s). "
+                  f"Skim it for names in free text before sending it.")
 
 
 def action_mac_compare(s: Session, console: Console) -> None:
@@ -1370,6 +1481,9 @@ def _menu_actions(s: Session, console: Console,
         "r": lambda: action_rack_sheet(s, console),
         "v": lambda: action_verify(s, console, creds_fn),
         "c": lambda: action_mac_compare(s, console),
+        "d": lambda: action_changes(s, console),
+        "k": lambda: action_new_switch_check(s, console, creds_fn),
+        "a": lambda: action_anonymize(s, console),
         "b": lambda: action_handover(s, console),
         "p": lambda: action_profiles(s, console),
         "s": lambda: action_settings(s, console),

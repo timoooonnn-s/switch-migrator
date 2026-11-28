@@ -1,0 +1,38 @@
+************************************************************************************
+                Command Execution Time: Sat Nov 28 15:31:03 2026 UTC
+************************************************************************************
+
+====================================================================================================
+                                Port Auto-sense
+====================================================================================================
+-----------------------------------------------------------------------------------------------------------
+PORT     AUTO-SENSE   AUTO-SENSE         AUTO-SENSE       AUTO-SENSE         AUTO-SENSE  
+NUM      STATUS       STATE              PORT-DATA-ISID   PORT-WAIT-INTERVAL NO-NNI      
+-----------------------------------------------------------------------------------------------------------
+1/1      Disable      OFF                --               35                 Disable     
+1/2      Disable      OFF                --               35                 Disable     
+1/3      Disable      OFF                --               35                 Disable     
+1/4      Disable      OFF                --               35                 Disable     
+1/5      Disable      OFF                --               35                 Disable     
+1/6      Disable      OFF                --               35                 Disable     
+1/7      Disable      OFF                --               35                 Disable     
+1/8      Disable      OFF                --               35                 Disable     
+1/9      Disable      OFF                --               35                 Disable     
+1/10     Disable      OFF                --               35                 Disable     
+1/11     Disable      OFF                --               35                 Disable     
+1/12     Disable      OFF                --               35                 Disable     
+
+1/13     Disable      OFF                --               35                 Disable     
+1/14     Disable      OFF                --               35                 Disable     
+1/15     Disable      OFF                --               35                 Disable     
+1/16     Disable      OFF                --               35                 Disable     
+1/17     Disable      OFF                --               35                 Disable     
+1/18     Disable      OFF                --               35                 Disable     
+1/19     Disable      OFF                --               35                 Disable     
+1/20     Disable      OFF                --               35                 Disable     
+1/21     Disable      OFF                --               35                 Disable     
+1/22     Disable      OFF                --               35                 Disable     
+1/23     Disable      OFF                --               35                 Disable     
+1/24     Disable      OFF                --               35                 Disable     
+1/25     Disable      OFF                --               35                 Disable     
+1/26     Disable      OFF                --               35                 Disable

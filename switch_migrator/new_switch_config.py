@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from switch_migrator import standard
 from switch_migrator.config import Config
 from switch_migrator.isid import IsidDecision, resolve
-from switch_migrator.mlt_generate import MltPlan, render_sections
+from switch_migrator.mlt_generate import LACP_ON, MltPlan, auto_sense_off, render_sections
 from switch_migrator.models import (
     BOTH,
     TAGGED,
@@ -44,13 +44,23 @@ from switch_migrator.parsers.common import port_sort_key
 from switch_migrator.plan import MigrationPlan, Move
 
 # what no capture has shown yet - named in the header of every file that uses it
-UNVERIFIED_CVID_MLT = ("'c-vid <vlan> mlt <id>' / 'untagged-traffic mlt <id>': the "
-                       "parser knows the form, no captured config shows it")
-UNVERIFIED_MLT_ENCAP = ("'encapsulation dot1q' inside 'interface mlt': not in any "
-                        "capture")
-UNVERIFIED_LACP_MEMBERS = ("LACP member ports: a captured LACP MLT had no 'mlt N "
-                           "member' line, so VOSS may add LACP members from the port "
-                           "side ('lacp key/aggregation' on the port) instead")
+# What the 9.4 lab paste (tests/fixtures/voss_94_lab3) has not settled yet.
+# 'c-vid <vlan> mlt <id>' was accepted there; untagged traffic on an MLT was not
+# tried.
+UNVERIFIED_CVID_MLT = ("'untagged-traffic mlt <id>': not yet pasted on a switch "
+                       "('c-vid <vlan> mlt <id>' was accepted by 9.4)")
+UNVERIFIED_MLT_ENCAP = ("flex-UNI c-vids on an LACP MLT: its tagging lines match a "
+                        "9.4 lab build whose LACP MLT came up tagged (a VLAN trunk); "
+                        "with flex-UNI c-vids on it, one has not been seen up yet")
+# Kept for the record and for older tests: LACP members joining from the port
+# side is verified - the 9.4 lab6 build's LACP MLTs came up with their members
+# and no `mlt N member` line (fabric-engine-parser fixtures, tests/fixtures/voss_94).
+UNVERIFIED_LACP_MEMBERS = ("LACP members join from the port side ('lacp key <id> "
+                           "aggregation enable', 'lacp enable')")
+# global config an LACP SMLT needs that this file cannot know: the vIST pair's
+LACP_SMLT_SYS_ID = ("an LACP SMLT needs the same 'lacp smlt-sys-id' on both peers "
+                    "(vIST pair setup - not in this file; a 9.4 switch warns about it "
+                    "on every 'smlt')")
 
 
 @dataclass
@@ -93,7 +103,7 @@ class _Use:
 class _Sections:
     """The rendered parts of one new switch's config."""
     mlt_plans: list[MltPlan] = field(default_factory=list)
-    mlt_extra: dict[int, list[str]] = field(default_factory=dict)
+    auto_sense: list[str] = field(default_factory=list)
     member_lines: list[str] = field(default_factory=list)
     phase1: list[str] = field(default_factory=list)
     phase2: list[str] = field(default_factory=list)
@@ -115,6 +125,8 @@ class _Builder:
         self.notes: list[str] = []          # comments for the I-SID section
         self.problems: list[str] = []
         self.unverified: set[str] = set()
+        self.global_notes: set[str] = set()    # global config this file needs
+        self.lacp = False                       # any LACP MLT: LACP on globally
         self.decisions: dict[int, IsidDecision] = {}
         self.untagged_isid: dict[str, int] = {}   # target -> the I-SID it is untagged in
 
@@ -145,18 +157,40 @@ class _Builder:
                 self.notes.append(f"# VLAN {b.vlan} on {where}: excluded in config.yaml "
                                   f"- not configured")
                 continue
+            if kinds == ("t", "u"):
+                # a 9.4 switch refuses c-vid AND untagged-traffic of one I-SID
+                # on one port ("cannot be configured for different c-vid for
+                # same I-SID") - and with the port in a list, every other port
+                # of that line lost its service too
+                kinds = ("t",)
+                self.problems.append(
+                    f"{where}: VLAN {b.vlan} was tagged AND the native VLAN on the "
+                    f"old port - flex-UNI cannot carry a c-vid and untagged traffic "
+                    f"of one I-SID on one port. Emitted as tagged c-vid only; if the "
+                    f"device also sends untagged frames, decide by hand")
             if decision.needs_decision:
                 self.decisions[b.vlan] = decision
                 self.review.setdefault(b.vlan, (decision, []))[1].append(
                     ("".join(k for k in kinds), target))
-                if target.kind == "mlt":
-                    self.unverified.add(UNVERIFIED_CVID_MLT)
                 tagged = tagged or "t" in kinds
                 continue
             source = {"explicit": "your decision in config.yaml",
                       "fabric": "the old switch / the fabric"}.get(decision.source,
                                                                     decision.source)
             assert decision.isid is not None   # explicit and fabric decisions carry one
+            if decision.source == "fabric" and decision.candidates \
+                    and decision.isid not in decision.candidates:
+                # VLAN numbers are local and the fabric is not: an attachment
+                # outside the convention may be another site's service that
+                # happens to use the same VLAN id
+                source = "the fabric - NOT the convention, check it"
+                self.problems.append(
+                    f"{where}: VLAN {b.vlan} gets I-SID {decision.isid} because the "
+                    f"old switch or the DvR controllers use it, but it is not a "
+                    f"convention I-SID for this VLAN "
+                    f"({' / '.join(map(str, decision.candidates)) or 'no offsets'}) - "
+                    f"make sure it is this site's service, then record it under "
+                    f"isid_conventions.explicit")
             self._add(decision.isid, source, target, _Use(b.vlan, kinds, where))
             tagged = tagged or "t" in kinds
         return tagged
@@ -164,11 +198,24 @@ class _Builder:
     def _add(self, isid: int, source: str, target: _Target, use: _Use) -> None:
         vlan, kinds, where = use.vlan, use.kinds, use.where
         service = self.services.setdefault(isid, _Service(isid, source))
-        if target.kind == "mlt":
-            self.unverified.add(UNVERIFIED_CVID_MLT)
+        tagged_here = any(target in ts for ts in service.cvids.values())
         if "t" in kinds and vlan is not None:
-            service.cvids.setdefault(vlan, []).append(target)
+            if target in service.untagged:
+                self.problems.append(
+                    f"{where}: VLAN {vlan} would be a c-vid of I-SID {isid}, which "
+                    f"this port already carries untagged - one I-SID is either "
+                    f"tagged or untagged on a port; the c-vid is left out")
+            else:
+                service.cvids.setdefault(vlan, []).append(target)
+        if "u" in kinds and tagged_here:
+            self.problems.append(
+                f"{where}: untagged traffic of I-SID {isid}, which this port already "
+                f"carries as a c-vid - one I-SID is either tagged or untagged on a "
+                f"port; the untagged-traffic line is left out")
+            return
         if "u" in kinds:
+            if target.kind == "mlt":
+                self.unverified.add(UNVERIFIED_CVID_MLT)
             key = f"{target.kind} {target.ident}"
             other = self.untagged_isid.get(key)
             if other is not None and other != isid:
@@ -213,7 +260,11 @@ def render_switch(switch: str, plan: MigrationPlan, audits: list[SwitchAudit],
     for move in plain:
         _render_plain_port(b, sec, move)
 
-    sec.definitions, sec.interfaces = render_sections(sec.mlt_plans, sec.mlt_extra)
+    mlt = render_sections(sec.mlt_plans)
+    sec.definitions, sec.interfaces = mlt.definitions, mlt.interfaces
+    # every port this file touches: a factory-default Fabric Engine has
+    # auto-sense on everywhere, and refuses an MLT member while it is
+    sec.auto_sense = auto_sense_off([m.new_port for m in moves])
     text = _assemble(b, peer, moves, sec)
     return NewSwitchConfig(switch, text, sorted(b.decisions.values(),
                                                  key=lambda d: d.vlan_id),
@@ -237,12 +288,12 @@ def _render_lag(b: _Builder, sec: _Sections, mlt_id: int, members: list[Move],
                 [x for p in old_ports if p is not None for x in p.bindings])
     target = _Target("mlt", str(mlt_id))
     tagged = b.bind(target, _dedupe(bindings), f"MLT {mlt_id}")
-    if tagged:
+    if tagged and lacp:
         b.unverified.add(UNVERIFIED_MLT_ENCAP)
-        sec.mlt_extra[mlt_id] = ["# [UNVERIFIED] encapsulation on an MLT",
-                                 "encapsulation dot1q"]
     if lacp:
-        b.unverified.add(UNVERIFIED_LACP_MEMBERS)
+        b.lacp = True
+        if peer:
+            b.global_notes.add(LACP_SMLT_SYS_ID)
     sec.mlt_plans.append(MltPlan(
         switch=b.switch, mlt_id=mlt_id, name=members[0].new_mlt_name or f"MLT{mlt_id}",
         members=sorted({m.new_port for m in members}, key=port_sort_key),
@@ -252,7 +303,7 @@ def _render_lag(b: _Builder, sec: _Sections, mlt_id: int, members: list[Move],
                                   for m in members if m.link.old_mlt_id is not None})),
         neighbors=sorted({p.lldp_neighbor for p in old_ports if p and p.lldp_neighbor}),
         vlans=sorted({x.vlan for x in bindings if x.vlan is not None}),
-        problems=problems))
+        problems=problems, tagged=tagged))
     for move in members:
         port = b.ports.get(move.link.key)
         sec.member_lines += ["", *_comment_for(move, port),
@@ -260,8 +311,10 @@ def _render_lag(b: _Builder, sec: _Sections, mlt_id: int, members: list[Move],
         if port and port.name:
             sec.member_lines.append(f'name "{port.name}"')
         if lacp:
-            sec.member_lines.append("# [UNVERIFIED] LACP member port: check whether "
-                                    "'lacp key/aggregation' is needed here")
+            # the port's tagging before LACP runs on it - the order the working
+            # lab builds use (fabric-engine-parser tools/lab)
+            sec.member_lines += [*(["encapsulation dot1q"] if tagged else []),
+                                 f"lacp key {mlt_id} aggregation enable", "lacp enable"]
         sec.member_lines += ["no shutdown", "exit"]
 
 
@@ -302,10 +355,12 @@ def _dedupe(bindings: list[VlanBinding]) -> list[VlanBinding]:
 
 
 def _targets(targets: list[_Target]) -> list[str]:
-    """'port 1/1,1/24' and 'mlt 401' - one line per kind."""
+    """'mlt 401', 'port 1/1', 'port 1/24' - one line per target. A switch
+    refuses a whole line when one port of it does not fit, and a refused
+    list took every other port's service down with it."""
     ports = sorted({t.ident for t in targets if t.kind == "port"}, key=port_sort_key)
     mlts = sorted({t.ident for t in targets if t.kind == "mlt"}, key=port_sort_key)
-    return [f"mlt {m}" for m in mlts] + ([f"port {','.join(ports)}"] if ports else [])
+    return [f"mlt {m}" for m in mlts] + [f"port {p}" for p in ports]
 
 
 _BAR = "# " + "=" * 74
@@ -329,6 +384,9 @@ def _header(b: _Builder, peer: str, moves: list[Move]) -> list[str]:
         out += ["#", "# UNVERIFIED - no real capture shows these yet; check them on the",
                 "# first switch before pasting the rest:"]
         out += [f"#   - {u}" for u in sorted(b.unverified)]
+    if b.global_notes:
+        out += ["#", "# NEEDS GLOBAL CONFIG THIS FILE CANNOT SET:"]
+        out += [f"#   - {n}" for n in sorted(b.global_notes)]
     if b.decisions:
         out += ["#", f"# DECISIONS NEEDED: {len(b.decisions)} VLAN(s) have no I-SID "
                      f"yet - their services are commented out below.",
@@ -343,6 +401,10 @@ def _header(b: _Builder, peer: str, moves: list[Move]) -> list[str]:
 
 def _assemble(b: _Builder, peer: str, moves: list[Move], sec: _Sections) -> str:
     out = _header(b, peer, moves)
+    if sec.auto_sense:
+        out += ["", "#", "# PORTS: AUTO-SENSE OFF - a safety net, silently accepted where "
+                "it is off already;", "# a port left in auto-sense refuses to become "
+                "an MLT member", "#", *sec.auto_sense]
     if sec.definitions:
         out += ["", "#", "# MLT CONFIGURATION", "#", *sec.definitions,
                 "", "#", "# MLT INTERFACE CONFIGURATION", "#", *sec.interfaces]
@@ -351,6 +413,9 @@ def _assemble(b: _Builder, peer: str, moves: list[Move], sec: _Sections) -> str:
     if sec.phase2 or sec.member_lines:
         out += ["", "#", "# PORT CONFIGURATION - PHASE II", "#",
                 *sec.member_lines, *sec.phase2]
+    if b.lacp:
+        out += ["", "#", "# LACP CONFIGURATION - on globally, last: a fresh switch has it",
+                "# off, and without it no port runs LACP", "#", *LACP_ON]
 
     services = _service_lines(b)
     if services or b.notes:

@@ -346,6 +346,9 @@ class SshRunner(BaseRunner):
     # class-level default so a runner built without __init__ (the tests do)
     # still has one, and the raw-capture branch never raises on a missing attr
     raw_skip: tuple[str, ...] = ()
+    # set once the device accepted a paging-disable command; until then a
+    # timeout may be a stuck --More-- pager (see _recover_channel)
+    paging_off: bool = False
 
     def __init__(self, device: Device, creds: Credentials, settings: RunnerSettings):
         self.name = device.name
@@ -446,6 +449,7 @@ class SshRunner(BaseRunner):
                 self._recover_channel()
                 continue
             if not looks_like_error(out):
+                self.paging_off = True
                 return  # accepted
             answer = " | ".join(
                 line.strip() for line in out.splitlines() if line.strip())[:120]
@@ -630,10 +634,16 @@ class SshRunner(BaseRunner):
         return exc.__class__.__name__
 
     def _recover_channel(self) -> None:
-        """A ReadTimeout is typically a stuck --More-- pager: quit it and drain
-        the channel so the NEXT command isn't swallowed by it."""
+        """Drain the channel after a timeout so the NEXT command is not
+        swallowed by what is left of this one.
+
+        A stuck --More-- pager is only possible when paging could not be
+        turned off; only then is `q` sent. With paging verified off, a timeout
+        is a slow command, and a `q` would land at the prompt as a command of
+        its own - an error on a 9.4 box, but not harmless on every release."""
         try:
-            self._conn.write_channel("q\n")
+            if not self.paging_off:
+                self._conn.write_channel("q\n")
             time.sleep(0.5)
             self._conn.clear_buffer()
         except Exception:  # broad on purpose: purely best-effort recovery

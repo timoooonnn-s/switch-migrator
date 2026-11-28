@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from rich.console import Console
 
-from switch_migrator import health, location, verify
+from switch_migrator import config_check, drift, health, location, preflight, verify
 from switch_migrator.cabling_sheet import Sheet
 from switch_migrator.compare import compare_switch, resolve_binding_isids
 from switch_migrator.config import Config
@@ -23,8 +23,11 @@ from switch_migrator.report.migration import (
     build_port_info,
 )
 from switch_migrator.report.migration_tables import (
+    build_changes,
+    build_config_check,
     build_health,
     build_health_summary,
+    build_preflight,
     build_verification,
     build_verification_summary,
 )
@@ -49,6 +52,12 @@ class ReportOptions:
     split: LocationRules | None = None      # one cabling tab per location group
     health: bool = False
     verify_sheet: Sheet | None = None       # check the moved links on this sheet
+    # {new switch: generated config}: check the paste against its running-config
+    check_config: dict[str, str] | None = None
+    # (the plan's snapshot, its name): what changed on the old switches since
+    changes_since: tuple[list[SwitchAudit], str] | None = None
+    # {new switch: generated config}: does it fit the switch, before the paste
+    preflight: dict[str, str] | None = None
 
 
 @dataclass
@@ -59,6 +68,9 @@ class Report:
     plan: MigrationPlan | None = None
     health: health.HealthReport | None = None
     verify: verify.VerifyReport | None = None
+    config_check: list[config_check.CheckResult] | None = None
+    changes: list[drift.Change] | None = None
+    preflight: list[preflight.PreflightResult] | None = None
 
     @property
     def tables(self) -> list[Table]:
@@ -90,6 +102,49 @@ def print_plan(plan: MigrationPlan, console: Console) -> None:
         console.print(f"  [bold yellow]![/bold yellow] {problem}")
     if plan.hints:
         console.print(f"  [dim]{len(plan.hints)} hint(s) on the 'Plan notes' sheet[/dim]")
+
+
+# changes since the plan printed on the console; the sheet has them all
+SHOW_CHANGES = 15
+
+
+def print_preflight(results: list[preflight.PreflightResult], console: Console) -> None:
+    for r in results:
+        if r.problem:
+            console.print(f"[bold red]Preflight {r.switch}:[/bold red] {r.problem}")
+            continue
+        color = "bold red" if r.errors else "bold green"
+        console.print(f"[{color}]Preflight {r.switch}:[/{color}] {len(r.errors)} "
+                      f"error(s), {len(r.findings) - len(r.errors)} other finding(s)")
+        for f in r.findings:
+            if f.level != preflight.NOTE:
+                console.print(f"  [{'red' if f.level == preflight.ERROR else 'yellow'}]"
+                              f"{f.level}[/] {f.where}: {f.what}")
+
+
+def print_changes(found: list[drift.Change], console: Console) -> None:
+    warns = [c for c in found if c.severity == drift.WARN]
+    color = "bold yellow" if warns else "bold green"
+    console.print(f"[{color}]Changes since the plan:[/{color}] {len(warns)} that "
+                  f"affect it, {len(found) - len(warns)} note(s) - see the "
+                  f"'Changes Since Plan' sheet")
+    for c in warns[:SHOW_CHANGES]:
+        console.print(f"  [yellow]{c.switch} {c.where}[/yellow]: {c.what} "
+                      f"({c.before} -> {c.after})")
+
+
+def print_config_check(results: list[config_check.CheckResult],
+                        console: Console) -> None:
+    for r in results:
+        if r.problem:
+            console.print(f"[bold red]Config check {r.switch}:[/bold red] {r.problem}")
+            continue
+        color = "bold red" if r.missing else "bold green"
+        console.print(f"[{color}]Config check {r.switch}:[/{color}] {r.present} of "
+                      f"{r.expected} statement(s) on the switch, {len(r.missing)} "
+                      f"missing, {len(r.extra)} extra")
+        for f in r.missing:
+            console.print(f"  [red]MISSING[/red] {f.context}: {f.statement}")
 
 
 def build_report(audits: list[SwitchAudit], fabric: FabricState, cfg: Config,
@@ -134,9 +189,35 @@ def build_report(audits: list[SwitchAudit], fabric: FabricState, cfg: Config,
         report.sections["health"] = [build_health_summary(report.health),
                                      build_health(report.health)]
 
+    _add_checks(report, audits, opts)
+    return report
+
+
+def _add_checks(report: Report, audits: list[SwitchAudit], opts: ReportOptions) -> None:
+    """The checks around the change itself: the moved links, the pasted
+    configs before and after, and what moved on the old switches since the
+    plan."""
     if opts.verify_sheet is not None:
         report.verify = verify.verify(opts.verify_sheet, audits)
         extra = verify.unexpected_ports(opts.verify_sheet, audits)
         report.sections["verify"] = [build_verification_summary(report.verify, extra),
                                      build_verification(report.verify)]
-    return report
+
+    if opts.check_config is not None:
+        by_name = {a.name: a for a in audits}
+        report.config_check = [
+            config_check.check(name, text,
+                               by_name[name].running_config if name in by_name else "")
+            for name, text in sorted(opts.check_config.items())]
+        report.sections["config-check"] = build_config_check(report.config_check)
+
+    if opts.changes_since is not None:
+        before, since = opts.changes_since
+        report.changes = drift.changes(before, audits)
+        report.sections["changes"] = [build_changes(report.changes, since)]
+
+    if opts.preflight is not None:
+        by_name = {a.name: a for a in audits}
+        report.preflight = [preflight.check(name, text, by_name.get(name))
+                            for name, text in sorted(opts.preflight.items())]
+        report.sections["preflight"] = [build_preflight(report.preflight)]

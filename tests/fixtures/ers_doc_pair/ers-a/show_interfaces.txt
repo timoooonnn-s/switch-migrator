@@ -1,0 +1,27 @@
+                                                              Flow
+Port  Trunk  Admin   Oper   Link   LinkTrap  Negotiation  Speed  Duplex  Control
+----  -----  ------  -----  -----  --------  -----------  -----  ------  -------
+1            Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+2            Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+3            Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+4            Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+5            Enable  Up     Up     Enabled   Custom       1000   Full    Asymm
+6            Enable  Up     Up     Enabled   Custom       1000   Full    Asymm
+7            Enable  Up     Up     Enabled   Custom       1000   Full    Asymm
+8            Enable  Up     Up     Enabled   Custom       1000   Full    Asymm
+9            Enable  Up     Up     Enabled   Custom       1000   Full    Asymm
+10           Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+11           Enable  Up     Up     Enabled   Custom       1000   Full    Asymm
+12           Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+13           Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+14           Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+15           Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+16           Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+17           Enable  Up     Up     Enabled   Custom       1000   Full    Asymm
+18           Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+19           Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+20           Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+21           Enable  Up     Up     Enabled   Custom       1000   Full    Asymm
+22           Enable  Down   Down   Enabled   Custom       1000   Full    Asymm
+23           Enable  Up     Up     Enabled   Custom       1000   Full    Asymm
+24           Enable  Down   Down   Enabled   Custom       1000   Full    Asymm

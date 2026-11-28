@@ -1,0 +1,52 @@
+************************************************************************************
+                Command Execution Time: Sat Nov 28 14:46:46 2026 UTC
+************************************************************************************
+
+==================================================================================================================================
+                                                            Isid Info
+==================================================================================================================================
+ISID      ISID              PORT               MLT                ORIGIN                      ISID                            
+ID        TYPE     VLANID   INTERFACES         INTERFACES                                     NAME                            
+----------------------------------------------------------------------------------------------------------------------------------
+2500695   ELAN     N/A      c695:1/18          -                  C  ---  -  ---  -  -  --    ISID-2500695                    
+2502200   ELAN     N/A      -                  c2200:401-402      C  ---  -  ---  -  -  --    ISID-2502200                    
+2510735   ELAN     N/A      c735:1/20          -                  C  ---  -  ---  -  -  --    ISID-2510735                    
+15999999  CVLAN    4048     -                  -                  C  ---  -  ---  -  -  --    Onboarding I-SID                
+16777001  ELAN     N/A      -                  -                  C  ---  -  ---  -  -  --    FAN-ISID                        
+
+c: customer vid    u: untagged-traffic
+
+All 5 out of 5 Total Num of i-sids displayed
+
+ORIGIN Legend:
+C: manually configured; D: discovered by FA or EPT; M: FA management; E: discovered by EAP
+A: auto-sense; R: multi-area redist; RV: radius created vlan; S: static routed multicast
+
+l: discover by local switch  r: discover by remote VIST switch
+
+5520-24T-FabricEngine:1(config)#
+
+
+5520-24T-FabricEngine:1(config)#
+
+5520-24T-FabricEngine:1(config)#
+5520-24T-FabricEngine:1(config)#
+   ```
+
+4. Only if MLT 401 (the LACP one) was refused: paste this and run the four
+   commands of step 3 again.
+   ```
+   no mlt 401
+   mlt 401 enable name "f11"
+   interface mlt 401
+   smlt
+   lacp enable key 401
+   flex-uni enable
+   exit
+   interface gigabitEthernet 1/1
+   lacp key 401 aggregation enable
+   lacp enable
+   exit
+   ```
+
+   Output (alternative LACP syntax):
