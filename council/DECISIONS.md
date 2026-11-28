@@ -535,3 +535,87 @@ planned like any other device. **Accepted** until someone says otherwise.
 No new work on: console server, profiles (the CLI kind), handover bundle,
 run manifest, location split, coverage sheet, progress UI. They keep working
 and keep their tests. Unfreezing needs a reason from the field (R20).
+
+## D17 — Review round 3: the night's outputs get their own checks (2026-11-28)
+
+A review of the whole tool against the captures found that the outputs that
+matter most on the night - the pasted config and the verification - have the
+least evidence behind them. Fixed or built, without a new capture:
+
+* **Verification reads I-SIDs, not only VLAN numbers.** On flex-UNI the old
+  native VLAN arrives as `untagged-traffic`, with no VLAN on the port; every
+  such port warned. When the new port has all the old port's I-SIDs, the
+  services moved.
+* **The plan's NEW MLT ID decides.** On a sheet from `--plan`, a blank NEW MLT
+  ID is a plain port by decision: `--generate-mlt` no longer regroups it by the
+  old MLT id (two generators disagreed), and verification no longer expects it
+  in the old MLT.
+* **A non-convention I-SID taken from the fabric is marked `[!]`** in the new
+  switch config: VLAN ids are local, the fabric is not.
+* **Fill-in cells are Text** (Excel made a typed `1/7` the 7th of January), and
+  a port that is already a date is a row problem, not a garbage port.
+* `switch-migrator anonymize SRC DST` - same-length, consistent anonymisation,
+  so captures can leave work (the capture requests have waited on that).
+* `--preflight` (before the paste: does the file fit the switch) and
+  `--check-config` (after: did every statement take).
+* `--changes-since SNAPSHOT` - what changed on the old switches since the plan.
+
+Waiting on captures, listed in `docs/CAPTURE-REQUESTS.md`: where flex-UNI MACs
+are learned (`show i-sid mac-address-entry`), the LACP member-port syntax,
+`auto-sense` on a fresh switch, what `q` does at a prompt (all lab), and ERS
+LACP / SMLT / SLT / IST (work). *Critic:* three new flags on a tool D8 calls
+big enough. **Accepted:** they are the checks D3 and D10 assumed someone would
+do by hand on the night, and none of them adds a report people fill in.
+
+## D18 — The first lab paste rewrote the generator (2026-11-28)
+
+The generated config was pasted on a factory-default 5520 (9.4, GNS3). Seven
+lines were refused; all seven were generator bugs, and `--check-config` on the
+switch's config afterwards reports exactly those seven
+(`tests/fixtures/voss_94_lab3`, now pinned by tests):
+
+* auto-sense is on for every port of a factory-default box, and an MLT member
+  is refused while it is → `no auto-sense enable` on every port of the file,
+  before anything else;
+* `encapsulation dot1q` inside `interface mlt` is invalid → `mlt N
+  encapsulation dot1q`, as the switch prints it;
+* c-vid and untagged-traffic of one I-SID on one port are refused, with every
+  other port of the same line → c-vid only plus a PROBLEM, one port per line;
+* LACP members join from the port side (`lacp key N aggregation enable`,
+  `lacp enable`), accepted by the switch → no `mlt N member` for LACP MLTs.
+
+Also from the lab: 9.x cuts a long VLAN NAME with `~` and lets HOST_NAME spill
+(both parsers pinned to the captures); a switch prints nothing for an
+admin-down port or auto-sense off (`--check-config` reads absence as such);
+`q` at a 9.4 prompt is an error, so it is now sent only while paging is not
+known to be off. `--preflight` reads the auto-sense table on new switches.
+
+Still open for the lab (round 2 in docs/CAPTURE-REQUESTS.md): where flex-UNI
+MACs are learned, the second paste, whether `show vlan basic` keeps long names.
+
+**Round 2, same day:** the regenerated config pasted on a fresh node without a
+single refused line; every statement was stored except `mlt N encapsulation
+dot1q` on the LACP MLT, accepted but not stored while it has no members (still
+[UNVERIFIED], round 3 gives it an LACP partner). `show vlan basic` cuts a VLAN
+name at 15 + `~`, so a cut name is completed from the running-config. The
+flex-UNI MAC question is still open: on that node auto-sense was off on every
+port and no fabric formed; round 3 builds it by hand.
+
+**Round 3, same day:** every new node starts with auto-sense on all ports, and
+auto-sense builds the fabric by itself (an automatic NNI MLT); turning it off on
+that port cut the fabric. `--preflight` now refuses a port that belongs to an
+MLT the file does not create. LACP is off globally on a fresh node, so an LACP
+MLT stays down: `--preflight` refuses LACP MLTs while global `lacp enable` is
+missing, and the generated header names it - the file does not set it, global
+config stays out of the three blocks (D3). An LACP MLT's tagging must be set
+before LACP runs and is not printed in its config: tagged LACP members get
+`encapsulation dot1q` first, and `--check-config` takes the MLT line as set.
+The lab builds in fabric-engine-parser/tools/lab had all three answers; round 4
+follows them.
+
+**User, same day:** the DC does not use auto-sense - it runs during ZTP only and
+is switched off by hand right after. So the lab's auto-sense effects are lab
+effects: the generated `no auto-sense enable` lines stay as a safety net (one
+block per run of ports; silently accepted where it is off, and a port left in
+auto-sense would refuse to become an MLT member), and lab fabrics are built by
+hand like production, not by auto-sense.

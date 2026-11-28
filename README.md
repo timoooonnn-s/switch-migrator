@@ -630,16 +630,28 @@ Every `--plan` run also writes `config/new/<new switch>.cfg`: what has to be
 pasted on that switch, on the **new** port numbers, in the order the switch
 prints its own config.
 
-* **MLTs** — `mlt 4xx enable name …`, `mlt 4xx member …`, and `interface mlt`
+* **Auto-sense off first** — `no auto-sense enable` on every port the file
+  touches, one block per run of ports. A safety net: the DC runs without
+  auto-sense (it is on during ZTP only), and the line is silently accepted
+  where it is off. But a port left in auto-sense refuses to become an MLT
+  member, which would be a refused line on the night (9.4 lab).
+* **MLTs** — `mlt 4xx enable name …`, `mlt 4xx member …` for a static MLT,
+  `mlt 4xx encapsulation dot1q` when it carries c-vids, and `interface mlt`
   with `smlt` (when the switch has a peer), `lacp enable key 4xx` only where
-  the old aggregation ran LACP, and `flex-uni enable`.
+  the old aggregation ran LACP, and `flex-uni enable`. An LACP MLT gets no
+  member line: its ports join with `lacp key 4xx aggregation enable` and
+  `lacp enable`.
 * **Ports** — phase I `encapsulation dot1q` for ports that carry tagged
   traffic; phase II `default-vlan-id 0`, the old port's name, `flex-uni
   enable`, `no shutdown` (`shutdown` if the old port was admin-down) and the
   access hygiene lines from `plan.port_lines`.
 * **I-SID services** — `i-sid <id> elan` with `c-vid <vlan> port|mlt …` for
   tagged and `untagged-traffic port|mlt …` for untagged traffic, taken from
-  the old port's VLAN bindings (the running-config says which is which).
+  the old port's VLAN bindings (the running-config says which is which), **one
+  port per line**: a switch refuses a whole line when one port of it does not
+  fit. A VLAN that was both tagged and the native VLAN on the old port becomes
+  the c-vid only, named under PROBLEMS - a switch refuses a c-vid and untagged
+  traffic of one I-SID on one port.
 
 The I-SID per VLAN: your `isid_conventions.explicit` decision, else the I-SID
 the old switch or the fabric already uses, else a commented-out `[REVIEW]`
@@ -650,9 +662,12 @@ block plus `<switch>.isid-decisions.txt` — never a guess. VLANs 1 and 31 and
 SNMP, mgmt), the vIST and the NNI uplinks. There is no code path that could
 emit them.
 
-Lines no real capture has shown yet are marked `[UNVERIFIED]` and listed in the
-file's header — today `c-vid … mlt`, `encapsulation dot1q` on an MLT, and the
-LACP member-port lines. Check them on the first switch. Ports whose old tagging
+Lines a real switch has not confirmed yet are marked `[UNVERIFIED]` and listed
+in the file's header — today `mlt N encapsulation dot1q` on an LACP MLT
+(accepted, but not stored while the MLT has no members), `untagged-traffic mlt
+…`, and whether LACP members joined from the port side show up in `show mlt`. The rest was pasted on a 9.4
+lab switch (`tests/fixtures/voss_94_lab3`). Check the marked lines on the first
+switch. Ports whose old tagging
 is unknown, and a port that would get two untagged services, are named under
 PROBLEMS. Edit the sheet, re-plan with `--pins` (from the snapshot, no SSH) and
 the configs follow.
@@ -775,6 +790,26 @@ are required in the config.
 The audit tells you whether the configuration lines up. These three answer the
 questions asked on the night.
 
+### Before: what changed since the plan? (`--changes-since`)
+
+```bash
+# right before the window, against the snapshot the plan was made from
+switch-migrator -i old.yaml --migration-sheets --changes-since output/snapshot-<plan>.json
+# or between two snapshots, with no device touched
+switch-migrator --from-snapshot today.json --changes-since snapshot-<plan>.json
+```
+
+A plan is made days before the window, and the estate does not wait: a server
+is patched into a free port, another is switched off, a trunk gets a VLAN. The
+**Changes Since Plan** sheet lists, per old switch and port, what differs from
+the snapshot the plan rests on. Warnings are what the plan does not know: a
+port that came up (not in the plan), one that went down, another LLDP
+neighbour, a device whose learned MACs have nothing in common any more,
+changed VLANs, changed or removed MLTs, removed VLANs. Added VLANs and admin
+changes are notes. MACs are only compared when neither list was cut at
+`mac_cap`. Re-plan with `--pins` from the edited sheet when something here
+matters.
+
 ### Before: health check (`--health-check`)
 
 A different and more urgent question than the audit's: **is anything already
@@ -808,12 +843,15 @@ new switches, in the two sections a VOSS box prints in its own
 `show running-config`:
 
 ```
+interface GigabitEthernet 1/11
+no auto-sense enable
+exit
+...
 mlt 35 enable name "MLT035.srv"
-mlt 35 member 1/11,1/12
+mlt 35 member 1/11,1/12          # static MLT; an LACP one joins from the port
 
 interface mlt 35
 smlt
-lacp enable key 35
 flex-uni enable
 exit
 ```
@@ -860,6 +898,47 @@ label", a link with no new port planned yet says so. Reads no device.
 It is deliberately **not** a second fill-in document: one link is written down
 in exactly one place, the cabling sheet. The rack sheet has no `Old port`
 column, so it is never read back by mistake.
+
+### Before pasting: does the config fit the switch? (`--preflight`)
+
+```bash
+switch-migrator --preflight                       # the configs --plan wrote
+```
+
+Reads every new switch a generated config is named after (port table, MLTs,
+I-SID endpoints, running-config; no fabric) and checks the file against it
+before anyone pastes: a port that does not exist on this model or this switch,
+a port running IS-IS (a fabric uplink), an MLT id that exists with other
+members, a port that already belongs to an MLT the file does not create (on a
+switch fresh from ZTP: auto-sense's own fabric MLT), a port auto-sense made a
+fabric link, LACP MLTs on a switch with LACP off globally (`lacp enable` - a
+fresh 9.4 box has it off, and the file does not set global config) - **ERROR**,
+exit code 1. A port that is already up with a neighbour or already carries an
+I-SID, a port auto-sense is handling a device on, an MLT that exists with the
+same members (pasted before?) - **WARN**. An I-SID that exists already is a
+note: the file extends it.
+
+### After pasting: did the config take? (`--check-config`)
+
+```bash
+switch-migrator --check-config                       # the configs --plan wrote
+switch-migrator --check-config output/config/new     # or name the folder
+```
+
+A generated `config/new/<switch>.cfg` is a few hundred lines pasted into a CLI,
+and a line the switch rejects scrolls past and is never seen again. This reads
+the running-config of every switch a file in the folder is named after (no
+inventory needed; no fabric is read) and checks every statement of the file -
+MLTs, ports, I-SID services - one by one. Port lists and ranges are compared
+port by port (`1/18,1/19,1/20` is `1/18-1/20`); commented-out `[REVIEW]` blocks
+are not expected.
+
+* **MISSING** - in the file, not on the switch: rejected or never pasted. Sets
+  exit code 1.
+* **EXTRA** - on the switch, in a port/MLT/I-SID the file configures, but not
+  in the file: a leftover or a default worth a glance.
+
+Sheets: **Config Check Summary** and **Config Check**. Works with `--offline`.
 
 ### After: verification (`--verify-migration`)
 
@@ -1026,6 +1105,24 @@ from a sheets run carries the derived VLAN bindings and not the RADIUS keys,
 SNMP users and SPB identity the config itself contains. Only
 `--extract-config`, which exists to produce a neutralized version of it, keeps
 the original.
+
+### Anonymising captures (`anonymize`)
+
+```bash
+switch-migrator anonymize output/raw raw-anon
+```
+
+Copies a folder of captured output (a `--save-raw` folder, a MAC snapshot, any
+folder of `.txt` captures) into a new folder with switch, server, port, VLAN
+and I-SID names, IPv4 and MAC addresses, serials, location/contact and secrets
+replaced. **Every replaced value keeps its length and shape** - several tables
+are read by column position - and the same name maps the same way in every
+file, so an LLDP neighbour still matches the other switch's sysname. Port
+numbers, VLAN ids, I-SIDs, MLT ids, models, releases, and the role words the
+tool's rules look for (`ist`, `core`, `dvr`, `quarantine`, ...) are kept. The
+mapping key is random and never written, so the copy cannot be mapped back.
+Best effort: free text it does not recognise as a name passes through, so skim
+the copy before sending it. Needs no config and no credentials.
 
 ### Dry run (`--dry-run`)
 

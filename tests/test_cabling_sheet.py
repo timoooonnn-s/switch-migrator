@@ -6,6 +6,7 @@ columns, hand-typed port ids, half-finished rows.
 """
 
 import csv
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -344,6 +345,31 @@ def test_rack_columns_are_read_when_filled_in(tmp_path):
     assert row.migrated
     assert row.new_switch == "new-01"
     assert row.new_port == "1/9"           # normalised on the way in
+
+
+def test_fill_in_cells_are_text_so_excel_keeps_a_typed_port(tmp_path):
+    """In a General cell Excel turns a typed '1/7' into the 7th of January."""
+    wb = load_workbook(_written_sheet(tmp_path))
+    ws = wb["Cabling"]
+    headers = [c.value for c in ws[1]]
+    assert ws.cell(row=2, column=headers.index("NEW port") + 1).number_format == "@"
+
+
+def test_a_port_excel_turned_into_a_date_is_a_row_problem(tmp_path):
+    """Which of 1 July and 7 January it was depends on the laptop's locale, so
+    it is not guessed back: the row says what happened and stays unmigrated."""
+    path = _written_sheet(tmp_path)
+    wb = load_workbook(path)
+    ws = wb["Cabling"]
+    headers = [c.value for c in ws[1]]
+    ws.cell(row=2, column=headers.index("NEW switch") + 1).value = "new-01"
+    ws.cell(row=2, column=headers.index("NEW port") + 1).value = datetime(2026, 1, 7)
+    wb.save(path)
+
+    row = CS.load(path).rows[0]
+    assert row.new_port == ""
+    assert not row.migrated
+    assert any("Excel converted the port number" in p for p in row.problems)
 
 
 def test_the_tools_own_columns_are_not_reported_as_foreign(tmp_path):

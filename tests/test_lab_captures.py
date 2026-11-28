@@ -1,0 +1,189 @@
+"""The 9.4 GNS3 lab captures of 2026-11-28 (tests/fixtures/voss_94_lab3).
+
+Each test pins one thing the lab showed - where it settled a question the
+parsers had answered from 8.x behaviour or from documentation."""
+
+import shutil
+from pathlib import Path
+
+from switch_migrator import config_check, preflight
+from switch_migrator.collectors.switch import Reads, collect_switch, full_vlan_name
+from switch_migrator.config import Config, SshSettings, SwitchTarget
+from switch_migrator.connection import OfflineRunner
+from switch_migrator.models import Platform, PortState, SwitchAudit
+from switch_migrator.parsers import voss_parsers
+
+LAB = Path(__file__).parent / "fixtures" / "voss_94_lab3"
+
+
+def _read(name: str) -> str:
+    return (LAB / name).read_text()
+
+
+def test_9x_cuts_a_long_vlan_name_with_a_tilde() -> None:
+    """VLAN NAME does not spill into I-SID NAME on 9.4: it is cut at 31
+    characters and marked '~'. The I-SID name next to it stays whole."""
+    vlans = {v.vlan_id: v for v in voss_parsers.parse_vlan_isid(_read("show_vlan_i_sid.txt"))}
+    assert vlans[77].name == "dc1-servers-production-backend-~"
+    assert vlans[77].isid == 20077
+    assert vlans[77].isid_name == "ISID-20077"
+    assert vlans[4048].isid_name == "Onboarding I-SID"
+
+
+def test_the_whole_vlan_name_wins_only_when_it_continues_the_cut_one() -> None:
+    cut = "dc1-servers-production-backend-~"
+    assert full_vlan_name(cut, "dc1-servers-production-backend-vlan-xxxx") == \
+        "dc1-servers-production-backend-vlan-xxxx"
+    assert full_vlan_name(cut, "something-else") == cut
+    assert full_vlan_name("servers", "servers-old") == "servers"
+    assert full_vlan_name("", "servers") == "servers"
+
+
+def test_9x_lets_a_long_host_name_run_into_the_next_column() -> None:
+    """HOST_NAME is not cut on 9.4: a 33-character sysname pushes ISID NAME one
+    space to the right. Cut at the header it named a BEB that does not exist."""
+    long_name = "gx-11-s72-p1-core-distribution-01"
+    for capture in ("show_isis_spbm_i_sid_all.txt", "fe-02_show_isis_spbm_i_sid_all.txt"):
+        rows = voss_parsers.parse_isis_spbm_isid(_read(capture))
+        hosts = {r["host"] for r in rows}
+        assert long_name in hosts
+        assert all(h in {long_name, "fe-02", "fe-03", "fe-04"} for h in hosts)
+
+
+def test_a_c_vid_port_range_in_show_i_sid() -> None:
+    isids = voss_parsers.parse_isid_local(_read("show_i_sid.txt"))
+    assert isids[30100] == {"cvids": {102}, "name": "ISID-30100"}
+    assert isids[15999999]["name"] == "Onboarding I-SID"
+
+
+def test_a_factory_default_switch_has_auto_sense_on_every_port() -> None:
+    states = voss_parsers.parse_port_auto_sense(
+        _read("factory_show_interfaces_gigabitethernet_auto_sense.txt"))
+    assert len(states) == 26
+    assert set(states.values()) == {"DOWN"}
+    running = _read("factory_show_running_config.txt")
+    assert running.count("auto-sense enable") >= 26
+
+
+def test_preflight_judges_what_auto_sense_did_to_a_port() -> None:
+    audit = SwitchAudit("leaf-a", "leaf-a", Platform.VOSS, reachable=True,
+                        ports=[PortState(f"1/{n}", oper_up=False) for n in range(1, 4)])
+    audit.auto_sense = {"1/1": "DOWN", "1/2": "NNI", "1/3": "UNI"}
+    generated = "".join(f"interface GigabitEthernet 1/{n}\nflex-uni enable\nexit\n"
+                        for n in range(1, 4))
+    found = {f.where: f.level for f in preflight.check("leaf-a", generated, audit).findings}
+    assert found == {"1/2": preflight.ERROR, "1/3": preflight.WARN}
+
+
+# --- round 2 ------------------------------------------------------------------
+
+def test_the_second_paste_takes_completely() -> None:
+    """The regenerated config on a fresh 9.4 node: nothing refused, nothing
+    missing. `mlt 401 encapsulation dot1q` is not printed for the LACP MLT
+    without members - round 3's `show mlt` shows such an MLT's DOT1Q enabled
+    while its config does not print it - so it is not reported either."""
+    result = config_check.check("lab-a", _read("paste_test_lab_a_v2.cfg"),
+                                _read("r2_after_paste_show_running_config.txt"))
+    assert result.missing == []
+    log = _read("r2_paste_log_lab_a.txt")
+    assert "Error" not in log
+    assert "% Invalid" not in log
+
+
+def test_show_vlan_basic_cuts_a_name_even_shorter() -> None:
+    """15 characters and '~' - shorter than show vlan i-sid's 31, so it never
+    replaces that one; only the running-config has the name whole."""
+    names = voss_parsers.parse_vlan_basic(_read("r2_show_vlan_basic.txt"))
+    assert names[77] == "dc1-servers-pro~"
+    assert full_vlan_name("dc1-servers-production-backend-~", names[77]) == \
+        "dc1-servers-production-backend-~"
+
+
+def test_a_cut_vlan_name_is_completed_from_the_running_config(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    shutil.copytree(Path(__file__).parent / "fixtures" / "voss", raw / "leaf")
+    (raw / "leaf" / "show_vlan_i_sid.txt").write_text(_read("show_vlan_i_sid.txt"))
+    (raw / "leaf" / "show_running_config.txt").write_text(
+        'vlan create 77 name "dc1-servers-production-backend-vlan-xxxx" '
+        'type port-mstprstp 0\n')
+    cfg = Config(dvr_controllers=[], core_switch_patterns=[], isid_offsets=[],
+                 isid_explicit={}, excluded_vlans=set(), ssh=SshSettings())
+    audit = collect_switch(SwitchTarget("leaf", "leaf", Platform.VOSS),
+                           OfflineRunner("leaf", raw), cfg, Reads(config=True))
+    names = {v.vlan_id: v.name for v in audit.vlans}
+    assert names[77] == "dc1-servers-production-backend-vlan-xxxx"
+    assert names[40] == "servers"
+
+
+def test_mlt_endpoints_are_not_in_the_per_port_isid_table() -> None:
+    """`show interfaces gigabitEthernet i-sid` lists port endpoints only: '4 out
+    of 6' - the two `c-vid 2200 mlt N` endpoints are not there. Untagged and a
+    c-vid of two different I-SIDs on one port (1/20) are fine."""
+    rows = voss_parsers.parse_port_isid(
+        _read("r2_after_paste_show_interfaces_gigabitethernet_i_sid.txt"))
+    assert sorted((r["port"], r["isid"], r["vlan"]) for r in rows) == [
+        ("1/18", 2500695, 695), ("1/19", 2500695, None), ("1/20", 2500695, None),
+        ("1/20", 2510735, 735)]
+
+
+def test_auto_sense_can_also_be_off_everywhere() -> None:
+    """A node of the second round reported every port Disable/OFF - not
+    the factory default of the first. Nothing is then judged."""
+    assert voss_parsers.parse_port_auto_sense(
+        _read("r2_node-a_show_interfaces_gigabitethernet_auto_sense.txt")) == {}
+
+
+# --- round 3 ------------------------------------------------------------------
+
+R3_NODE_A = """\
+mlt 403 enable name "f13"
+mlt 403 encapsulation dot1q
+interface mlt 403
+lacp enable key 403
+flex-uni enable
+exit
+interface gigabitEthernet 1/3
+lacp key 403 aggregation enable
+lacp enable
+no shutdown
+exit
+interface gigabitEthernet 1/4
+lacp key 403 aggregation enable
+lacp enable
+no shutdown
+exit
+i-sid 30200 elan
+c-vid 100 mlt 403
+exit
+"""
+
+
+def test_an_lacp_mlts_tagging_is_set_but_not_printed() -> None:
+    """`show mlt` shows MLT 403 with DOT1Q enabled; its running-config does
+    not print `mlt 403 encapsulation dot1q`. So the config check takes the
+    line as in effect, and finds the whole block on the switch."""
+    lines = _read("r3_node-a_show_mlt_lacp_no_partner.txt").splitlines()
+    header = next(i for i, line in enumerate(lines) if "DOT1Q" in line)
+    encap_row = next(line for line in lines[header:] if line.startswith("403"))
+    assert encap_row.split()[2] == "enable"                     # the DOT1Q column
+    running = _read("r3_node-a_show_running_config.txt")
+    assert "mlt 403 encapsulation dot1q" not in running
+    assert config_check.check("node-a", R3_NODE_A, running).missing == []
+
+
+def test_lacp_is_off_globally_on_a_fresh_node() -> None:
+    """Without `lacp enable` in global config no port runs LACP: MLT 403 had a
+    partner and stayed 'enable down', with no members."""
+    mlts = {m.mlt_id: m for m in voss_parsers.parse_mlt(
+        _read("r3_node-a_show_mlt_lacp_no_partner.txt"))}
+    assert mlts[403].members == []
+    running = config_check.statements(_read("r3_node-a_show_running_config.txt"))
+    assert "lacp enable" not in running[""]
+    assert "lacp enable" in running["interface gigabitethernet 1/3"]
+
+
+def test_every_port_of_a_fresh_node_starts_in_auto_sense() -> None:
+    states = voss_parsers.parse_port_auto_sense(
+        _read("r3_fresh_show_interfaces_gigabitethernet_auto_sense.txt"))
+    assert set(states.values()) == {"DOWN"}
+    assert len(states) >= 12           # the capture stops at the pager

@@ -1,0 +1,38 @@
+************************************************************************************
+                Command Execution Time: Sat Nov 28 14:43:33 2026 UTC
+************************************************************************************
+
+====================================================================================================
+                                Port Auto-sense
+====================================================================================================
+-----------------------------------------------------------------------------------------------------------
+PORT     AUTO-SENSE   AUTO-SENSE         AUTO-SENSE       AUTO-SENSE         AUTO-SENSE  
+NUM      STATUS       STATE              PORT-DATA-ISID   PORT-WAIT-INTERVAL NO-NNI      
+-----------------------------------------------------------------------------------------------------------
+1/1      Enable       DOWN               --               35                 Disable     
+1/2      Enable       DOWN               --               35                 Disable     
+1/3      Enable       DOWN               --               35                 Disable     
+1/4      Enable       DOWN               --               35                 Disable     
+1/5      Enable       DOWN               --               35                 Disable     
+1/6      Enable       DOWN               --               35                 Disable     
+1/7      Enable       DOWN               --               35                 Disable     
+1/8      Enable       DOWN               --               35                 Disable     
+1/9      Enable       DOWN               --               35                 Disable     
+1/10     Enable       DOWN               --               35                 Disable     
+1/11     Enable       DOWN               --               35                 Disable     
+1/12     Enable       DOWN               --               35                 Disable     
+
+1/13     Enable       DOWN               --               35                 Disable     
+1/14     Enable       DOWN               --               35                 Disable     
+1/15     Enable       DOWN               --               35                 Disable     
+1/16     Enable       DOWN               --               35                 Disable     
+1/17     Enable       DOWN               --               35                 Disable     
+1/18     Enable       DOWN               --               35                 Disable     
+1/19     Enable       DOWN               --               35                 Disable     
+1/20     Enable       DOWN               --               35                 Disable     
+1/21     Enable       DOWN               --               35                 Disable     
+1/22     Enable       DOWN               --               35                 Disable     
+1/23     Enable       DOWN               --               35                 Disable     
+1/24     Enable       DOWN               --               35                 Disable     
+1/25     Enable       DOWN               --               35                 Disable     
+1/26     Enable       DOWN               --               35                 Disable

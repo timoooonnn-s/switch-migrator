@@ -1,0 +1,24 @@
+************************************************************************************
+                Command Execution Time: Sat Nov 28 14:49:33 2026 UTC
+************************************************************************************
+
+==================================================================================================================================
+                                                            Isid Info
+==================================================================================================================================
+ISID      ISID              PORT               MLT                ORIGIN                      ISID                            
+ID        TYPE     VLANID   INTERFACES         INTERFACES                                     NAME                            
+----------------------------------------------------------------------------------------------------------------------------------
+20040     CVLAN    40       1/4                -                  C  ---  -  ---  -  -  --    ISID-20040                      
+20077     CVLAN    77       -                  -                  C  ---  -  ---  -  -  --    ISID-20077                      
+30100     ELAN     N/A      c102:1/10-1/15     -                  C  ---  -  ---  -  -  --    ISID-30100                      
+15999999  CVLAN    4048     -                  -                  C  ---  -  ---  -  -  --    Onboarding I-SID                
+16777001  ELAN     N/A      -                  -                  C  ---  -  ---  -  -  --    FAN-ISID                        
+
+c: customer vid    u: untagged-traffic
+
+All 5 out of 5 Total Num of i-sids displayed
+
+ORIGIN Legend:
+C: manually configured; D: discovered by FA or EPT; M: FA management; E: discovered by EAP
+A: auto-sense; R: multi-area redist; RV: radius created vlan; S: static routed multicast
+l: discover by local switch  r: discover by remote VIST switch

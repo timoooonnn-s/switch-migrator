@@ -77,6 +77,8 @@ MIN_SPBM_ISID_FIELDS = 4
 # `show vlan i-sid`: VLAN_ID | I-SID | VLAN NAME | I-SID NAME on 9.x, and the
 # same without VLAN NAME on 8.x
 VLAN_ISID_COLUMNS_9X = 4
+# `show interfaces gigabitEthernet auto-sense`: port | status | state at least
+AUTO_SENSE_FIELDS = 3
 # `show isis spbm i-sid all`: HOST_NAME is the sixth column on every release
 SPBM_HOST_COLUMN = 5
 # 9.x `show i-sid` ORIGIN: one flag slot per source, 'C  ---  -  ---  -  -  --'
@@ -722,3 +724,21 @@ def parse_isis_spbm_isid(output: str) -> list[SpbmIsidRow]:
             host = tokens[-1] if tokens[-1].lower() not in ("config", "discover") else ""
         rows.append({"isid": int(tokens[0]), "type": typ.lower(), "host": host})
     return rows
+
+
+def parse_port_auto_sense(output: str) -> dict[str, str]:
+    """`show interfaces gigabitEthernet auto-sense` (9.x) -> {port: STATE} for
+    the ports whose AUTO-SENSE STATUS is Enable.
+
+    Rows: <port> <Enable|Disable> <STATE> <data-isid> <wait> <no-nni>. On a
+    factory-default 5520 every port is 'Enable DOWN'; a port auto-sense has
+    turned into a fabric link says so in STATE, which is what a check before
+    pasting needs to see.
+    """
+    states: dict[str, str] = {}
+    for line in output.splitlines():
+        tokens = line.split()
+        if len(tokens) >= AUTO_SENSE_FIELDS and PORT_RE.match(tokens[0]) \
+                and tokens[1].lower() == "enable":
+            states[tokens[0]] = tokens[2]
+    return states

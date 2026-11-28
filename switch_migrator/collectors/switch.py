@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import logging
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -53,15 +54,18 @@ class Reads:
     config: bool = False        # `show running-config`: the only tagging source
     macs: bool = False          # MAC tables, optics, counters, uptime
     keep_config: bool = True    # keep the config text; False drops it once read
+    auto_sense: bool = False    # VOSS port auto-sense state (new switches only)
 
     @staticmethod
     def for_run(*, extract_config: bool = False, migration_sheets: bool = False,
-                verify: bool = False) -> Reads:
+                verify: bool = False, check_config: bool = False) -> Reads:
         """The usual derivation: the sheets need the running-config for
         tagging, the sheets and the verification need the MACs, and only the
-        config extract keeps the config's text."""
-        return Reads(config=extract_config or migration_sheets,
-                     macs=migration_sheets or verify, keep_config=extract_config)
+        config extract and the config check keep the config's text."""
+        return Reads(config=extract_config or migration_sheets or check_config,
+                     macs=migration_sheets or verify,
+                     keep_config=extract_config or check_config,
+                     auto_sense=check_config)
 
 
 # the default: the always-needed reads only
@@ -84,12 +88,19 @@ def collect_switch(target: SwitchTarget, runner: CommandSource, cfg: Config,
     if reads.config:
         out = _run(audit, runner, "show running-config", required=False, absent_ok=True)
         audit.running_config = out or ""
+        if out:
+            _complete_vlan_names(audit, out)
         if not out:
             # absent_ok keeps this out of the warnings, but it is exactly the
             # invisibility the coverage sheet exists to end: without the config
             # the tagging columns are empty, and nothing else would say why
             audit.record_source("running-config", False,
                                 "the device returned no running-config")
+    if reads.auto_sense and target.platform is Platform.VOSS:
+        # 8.x has no auto-sense: its absence is version variance, not a finding
+        out = _run(audit, runner, "show interfaces gigabitEthernet auto-sense",
+                   required=False, absent_ok=True)
+        audit.auto_sense = voss_parsers.parse_port_auto_sense(out) if out else {}
     # Who this box is and what it runs. One read-only command on every run,
     # not only the ones that pull MACs: a report is read months later, and
     # which release printed the tables behind it is part of what it rests on.
@@ -251,7 +262,8 @@ def _read_voss_vlans(audit: SwitchAudit, runner: CommandSource) -> None:
     for vlan in audit.vlans:
         # the VLAN's own name; if 'show vlan basic' didn't cover it, fall back
         # to the I-SID name so the name column is never needlessly blank
-        vlan.name = vlan.name or names.get(vlan.vlan_id, "") or vlan.isid_name
+        vlan.name = (full_vlan_name(vlan.name, names.get(vlan.vlan_id, ""))
+                     or vlan.isid_name)
     # configured port membership per VLAN (for the inventory report); optional
     # and quiet - not every release has it and it is never load-bearing
     out = _run(audit, runner, "show vlan members", required=False, absent_ok=True)
@@ -259,6 +271,40 @@ def _read_voss_vlans(audit: SwitchAudit, runner: CommandSource) -> None:
         members = voss_parsers.parse_vlan_members(out)
         for vlan in audit.vlans:
             vlan.members = members.get(vlan.vlan_id, vlan.members)
+
+
+_VLAN_CREATE_NAME = re.compile(r'^\s*vlan create (\d+) name "([^"]*)"', re.MULTILINE)
+
+
+def _complete_vlan_names(audit: SwitchAudit, running_config: str) -> None:
+    """Whole VLAN names from the running-config, for the ones a table cut.
+
+    9.4 cuts a VLAN name with '~' in both tables that print it: `show vlan
+    i-sid` at 31 characters, `show vlan basic` at 15 (lab). Only the config
+    holds it whole, and it is read anyway whenever the sheets or a config
+    output are made."""
+    if audit.platform is not Platform.VOSS:
+        return
+    whole = {int(m.group(1)): m.group(2)
+             for m in _VLAN_CREATE_NAME.finditer(running_config)}
+    for vlan in audit.vlans:
+        if vlan.name.endswith("~") and whole.get(vlan.vlan_id, "").startswith(
+                vlan.name[:-1]):
+            vlan.name = whole[vlan.vlan_id]
+
+
+def full_vlan_name(from_isid_table: str, from_basic: str) -> str:
+    """The VLAN's name, whole where possible.
+
+    9.x `show vlan i-sid` cuts a long VLAN name at its column and marks it with
+    '~' ('dc1-servers-production-backend-~', 9.4 lab). `show vlan basic` may
+    carry it whole: it is taken when it continues the cut name, and the cut
+    one, '~' and all, otherwise - a visible cut beats a silent guess."""
+    if not from_isid_table:
+        return from_basic
+    if from_isid_table.endswith("~") and from_basic.startswith(from_isid_table[:-1]):
+        return from_basic
+    return from_isid_table
 
 
 def _merge_port_isids(audit: SwitchAudit,

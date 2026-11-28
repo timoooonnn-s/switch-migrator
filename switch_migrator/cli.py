@@ -20,13 +20,17 @@ from rich.console import Console
 
 from switch_migrator import (
     __version__,
+    anonymize,
     cabling_sheet,
+    config_check,
+    drift,
     handover,
     health,
     location,
     mac_check,
     mlt_generate,
     paths,
+    preflight,
     standard,
     verify,
     version_check,
@@ -65,7 +69,7 @@ from switch_migrator.workflow.collect import (
 )
 from switch_migrator.workflow.macs import after_recorder, mac_check_targets, run_mac_check
 from switch_migrator.workflow.outputs import OutputOptions, write_outputs, write_rack_sheet
-from switch_migrator.workflow.report import PlanSetup, ReportOptions, build_report
+from switch_migrator.workflow.report import PlanSetup, Report, ReportOptions, build_report
 
 log = logging.getLogger("switch_migrator")
 
@@ -203,6 +207,27 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "link on the NEW switches - link up, expected MACs "
                              "back, LLDP neighbor, VLANs and MLT membership. "
                              "The switches named here are the ones to collect.")
+    parser.add_argument("--check-config", nargs="?", const="", default=None,
+                        metavar="DIR",
+                        help="after pasting: read the running-config of every new "
+                             "switch with a generated config in DIR (default "
+                             "<output>/config/new, from --plan) and list every "
+                             "statement of the file the switch does not have - a "
+                             "rejected line scrolls past in a paste. The file "
+                             "names are the switches to read.")
+    parser.add_argument("--preflight", nargs="?", const="", default=None, metavar="DIR",
+                        help="before pasting: read every new switch with a "
+                             "generated config in DIR (default <output>/config/new) "
+                             "and check the file fits it - ports that do not exist "
+                             "or run IS-IS, ports already in use, MLT ids already "
+                             "taken. Reads only; the file names are the switches.")
+    parser.add_argument("--changes-since", type=Path, metavar="SNAPSHOT",
+                        help="compare the switches read now (or --from-snapshot) "
+                             "with the snapshot the plan was made from: ports "
+                             "that came up or went down, other neighbours or "
+                             "devices, changed VLANs and MLTs - what the cabling "
+                             "sheet does not know yet. Use with --migration-sheets "
+                             "so VLANs and MACs are read as well.")
     parser.add_argument("--mac-snapshot", type=Path, metavar="DIR",
                         help="also save a migration-check snapshot of every "
                              "switch read in this run, on the same sessions - "
@@ -297,7 +322,7 @@ def setup_logging(output_dir: Path, debug: bool) -> None:
 # working directory first and in the tool's home second (paths.input_path);
 # the ones that name something to WRITE (-o, --mac-snapshot, --save-snapshot)
 # stay exactly as typed, because a run writes where it was told to.
-_INPUT_PATHS = ("inventory", "offline", "from_snapshot", "pins",
+_INPUT_PATHS = ("inventory", "offline", "from_snapshot", "pins", "changes_since",
                 "verify_migration", "generate_mlt", "rack_sheet")
 
 
@@ -551,7 +576,8 @@ def _collect_options(args: argparse.Namespace) -> CollectOptions:
     return CollectOptions(
         reads=Reads.for_run(extract_config=args.extract_config,
                             migration_sheets=args.migration_sheets,
-                            verify=bool(args.verify_migration)),
+                            verify=bool(args.verify_migration),
+                            check_config=_reads_generated(args)),
         fabric=not args.no_fabric, offline=args.offline, dry_run=args.dry_run,
         raw_dir=(args.output_dir / "raw") if args.save_raw else None)
 
@@ -567,7 +593,9 @@ def _report_options(args: argparse.Namespace, cfg: Config, run: _Run) -> ReportO
     return ReportOptions(
         fabric_checked=not args.no_fabric, migration_sheets=args.migration_sheets,
         new_switches=new_switch_names(args.new_switch), plan=run.plan,
-        split=split, health=args.health_check, verify_sheet=run.verify_sheet)
+        split=split, health=args.health_check, verify_sheet=run.verify_sheet,
+        check_config=run.check_config, changes_since=run.changes_since,
+        preflight=run.preflight)
 
 
 def _output_options(args: argparse.Namespace, stamp: str) -> OutputOptions:
@@ -586,6 +614,86 @@ class _Run:
     dvr_creds: Credentials
     plan: PlanSetup | None = None
     verify_sheet: cabling_sheet.Sheet | None = None
+    check_config: dict[str, str] | None = None
+    changes_since: tuple[list[SwitchAudit], str] | None = None
+    preflight: dict[str, str] | None = None
+
+
+def _reads_generated(args: argparse.Namespace) -> bool:
+    """--check-config or --preflight: a run about the generated configs."""
+    return args.check_config is not None or args.preflight is not None
+
+
+def _config_check_only(args: argparse.Namespace) -> bool:
+    """A config check (before or after the paste) on its own reads the new
+    switches and nothing else: no fabric to compare, no DvR controllers to log
+    in to."""
+    return _reads_generated(args) and not (
+        args.migration_sheets or args.verify_migration or args.health_check
+        or args.extract_config or args.plan)
+
+
+def _load_generated(value: str, flag: str, args: argparse.Namespace,
+                    targets: list[SwitchTarget],
+                    console: Console) -> tuple[dict[str, str], list[SwitchTarget]]:
+    """The generated configs `flag` is about, and the switches to read for them."""
+    folder = (paths.input_path(Path(value)) if value
+              else args.output_dir / "config" / "new")
+    if not folder.exists():
+        raise ConfigError(f"{flag}: {folder} does not exist - run --plan "
+                          f"first, or name the folder of generated configs")
+    generated = config_check.load_generated(folder)
+    if not generated:
+        raise ConfigError(f"{flag}: no .cfg file in {folder}")
+    if not targets:
+        console.print(f"{flag}: reading the {len(generated)} new switch(es) named "
+                      f"by the files in {folder}: {', '.join(sorted(generated))} "
+                      f"[dim](assumed VOSS; use -i/-s to say otherwise)[/dim]")
+        targets = [SwitchTarget(name=n, host=n, platform=Platform.VOSS)
+                   for n in sorted(generated)]
+    return generated, targets
+
+
+@dataclass
+class _AfterInputs:
+    """What the checks after a change read before any switch is: the sheet to
+    verify, the configs to check, the plan's snapshot - and, when they name
+    the switches, the switches."""
+    targets: list[SwitchTarget]
+    verify_sheet: cabling_sheet.Sheet | None = None
+    check_config: dict[str, str] | None = None
+    changes_since: tuple[list[SwitchAudit], str] | None = None
+    preflight: dict[str, str] | None = None
+
+
+def _after_inputs(args: argparse.Namespace, targets: list[SwitchTarget],
+                  console: Console) -> _AfterInputs:
+    out = _AfterInputs(targets)
+    if args.verify_migration:
+        try:
+            out.verify_sheet = _load_sheet(args.verify_migration, args)
+        except cabling_sheet.SheetError as exc:
+            raise ConfigError(str(exc)) from None
+        if not out.targets:
+            # the sheet already names the switches to check: the new ones the
+            # links were moved onto. They are fabric leaves, hence VOSS.
+            out.targets = _targets_from_sheet(args, console)
+    if args.check_config is not None:
+        out.check_config, out.targets = _load_generated(
+            args.check_config, "--check-config", args, out.targets, console)
+    if args.preflight is not None:
+        out.preflight, out.targets = _load_generated(
+            args.preflight, "--preflight", args, out.targets, console)
+    if _config_check_only(args):
+        # nothing to compare against a fabric: the whole run is --no-fabric
+        args.no_fabric = True
+    if args.changes_since is not None:
+        try:
+            before, _, _ = snapshot_mod.load(args.changes_since)
+        except snapshot_mod.SnapshotError as exc:
+            raise ConfigError(f"--changes-since: {exc}") from None
+        out.changes_since = (before, args.changes_since.name)
+    return out
 
 
 def _prepare(args: argparse.Namespace, console: Console) -> _Run:
@@ -595,23 +703,16 @@ def _prepare(args: argparse.Namespace, console: Console) -> _Run:
     # compares nothing. Neither needs the DvR/I-SID sections to be present.
     cfg = load_config(args.config,
                       require_fabric=(not args.no_fabric and not from_snapshot
-                                      and not args.generate_mlt))
+                                      and not args.generate_mlt
+                                      and not _config_check_only(args)))
     targets = _named_targets(args, cfg, console)
     if args.location_group:
         try:
             location.parse_group_args(args.location_group)
         except ValueError as exc:
             raise ConfigError(str(exc)) from None
-    verify_sheet = None
-    if args.verify_migration:
-        try:
-            verify_sheet = _load_sheet(args.verify_migration, args)
-        except cabling_sheet.SheetError as exc:
-            raise ConfigError(str(exc)) from None
-        if not targets:
-            # the sheet already names the switches to check: the new ones the
-            # links were moved onto. They are fabric leaves, hence VOSS.
-            targets = _targets_from_sheet(args, console)
+    inputs = _after_inputs(args, targets, console)
+    targets = inputs.targets
     _check_mac_args(args, from_snapshot, console)
     if args.save_snapshot:          # an explicit file name, not the '' sentinel
         try:
@@ -630,14 +731,16 @@ def _prepare(args: argparse.Namespace, console: Console) -> _Run:
                       "cabling sheet - add --migration-sheets for them to have any "
                       "effect.[/yellow]")
     creds, dvr_creds = _credentials(args, cfg)
-    return _Run(cfg, targets, creds, dvr_creds, plan, verify_sheet)
+    return _Run(cfg, targets, creds, dvr_creds, plan, inputs.verify_sheet,
+                inputs.check_config, inputs.changes_since, inputs.preflight)
 
 
 def _named_targets(args: argparse.Namespace, cfg: Config,
                    console: Console) -> list[SwitchTarget]:
     """The switches named by -i/-s, or the default inventory when none are."""
     if not args.inventory and not args.switch and not args.from_snapshot \
-            and not args.generate_mlt and not args.verify_migration:
+            and not args.generate_mlt and not args.verify_migration \
+            and not _reads_generated(args):
         # no switches named anywhere: fall back to the config's default
         # inventory (or a ./switches.yaml), so routine runs need no -i
         fallback = default_inventory(cfg)
@@ -751,6 +854,63 @@ def _print_verification(report: verify.VerifyReport, console: Console) -> None:
                           f"{v.old_port} -> {v.new_switch} {v.new_port}: {v.why}")
 
 
+# changes since the plan printed on the console; the sheet has them all
+SHOW_CHANGES = 15
+
+
+def _print_findings(report: Report, console: Console) -> None:
+    """The console lines of the checks a report carries."""
+    if report.health is not None:
+        _render_health(report.health, console)
+    if report.verify is not None:
+        _print_verification(report.verify, console)
+    if report.config_check is not None:
+        _print_config_check(report.config_check, console)
+    if report.changes is not None:
+        _print_changes(report.changes, console)
+    if report.preflight is not None:
+        _print_preflight(report.preflight, console)
+
+
+def _print_preflight(results: list[preflight.PreflightResult], console: Console) -> None:
+    for r in results:
+        if r.problem:
+            console.print(f"[bold red]Preflight {r.switch}:[/bold red] {r.problem}")
+            continue
+        color = "bold red" if r.errors else "bold green"
+        console.print(f"[{color}]Preflight {r.switch}:[/{color}] {len(r.errors)} "
+                      f"error(s), {len(r.findings) - len(r.errors)} other finding(s)")
+        for f in r.findings:
+            if f.level != preflight.NOTE:
+                console.print(f"  [{'red' if f.level == preflight.ERROR else 'yellow'}]"
+                              f"{f.level}[/] {f.where}: {f.what}")
+
+
+def _print_changes(found: list[drift.Change], console: Console) -> None:
+    warns = [c for c in found if c.severity == drift.WARN]
+    color = "bold yellow" if warns else "bold green"
+    console.print(f"[{color}]Changes since the plan:[/{color}] {len(warns)} that "
+                  f"affect it, {len(found) - len(warns)} note(s) - see the "
+                  f"'Changes Since Plan' sheet")
+    for c in warns[:SHOW_CHANGES]:
+        console.print(f"  [yellow]{c.switch} {c.where}[/yellow]: {c.what} "
+                      f"({c.before} -> {c.after})")
+
+
+def _print_config_check(results: list[config_check.CheckResult],
+                        console: Console) -> None:
+    for r in results:
+        if r.problem:
+            console.print(f"[bold red]Config check {r.switch}:[/bold red] {r.problem}")
+            continue
+        color = "bold red" if r.missing else "bold green"
+        console.print(f"[{color}]Config check {r.switch}:[/{color}] {r.present} of "
+                      f"{r.expected} statement(s) on the switch, {len(r.missing)} "
+                      f"missing, {len(r.extra)} extra")
+        for f in r.missing:
+            console.print(f"  [red]MISSING[/red] {f.context}: {f.statement}")
+
+
 def _run(args: argparse.Namespace, run: _Run, console: Console) -> int:
     started = datetime.now()
     stamp = started.strftime("%Y%m%d-%H%M%S")
@@ -770,10 +930,7 @@ def _run(args: argparse.Namespace, run: _Run, console: Console) -> int:
     report = build_report(audits, fabric, run.cfg, _report_options(args, run.cfg, run),
                           console)
     console_report.render(report.tables, Console(), verbose=args.verbose)
-    if report.health is not None:
-        _render_health(report.health, console)
-    if report.verify is not None:
-        _print_verification(report.verify, console)
+    _print_findings(report, console)
 
     written: list[Path] = []
     mac_check_failed = False
@@ -893,7 +1050,11 @@ def expand_verb(argv: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    raw_argv = expand_verb(sys.argv[1:] if argv is None else argv)
+    given = sys.argv[1:] if argv is None else argv
+    if given and given[0] == "anonymize":
+        # files in, files out: no config, no credentials, no device
+        return anonymize.main(given[1:])
+    raw_argv = expand_verb(given)
     args = build_arg_parser().parse_args(raw_argv)
     console = Console(stderr=True)
 

@@ -214,6 +214,9 @@ def _write_table(wb: Workbook, table: Table, used_titles: set[str]) -> None:
                 # the technician's columns keep their own shading even on a
                 # coloured row - that is where the eye has to land
                 cell.fill = _MANUAL_FILL
+                # Text, so Excel keeps what is typed: in a General cell a
+                # technician's '1/7' becomes the 7th of January
+                cell.number_format = "@"
                 if protect:
                     cell.protection = Protection(locked=False)
             elif fill is not None:

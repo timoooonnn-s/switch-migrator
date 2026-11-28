@@ -1,0 +1,16 @@
+************************************************************************************
+                Command Execution Time: Sat Nov 28 14:32:36 2026 UTC
+************************************************************************************
+
+============================================================================================================================================
+                                                              I-SID Fdb Table
+============================================================================================================================================
+I-SID     STATUS     MAC-ADDRESS        INTERFACE        TYPE       DEST-MAC           BVLAN DEST-SYSNAME       AREA-ROLE  AREA-NAME        
+--------------------------------------------------------------------------------------------------------------------------------------------
+
+c: customer vid   u: untagged-traffic
+C: manually configured; D: discovered by FA or EPT
+M: FA management; E: discovered by EAP; A: auto-sense
+l: discover by local switch  r: discover by remote VIST switch
+
+All 0 out of 0 Total Num of i-sid FDB Entries displayed

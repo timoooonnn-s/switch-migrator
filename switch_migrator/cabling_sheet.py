@@ -25,6 +25,7 @@ import csv
 import io
 import re
 from dataclasses import dataclass, field
+from datetime import date, time
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,14 @@ class Sheet:
     @property
     def pending(self) -> list[CablingRow]:
         return [r for r in self.rows if not r.migrated]
+
+    @property
+    def planned(self) -> bool:
+        """Was this sheet written by --plan? Then its NEW MLT ID column is the
+        plan's decision, blanks included: a link the plan made a plain port
+        (a one-link MLT, an SMLT leg without its peer) has no NEW MLT ID on
+        purpose, and its old MLT id must not bring the aggregation back."""
+        return any(r.plan_note for r in self.rows)
 
     @property
     def tracks_done(self) -> bool:
@@ -263,6 +272,15 @@ def _set_field(row: CablingRow, field_name: str, text: str) -> None:
 def _build_row(mapping: dict[str, object], number: int) -> CablingRow:
     row = CablingRow(row_number=number)
     for field_name, raw in mapping.items():
+        if field_name in ("old_port", "new_port") and isinstance(raw, (date, time)):
+            # Excel turned a typed '1/7' into a date, and which of 1 July and
+            # 7 January it meant depends on the laptop's locale - so it is not
+            # read back as a port but left empty, which the checks below and
+            # the verification report as a row to fix
+            row.problems.append(
+                f"{field_name.replace('_', ' ')} is a date ({raw}) - Excel "
+                f"converted the port number; retype it as text, e.g. '1/7'")
+            continue
         _set_field(row, field_name, _cell(raw))
     # a half-filled row is the one thing worth complaining about: it means a
     # technician started the line and something interrupted them

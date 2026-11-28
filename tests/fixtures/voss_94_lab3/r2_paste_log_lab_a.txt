@@ -1,0 +1,352 @@
+5520-24T-FabricEngine:1(config)#prompt node-a
+prompt node-a
+node-a:1(config)#
+agentGoComplete Cannot open file [/intflash/reboot_reason.txt]. error code 2 [S_errno_ENOENT]
+
+
+node-a:1(config)## ==========================================================================
+# NEW SWITCH CONFIG - lab-a - GENERATED, REVIEW BEFORE PASTING
+# From the plan: 5 link(s) from ers-1; SMLT peer lab-b
+# Access ports 1/1-1/20; the last 4 are uplinks and are not touched.
+#
+# Contains ONLY the MLTs, the ports and the flex-UNI I-SID services.
+# Not here, on purpose: everything ZTP set (domain, DNS, syslog, SSH, SNMP,
+# mgmt) and the vIST / NNI uplinks.
+# Apply after review: enable / configure terminal / <paste> / end
+#
+# UNVERIFIED - no real capture shows these yet; check them on the
+# first switch before pasting the rest:
+#   - 'mlt <id> encapsulation dot1q': the form a 9.4 switch prints for a tagged MLT, not yet pasted as a command
+#   - LACP members join from the port side ('lacp key <id> aggregation enable', 'lacp enable'): accepted by 9.4, membership not yet seen in 'show mlt'
+#
+# PROBLEMS - read these first:
+# [!] 1/18 (old ers-1 1/6): VLAN 695 was tagged AND the native VLAN on the old port - flexrry a c-vid and untagged traffic of one I-SID on one port. Emitted as tagged c-vid only; if the device also sends untagged frames, decide by hand
+# ==========================================================================
+
+#
+# PORTS: AUTO-SENSE OFF (a factory-default switch has it on, and refuses MLT members)
+#
+interface GigabitEthernet 1/1
+no auto-sense enable
+exit
+interface GigabitEthernet 1/2
+no auto-sense enable
+exit
+interface GigabitEthernet 1/18
+no auto-sense enable
+exit
+interface GigabitEthernet 1/19
+no auto-sense enable
+exit
+interface GigabitEthernet 1/20
+no auto-sense enable
+exit
+
+#
+# MLT CONFIGURATION
+#
+
+# MLT 401 "f11" - id/name from the plan (4xx of the first port)
+#   was: ers-1 MLT 1
+#   carried VLAN(s): 2200
+mlt 401 enable name "f11"
+# members join from the port side (LACP key 401): 1/1
+mlt 401 encapsulation dot1q
+
+# MLT 402 "f12" - id/name from the plan (4xx of the first port)
+#   was: ers-1 MLT 2
+#   carried VLAN(s): 2200
+mlt 402 enable name "f12"
+mlt 402 member 1/2
+mlt 402 encapsulation dot1q
+
+#
+# MLT INTERFACE CONFIGURATION
+#
+
+interface mlt 401
+smlt
+lacp enable key 401
+flex-uni enable
+exit
+
+interface mlt 402
+smlt
+flex-uni enable
+exit
+
+#
+# PORT CONFIGURATION - PHASE I
+#
+
+interface GigabitEthernet 1/18
+encapsulation dot1q
+exit
+
+interface GigabitEthernet 1/20
+encapsulation dot1q
+exit
+
+#
+# PORT CONFIGURATION - PHASE II
+#
+
+# 1/1 <- ers-1 1/5 - dual-homed (MLT 1 on ers-1)
+interface GigabitEthernet 1/1
+lacp key 401 aggregation enable
+lacp enable
+no shutdown
+exit
+
+# 1/2 <- ers-1 1/7 - dual-homed (MLT 2 on ers-1)
+interface GigabitEthernet 1/2
+no shutdown
+exit
+
+# 1/18 <- ers-1 1/6 - single-homed
+interface GigabitEthernet 1/18
+default-vlan-id 0
+flex-uni enable
+# [!] was admin-down on the old switch
+shutdown
+slpp-guard enable timeout 0
+spanning-tree mstp edge-port true
+exit
+
+# 1/19 <- ers-1 1/3 - single-homed
+interface GigabitEthernet 1/19
+default-vlan-id 0
+flex-uni enable
+no shutdown
+slpp-guard enable timeout 0
+spanning-tree mstp edge-port true
+exit
+
+# 1/20 <- ers-1 1/1 - single-homed
+interface GigabitEthernet 1/20
+default-vlan-id 0
+name "desk-12"
+flex-uni enable
+no shutdown
+slpp-guard enable timeout 0
+spanning-tree mstp edge-port true
+exit
+
+#
+# I-SID CONFIGURATION
+#
+# VLAN 31 on 1/19 (old ers-1 1/3): reserved estate-wide - not configured
+
+# from the old switch / the fabric
+i-sid 2500695 elan
+c-vid 695 port 1/18
+untagged-traffic port 1/19
+untagged-traffic port 1/20
+exit
+
+# from the old switch / the fabric
+i-sid 2502200 elan
+c-vid 2200 mlt 401
+c-vid 2200 mlt from the old switch / the fabric
+i-sid 2510735 elan
+c-vid 735 port 1/20
+exit
+# ==========================================================================
+node-a:1(config)## NEW SWITCH CONFIG - lab-a - GENERATED, REVIEW BEFORE PASTING
+node-a:1(config)## From the plan: 5 link(s) from ers-1; SMLT peer lab-b
+node-a:1(config)## Access ports 1/1-1/20; the last 4 are uplinks and are not touched.
+node-a:1(config)##
+node-a:1(config)## Contains ONLY the MLTs, the ports and the flex-UNI I-SID services.
+node-a:1(config)## Not here, on purpose: everything ZTP set (domain, DNS, syslog, SSH, SNMP,
+node-a:1(config)## mgmt) and the vIST / NNI uplinks.
+node-a:1(config)## Apply after review: enable / configure terminal / <paste> / end
+node-a:1(config)##
+node-a:1(config)## UNVERIFIED - no real capture shows these yet; check them on the
+node-a:1(config)## first switch before pasting the rest:
+node-a:1(config)#$e form a 9.4 switch prints for a tagged MLT, not yet pasted as a command        
+node-a:1(config)#$ enable', 'lacp enable'): accepted by 9.4, membership not yet seen in 'show mlt'
+node-a:1(config)##
+node-a:1(config)## PROBLEMS - read these first:
+node-a:1(config)#$ as tagged c-vid only; if the device also sends untagged frames, decide by hand 
+node-a:1(config)## ==========================================================================
+node-a:1(config)#
+node-a:1(config)##
+node-a:1(config)#$UTO-SENSE OFF (a factory-default switch has it on, and refuses MLT members)     
+node-a:1(config)##
+node-a:1(config)#interface GigabitEthernet 1/1
+node-a:1(config-if)#no auto-sense enable
+node-a:1(config-if)#exit
+node-a:1(config)#interface GigabitEthernet 1/2
+node-a:1(config-if)#no auto-sense enable
+node-a:1(config-if)#exit
+node-a:1(config)#interface GigabitEthernet 1/18
+node-a:1(config-if)#no auto-sense enable
+node-a:1(config-if)#exit
+node-a:1(config)#interface GigabitEthernet 1/19
+1 2026-11-28T15:35:09.210Z node-a CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/1 entered OFF state
+1 2026-11-28T15:35:09.512Z node-a CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/2 entered OFF state
+node-a:1(config-if)#no auto-sense enable
+node-a:1(config-if)#exit
+node-a:1(config)#interface GigabitEthernet 1/20
+node-a:1(config-if)#no auto-sense enable
+node-a:1(config-if)#exit
+1 2026-11-28T15:35:09.816Z node-a CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/18 entered OFF state
+node-a:1(config)#
+node-a:1(config)##
+node-a:1(config)## MLT CONFIGURATION
+node-a:1(config)##
+node-a:1(config)#
+1 2026-11-28T15:35:10.119Z node-a CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/19 entered OFF state
+1 2026-11-28T15:35:10.421Z node-a CP1 - 0x0000c626 - 00000000 GlobalRouter HW INFO Auto-Sense port 1/20 entered OFF state
+node-a:1(config)## MLT 401 "f11" - id/name from the plan (4xx of the first port)
+node-a:1(config)##   was: ers-1 MLT 1
+node-a:1(config)##   carried VLAN(s): 2200
+node-a:1(config)#mlt 401 enable name "f11"
+node-a:1(config)## members join from the port side (LACP key 401): 1/1
+node-a:1(config)#mlt 401 encapsulation dot1q
+node-a:1(config)#
+node-a:1(config)## MLT 402 "f12" - id/name from the plan (4xx of the first port)
+node-a:1(config)##   was: ers-1 MLT 2
+node-a:1(config)##   carried VLAN(s): 2200
+node-a:1(config)#mlt 402 enable name "f12"
+node-a:1(config)#mlt 402 member 1/2
+node-a:1(config)#mlt 402 encapsulation dot1q
+node-a:1(config)#
+node-a:1(config)##
+node-a:1(config)## MLT INTERFACE CONFIGURATION
+node-a:1(config)##
+node-a:1(config)#
+node-a:1(config)#interface mlt 401
+node-a:1(config-mlt)#smlt
+
+INFO : The spanning tree protocol is disabled on the MLT port(s)
+while configured with SMLT!
+
+WARNING: If LACP is configured for SMLT, The same LACP smlt-sys-id must be configured on both sides.
+
+node-a:1(config-mlt)#lacp enable key 401
+node-a:1(config-mlt)#flex-uni enable
+node-a:1(config-mlt)#exit
+node-a:1(config)#
+node-a:1(config)#interface mlt 402
+node-a:1(config-mlt)#smlt
+
+INFO : The spanning tree protocol is disabled on the MLT port(s)
+while configured with SMLT!
+
+WARNING: If LACP is configured for SMLT, The same LACP smlt-sys-id must be configured on both sides.
+
+node-a:1(config-mlt)#flex-uni enable
+node-a:1(config-mlt)#exit
+node-a:1(config)#
+node-a:1(config)##
+node-a:1(config)## PORT CONFIGURATION - PHASE I
+node-a:1(config)##
+node-a:1(config)#
+node-a:1(config)#interface GigabitEthernet 1/18
+node-a:1(config-if)#encapsulation dot1q
+node-a:1(config-if)#exit
+node-a:1(config)#
+node-a:1(config)#interface GigabitEthernet 1/20
+node-a:1(config-if)#encapsulation dot1q
+node-a:1(config-if)#exit
+node-a:1(config)#
+node-a:1(config)##
+node-a:1(config)## PORT CONFIGURATION - PHASE II
+node-a:1(config)##
+node-a:1(config)#
+node-a:1(config)## 1/1 <- ers-1 1/5 - dual-homed (MLT 1 on ers-1)
+node-a:1(config)#interface GigabitEthernet 1/1
+node-a:1(config-if)#lacp key 401 aggregation enable
+node-a:1(config-if)#lacp enable
+node-a:1(config-if)#no shutdown
+node-a:1(config-if)#exit
+node-a:1(config)#
+node-a:1(config)## 1/2 <- ers-1 1/7 - dual-homed (MLT 2 on ers-1)
+node-a:1(config)#interface GigabitEthernet 1/2
+node-a:1(config-if)#no shutdown
+node-a:1(config-if)#exit
+node-a:1(config)#
+node-a:1(config)## 1/18 <- ers-1 1/6 - single-homed
+node-a:1(config)#interface GigabitEthernet 1/18
+node-a:1(config-if)#default-vlan-id 0
+node-a:1(config-if)#flex-uni enable
+node-a:1(config-if)## [!] was admin-down on the old switch
+node-a:1(config-if)#shutdown
+node-a:1(config-if)#slpp-guard enable timeout 0
+node-a:1(config-if)#spanning-tree mstp edge-port true
+
+Info: Port-1/18, changing edge-port setting success
+
+Warning: Admin Edge Port status changes will take effect
+         only after the port is bounced!
+
+node-a:1(config-if)#exit
+node-a:1(config)#
+node-a:1(config)## 1/19 <- ers-1 1/3 - single-homed
+1 2026-11-28T15:35:17.397Z node-a CP1 - 0x0000c5e7 - 00300001.209 DYNAMIC SET GlobalRouter HW INFO Link Down(1/18)
+node-a:1(config)#interface GigabitEthernet 1/19
+node-a:1(config-if)#default-vlan-id 0
+node-a:1(config-if)#flex-uni enable
+node-a:1(config-if)#no shutdown
+node-a:1(config-if)#slpp-guard enable timeout 0
+1 2026-11-28T15:35:17.606Z node-a CP1 - 0x0000c5d3 - 00000000 GlobalRouter HW INFO Admin Edge Port status changes will take effect only after the port is bounced.
+node-a:1(config-if)#spanning-tree mstp edge-port true
+
+Info: Port-1/19, changing edge-port setting success
+
+Warning: Admin Edge Port status changes will take effect
+         only after the port is bounced!
+
+node-a:1(config-if)#exit
+node-a:1(config)#
+node-a:1(config)## 1/20 <- ers-1 1/1 - single-homed
+node-a:1(config)#interface GigabitEthernet 1/20
+node-a:1(config-if)#default-vlan-id 0
+node-a:1(config-if)#name "desk-12"
+node-a:1(config-if)#flex-uni enable
+node-a:1(config-if)#no shutdown
+node-a:1(config-if)#slpp-guard enable timeout 0
+1 2026-11-28T15:35:18.517Z node-a CP1 - 0x0000c5d3 - 00000000 GlobalRouter HW INFO Admin Edge Port status changes will take effect only after the port is bounced.
+node-a:1(config-if)#spanning-tree mstp edge-port true
+
+Info: Port-1/20, changing edge-port setting success
+
+Warning: Admin Edge Port status changes will take effect
+         only after the port is bounced!
+
+node-a:1(config-if)#exit
+node-a:1(config)#
+node-a:1(config)##
+node-a:1(config)## I-SID CONFIGURATION
+node-a:1(config)##
+node-a:1(config)## VLAN 31 on 1/19 (old ers-1 1/3): reserved estate-wide - not configured
+node-a:1(config)#
+node-a:1(config)## from the old switch / the fabric
+node-a:1(config)#i-sid 2500695 elan
+1 2026-11-28T15:35:19.525Z node-a CP1 - 0x0000c5d3 - 00000000 GlobalRouter HW INFO Admin Edge Port status changes will take effect only after the port is bounced.
+node-a:1(elan:2500695)#c-vid 695 port 1/18
+node-a:1(elan:2500695)#untagged-traffic port 1/19
+node-a:1(elan:2500695)#untagged-traffic port 1/20
+node-a:1(elan:2500695)#exit
+node-a:1(config)#
+node-a:1(config)## from the old switch / the fabric
+node-a:1(config)#i-sid 2502200 elan
+node-a:1(elan:2502200)#c-vid 2200 mlt 401
+node-a:1(elan:2502200)#c-vid 2200 mlt 402
+node-a:1(elan:2502200)#exit
+node-a:1(config)#
+node-a:1(config)## from the old switch / the fabric
+node-a:1(config)#i-sid 2510735 elan
+node-a:1(elan:2510735)#c-vid 735 port 1/20
+node-a:1(elan:2510735)#exit
+node-a:1(config)#
+
+node-a:1(config)#
+end
+show running-config
+show mlt
+show lacp interface gigabitEthernet 1/1
+show interfaces gigabitEthernet i-sid
+show i-sid
+node-a:1(config)#end

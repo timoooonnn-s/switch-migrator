@@ -222,6 +222,10 @@ class SwitchAudit:
     # rows from `show interfaces gigabitEthernet i-sid`, kept so the per-port
     # VLAN/I-SID columns need no second call
     port_isid_rows: list[PortIsidRow] = field(default_factory=list)
+    # {port: auto-sense STATE} for ports with auto-sense enabled, from `show
+    # interfaces gigabitEthernet auto-sense` - read only for the checks of a
+    # NEW switch (a factory-default Fabric Engine has it on every port)
+    auto_sense: dict[str, str] = field(default_factory=dict)
     # which sources answered on this device, for the coverage report
     sources: list[SourceStatus] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)

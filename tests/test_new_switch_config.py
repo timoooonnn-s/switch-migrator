@@ -6,6 +6,7 @@ from pathlib import Path
 
 from switch_migrator import cli
 from switch_migrator.config import Config, SshSettings
+from switch_migrator.config_check import statements
 from switch_migrator.models import (
     BOTH,
     TAGGED,
@@ -96,12 +97,22 @@ def test_an_smlt_gets_the_same_4xx_on_both_peers_with_its_lacp_and_service():
     for switch in ("leaf-a", "leaf-b"):
         text = configs[switch].text
         assert 'mlt 401 enable name "f11"' in text
-        assert "mlt 401 member 1/1" in text
+        # LACP: members join from the port side - a 9.4 switch accepted that
+        assert "mlt 401 member" not in text
+        # tagging on the port before LACP runs on it, as the working lab
+        # builds do; LACP on globally is named, not set (global config)
+        assert ("interface GigabitEthernet 1/1\nencapsulation dot1q\n"
+                "lacp key 401 aggregation enable\nlacp enable\nno shutdown\nexit") in text
+        assert "NEEDS GLOBAL CONFIG" in text
+        assert "'lacp enable' in global config" in text
         block = _block(text, "interface mlt 401")
         assert block.splitlines()[1:4] == ["smlt", "lacp enable key 401", "flex-uni enable"]
+        assert "encapsulation" not in block          # invalid input inside interface mlt
+        assert "mlt 401 encapsulation dot1q" in text  # the form the switch prints
         assert "c-vid 2200 mlt 401" in _block(text, "i-sid 2502200 elan")
-        assert {UNVERIFIED_CVID_MLT, UNVERIFIED_MLT_ENCAP, UNVERIFIED_LACP_MEMBERS} \
+        assert {UNVERIFIED_MLT_ENCAP, UNVERIFIED_LACP_MEMBERS} \
             <= set(configs[switch].unverified)
+        assert UNVERIFIED_CVID_MLT not in configs[switch].unverified   # tagged only
         assert "# UNVERIFIED" in text
 
 
@@ -156,7 +167,7 @@ def test_nothing_ztp_owns_can_appear():
 
 def test_one_untagged_service_per_port():
     audit = _stack()
-    audit.ports[0].bindings.append(_b(VOICE, 2510735, UNTAGGED))
+    audit.ports[0].bindings.append(_b(SRV, 2502200, UNTAGGED))
     plan = make_plan([audit], ["leaf-a", "leaf-b"], Layout(ports=28, uplinks=4))
     problems = [p for c in render_all([audit], plan, _cfg()) for p in c.problems]
     assert any("untagged traffic would land in I-SID" in p for p in problems)
@@ -179,3 +190,70 @@ def test_plan_writes_one_config_per_new_switch(tmp_path):
     assert sorted(p.name for p in new.glob("*.cfg")) == ["leaf-a.cfg", "leaf-b.cfg"]
     assert "no spanning-tree mstp" in (new / "leaf-a.cfg").read_text()   # port_lines
     assert list(new.glob("*.isid-decisions.txt"))      # no fabric: every VLAN asks
+
+
+def test_an_isid_outside_the_convention_is_used_but_flagged():
+    """VLAN ids are local and the fabric is not: an attachment that does not
+    follow the convention may be another site's service on the same VLAN id.
+    It is still the best evidence, so it is used - and said loudly."""
+    audit = _stack()
+    odd = 9990695
+    for port in audit.ports:
+        for b in port.bindings:
+            if b.vlan == DATA:
+                b.isid = odd
+    plan = make_plan([audit], ["leaf-a", "leaf-b"], Layout(ports=28, uplinks=4))
+    configs = {c.switch: c for c in render_all([audit], plan, _cfg())}
+    text = "".join(c.text for c in configs.values())
+    problems = [p for c in configs.values() for p in c.problems]
+
+    assert f"i-sid {odd} elan" in text
+    assert "NOT the convention" in text
+    assert any(f"I-SID {odd}" in p and "not a convention I-SID" in p for p in problems)
+    # a convention I-SID raises nothing
+    assert not any("I-SID 2510735" in p for p in problems)
+
+
+def test_every_port_has_auto_sense_turned_off_before_anything_else():
+    """A safety net: the DC runs without auto-sense, but a port where it was
+    left on refuses to become an MLT member (9.4 lab: 'Manual configuration
+    not allowed on Auto-Sense port'). One block per run of ports."""
+    configs, plan = _configs()
+    for switch, result in configs.items():
+        before_mlts = result.text[:result.text.index("MLT CONFIGURATION")]
+        blocks = statements(before_mlts)
+        for move in (m for m in plan.moves if m.new_switch == switch):
+            assert "no auto-sense enable" in \
+                blocks[f"interface gigabitethernet {move.new_port}"]
+        heads = [line for line in before_mlts.splitlines()
+                 if line.startswith("interface GigabitEthernet")]
+        assert len(heads) < len([m for m in plan.moves if m.new_switch == switch])
+
+
+def test_tagged_and_native_in_one_isid_becomes_the_c_vid_and_a_problem():
+    """9.4 refuses c-vid and untagged-traffic of one I-SID on one port - and
+    refused the whole port list of that line, so the other ports lost their
+    service too. One target per line, and only the c-vid."""
+    configs, plan = _configs()
+    new = plan.move_for("ers-1", "1/6")      # DATA tagged + PVID on the old port
+    text = configs[new.new_switch].text
+    block = _block(text, "i-sid 2500695 elan")
+    assert f"c-vid 695 port {new.new_port}" in block
+    assert f"untagged-traffic port {new.new_port}" not in block
+    assert all("," not in line for line in block.splitlines()
+               if line.startswith(("c-vid", "untagged-traffic")))
+    assert any("tagged AND the native VLAN" in p
+               for p in configs[new.new_switch].problems)
+
+
+# commands a VOSS switch answers with a y/n question: the question eats the
+# next pasted line and every line after it runs in the wrong mode (9.4 lab)
+_ASKS_YES_NO = re.compile(r"^(no )?router isis enable$|^(boot|reset|sys shutdown|"
+                          r"delete|copy|spbm \d+ nick-name)\b", re.IGNORECASE)
+
+
+def test_no_generated_line_asks_a_question():
+    configs, _ = _configs()
+    for result in configs.values():
+        for line in result.text.splitlines():
+            assert not _ASKS_YES_NO.match(line.strip()), line

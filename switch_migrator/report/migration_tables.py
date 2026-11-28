@@ -8,7 +8,7 @@ is a decision aid rather than an inventory.
 
 from __future__ import annotations
 
-from switch_migrator import health, verify
+from switch_migrator import config_check, drift, health, preflight, verify
 from switch_migrator.report.tables import Table
 
 # how many unexpected ports the summary names before '(+N more)'
@@ -94,4 +94,56 @@ def build_verification_summary(report: verify.VerifyReport,
         t.add(["Unlisted ports up", len(extra_ports),
                f"up on a new switch but in no sheet row: {listed}{more}"],
               "warn")
+    return t
+
+
+def build_config_check(results: list[config_check.CheckResult]) -> list[Table]:
+    """Config Check Summary (one row per new switch) and Config Check (every
+    statement the switch does not have, and the extras beside them)."""
+    summary = Table("Config Check Summary",
+                    ["Switch", "Statements in the file", "On the switch", "Missing",
+                     "Extra", "Note"])
+    detail = Table("Config Check", ["Switch", "Context", "Statement", "Result",
+                                    "Meaning"])
+    for r in results:
+        severity = "error" if r.problem or r.missing else (
+            "warn" if r.extra else "ok")
+        summary.add([r.switch, r.expected, r.present, len(r.missing), len(r.extra),
+                     r.problem or ("the paste is complete" if not r.missing else
+                                   "statements missing - see Config Check")],
+                    severity)
+        for f in r.findings:
+            meaning = ("in the generated file, not on the switch - rejected or "
+                       "never pasted" if f.status == config_check.MISSING else
+                       "on the switch, not in the file - a leftover or a default")
+            detail.add([f.switch, f.context, f.statement, f.status, meaning],
+                       "error" if f.status == config_check.MISSING else "warn")
+    detail.wrap_columns = ["Meaning"]
+    return [summary, detail]
+
+
+def build_changes(found: list[drift.Change], since: str) -> Table:
+    """What changed on the old switches since the plan's snapshot."""
+    t = Table("Changes Since Plan", ["Switch", "Where", "Change", "Then", "Now"])
+    for c in found:
+        t.add([c.switch, c.where or "-", c.what, c.before, c.after],
+              "warn" if c.severity == drift.WARN else None)
+    if not found:
+        t.add(["-", "-", f"nothing changed since {since}", "", ""], "ok")
+    t.wrap_columns = ["Change"]
+    return t
+
+
+def build_preflight(results: list[preflight.PreflightResult]) -> Table:
+    """Does each generated config fit its switch - before the paste."""
+    t = Table("Preflight", ["Switch", "Where", "Level", "Finding"])
+    levels = {preflight.ERROR: "error", preflight.WARN: "warn", preflight.NOTE: None}
+    for r in results:
+        if r.problem:
+            t.add([r.switch, "-", preflight.ERROR, r.problem], "error")
+        elif not r.findings:
+            t.add([r.switch, "-", "OK", "the file fits this switch"], "ok")
+        for f in r.findings:
+            t.add([f.switch, f.where, f.level, f.what], levels[f.level])
+    t.wrap_columns = ["Finding"]
     return t
