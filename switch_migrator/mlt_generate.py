@@ -38,7 +38,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from switch_migrator import usage
+from switch_migrator import standard, usage
 from switch_migrator.cabling_sheet import CablingRow, Sheet
 from switch_migrator.parsers.common import SLOT_PORT_PARTS, port_sort_key
 
@@ -199,6 +199,14 @@ def plan(sheet: Sheet, smlt: bool = True, lacp: bool | None = None,
             p.problems.append(
                 "the old member links disagree on LACP (some yes, some no) - "
                 "LACP is emitted; check the far end")
+        if not 1 <= mlt_id <= standard.MLT_ID_MAX:
+            # an ERS aggregation `show mlt` does not list (an LACP-only key,
+            # an SLT) carries an id of its own above any real one
+            p.problems.append(
+                f"MLT id {mlt_id} does not exist on a VOSS switch (1-"
+                f"{standard.MLT_ID_MAX}) - it names an aggregation the old switch "
+                f"had no MLT for ({p.old_mlt or p.name}); set a NEW MLT ID in the "
+                f"sheet")
         not_yet = _members_not_recorded(sheet.rows, members)
         if not_yet:
             p.problems.append(

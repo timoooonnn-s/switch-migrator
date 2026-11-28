@@ -314,3 +314,13 @@ def test_a_static_mlt_keeps_its_member_line_and_tagging_is_global(tmp_path):
     assert "mlt 35 member 1/11,1/12" in text
     assert "mlt 35 encapsulation dot1q" in text
     assert "lacp" not in text.split("MLT INTERFACE CONFIGURATION")[1]
+
+
+def test_an_old_id_a_voss_switch_cannot_take_is_named(tmp_path):
+    """An ERS LACP bundle with no MLT behind it carries an id above any real
+    one (1030); carried over it would be `mlt 1030` on a VOSS switch."""
+    result = G.plan(_sheet(tmp_path, [
+        _member("7", "1/11", **{"MLT ID": "1030", "MLT name": "lacp key 30"}),
+        _member("8", "1/12", **{"MLT ID": "1030", "MLT name": "lacp key 30"}),
+    ]))
+    assert any("set a NEW MLT ID" in p for p in result.plans[0].problems)
