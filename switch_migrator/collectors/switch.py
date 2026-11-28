@@ -76,10 +76,36 @@ NO_EXTRA_READS = Reads()
 
 def collect_switch(target: SwitchTarget, runner: CommandSource, cfg: Config,
                    reads: Reads = NO_EXTRA_READS) -> SwitchAudit:
+    """Everything one switch is read for.
+
+    A crash part-way keeps what was read before it, with the crash as an error
+    of this switch - it was reachable, and its ports and VLANs are still worth
+    having. The config text is dropped either way when it was not asked to be
+    kept: a partial audit goes into a snapshot like any other."""
     audit = SwitchAudit(name=target.name, host=target.host,
                         platform=target.platform, reachable=True)
     # session-setup problems (e.g. paging disable rejected) must be visible
     audit.warnings.extend(getattr(runner, "setup_warnings", []))
+    try:
+        _read_switch(audit, target, runner, cfg, reads)
+    except Exception as exc:  # broad on purpose: keep what was read
+        audit.errors.append(f"collection stopped part-way ({exc.__class__.__name__}: "
+                            f"{exc}) - what was read before it is kept, and is "
+                            f"incomplete")
+        log.exception("[%s] collection stopped part-way", target.name)
+    finally:
+        if not reads.keep_config:
+            # The config was read for the tagging it carries, which is now in
+            # the bindings. The text itself holds RADIUS keys, SNMP users and
+            # the SPB identity, and it would otherwise travel on into the
+            # snapshot - a file meant to be handed to a colleague. Only
+            # --extract-config and the config checks keep the original.
+            audit.running_config = ""
+    return audit
+
+
+def _read_switch(audit: SwitchAudit, target: SwitchTarget, runner: CommandSource,
+                 cfg: Config, reads: Reads) -> None:
     if target.platform is Platform.VOSS:
         _collect_voss(audit, runner)
     else:
@@ -111,17 +137,9 @@ def collect_switch(target: SwitchTarget, runner: CommandSource, cfg: Config,
     # rebooted an hour ago).
     _read_identity(audit, runner)
     _enrich(audit, runner, cfg, pull_macs=reads.macs)
-    if not reads.keep_config:
-        # The config was read for the tagging it carries, which is now in the
-        # bindings. The text itself holds RADIUS keys, SNMP users and the SPB
-        # identity, and it would otherwise travel on into the snapshot - a file
-        # meant to be handed to a colleague. Only --extract-config, which
-        # exists to produce a neutralized version of it, keeps the original.
-        audit.running_config = ""
     if reads.macs:
         classify_audit(audit, unused_after_days=cfg.unused_after_days,
                        uptime_days=audit.uptime_days)
-    return audit
 
 
 def _read_identity(audit: SwitchAudit, runner: CommandSource) -> None:
