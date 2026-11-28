@@ -38,6 +38,9 @@ class VossConfigModel:
     vlan_members: dict[int, list[str]] = field(default_factory=dict)
     port_default_vlan: dict[str, int] = field(default_factory=dict)
     port_dot1q: set[str] = field(default_factory=set)
+    # `untag-port-default-vlan enable`: a tagged port sends its default VLAN
+    # untagged. Off by default (VOSS CLI reference)
+    port_untag_default: set[str] = field(default_factory=set)
     port_flex_uni: set[str] = field(default_factory=set)
     port_names: dict[str, str] = field(default_factory=dict)
     mlt_members: dict[int, list[str]] = field(default_factory=dict)
@@ -156,6 +159,9 @@ def _parse_port_block_line(model: VossConfigModel, line: str,
     if re.match(r"encapsulation dot1q", line, re.IGNORECASE):
         model.port_dot1q.update(ports)
         return
+    if re.match(r"untag-port-default-vlan(?: enable)?$", line, re.IGNORECASE):
+        model.port_untag_default.update(ports)
+        return
     if re.match(r"flex-uni enable", line, re.IGNORECASE):
         model.port_flex_uni.update(ports)
         return
@@ -242,6 +248,27 @@ def _flex_bindings(services: dict[int, FlexService]) -> list[VlanBinding]:
     return out
 
 
+def _member_tagging(model: VossConfigModel, port: str, vid: int) -> str:
+    """How VLAN `vid` egresses a member port.
+
+    A tagged port (`encapsulation dot1q`) sends EVERY VLAN tagged, its default
+    VLAN included, unless `untag-port-default-vlan enable` says otherwise (off
+    by default - VOSS CLI reference); the default VLAN additionally takes the
+    port's untagged frames, which is BOTH. Reading the default VLAN of a trunk
+    as untagged moved it to `untagged-traffic` on the new switch, where the
+    server's tagged frames no longer arrive. An access port sends its default
+    VLAN untagged. Nothing in the config: say so, do not guess."""
+    default = model.port_default_vlan.get(port)
+    dot1q = port in model.port_dot1q
+    if default == vid:
+        if not dot1q or port in model.port_untag_default:
+            return UNTAGGED
+        return BOTH
+    if default is not None or dot1q:
+        return TAGGED
+    return ""
+
+
 def port_bindings(model: VossConfigModel) -> dict[str, list[VlanBinding]]:
     """Per-port VLAN<->I-SID pairs with tagging, from the config alone."""
     result: dict[str, list[VlanBinding]] = {}
@@ -251,16 +278,9 @@ def port_bindings(model: VossConfigModel) -> dict[str, list[VlanBinding]]:
 
     for vid, members in model.vlan_members.items():
         for port in members:
-            default = model.port_default_vlan.get(port)
-            if default == vid:
-                tagging = UNTAGGED
-            elif default is not None or port in model.port_dot1q:
-                tagging = TAGGED
-            else:
-                tagging = ""      # nothing in the config says - do not guess
             result.setdefault(port, []).append(VlanBinding(
-                vlan=vid, isid=model.vlan_isid.get(vid), tagging=tagging,
-                source=SOURCE))
+                vlan=vid, isid=model.vlan_isid.get(vid),
+                tagging=_member_tagging(model, port, vid), source=SOURCE))
     for bindings in result.values():
         bindings.sort(key=lambda b: (b.vlan is None, b.vlan or 0, b.isid or 0))
     return result
