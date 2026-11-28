@@ -115,10 +115,28 @@ def test_zero_counters_with_an_unknown_uptime_are_not_trusted():
     assert cls == U.LIKELY_UNUSED
 
 
-def test_unknown_age_stays_uncertain():
+def test_unknown_age_with_nothing_on_it_is_likely_unused():
+    """Every down ERS port has an unknown age. All of them UNCERTAIN planned
+    every dead port of a stack onto the new switches - LIKELY UNUSED lists
+    them to be checked at the rack instead."""
     cls, why = U.classify_port(_port(last_change_days=None), None)
-    assert cls == U.UNCERTAIN
+    assert cls == U.LIKELY_UNUSED
     assert "unknown" in why
+
+
+def test_unknown_age_with_a_name_or_a_neighbour_stays_uncertain():
+    """Something points to a device: plan it, flagged."""
+    named = _port(last_change_days=None)
+    named.name = "srv-esx-01"
+    cls, why = U.classify_port(named, None)
+    assert cls == U.UNCERTAIN
+    assert "srv-esx-01" in why
+    seen = _port(last_change_days=None)
+    seen.lldp_neighbor = "srv-db-02"
+    assert U.classify_port(seen, None)[0] == U.UNCERTAIN
+    off = _port(last_change_days=None, admin_up=False)
+    off.name = "old-printer"
+    assert U.classify_port(off, None)[0] == U.LIKELY_UNUSED
 
 
 def test_admin_disabled_long_down_is_unused():

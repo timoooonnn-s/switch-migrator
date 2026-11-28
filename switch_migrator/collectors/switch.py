@@ -788,6 +788,12 @@ def _apply_ers_aggregation(audit: SwitchAudit) -> None:
         audit.mlts.append(MltState(SLT_MLT_BASE + slt_id, name=f"SLT {slt_id}",
                                    admin="Enabled", members=[port], smlt_id=slt_id,
                                    origin=f"single-port SMLT {slt_id} (running-config)"))
+    # the config was read: an aggregation none of whose ports runs LACP is
+    # known not to - 'LACP unknown' would send someone to check every one
+    for mlt in audit.mlts:
+        if mlt.lacp is None:
+            mlt.lacp = any(model.lacp.get(p, ers_config.ErsLacp()).aggregation
+                           for p in mlt.members)
 
 
 def _apply_ers_ist(audit: SwitchAudit, model: ers_config.ErsModel,

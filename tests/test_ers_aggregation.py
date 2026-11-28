@@ -90,3 +90,12 @@ def test_a_bundle_without_an_mlt_is_named_by_its_key() -> None:
     note = next(m.note for m in plan.moves if m.link.old_port == "7")
     assert "lacp key 30" in note
     assert str(LACP_KEY_MLT_BASE + 30) not in note
+
+
+def test_with_the_config_read_lacp_is_known_both_ways() -> None:
+    """A static MLT or SLT is LACP 'no', not 'unknown': the config was read,
+    and none of its ports runs LACP."""
+    mlts = {m.mlt_id: m for m in _collect("ers-a").mlts}
+    assert mlts[2].lacp is False                    # static SMLT leg
+    assert mlts[SLT_MLT_BASE + 33].lacp is False
+    assert mlts[4].lacp is True

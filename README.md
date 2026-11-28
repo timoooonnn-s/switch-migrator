@@ -569,8 +569,8 @@ like a dead port. Both sheets therefore carry a **Usage** column and the
 |---|---|
 | `IN USE` | link up, or MACs learned |
 | `IN USE - degraded` | down member of a still-forwarding MLT — a **fault on a live cable**, never filtered away |
-| `UNCERTAIN` | down, but has passed traffic or went down recently (server reboot, link flap) |
-| `LIKELY UNUSED` | down longer than the threshold, but the counters can't be trusted |
+| `UNCERTAIN` | down, but has passed traffic or went down recently (server reboot, link flap) - or nothing says since when, but a port name or an LLDP neighbour points to a device |
+| `LIKELY UNUSED` | down longer than the threshold, but the counters can't be trusted - or nothing says since when and nothing on the port names a device (every down ERS port has no date) |
 | `UNUSED` | down long, zero counters over a long uptime, or admin-disabled |
 
 Nothing is ever silently dropped: likely-unused ports stay on the sheet and just

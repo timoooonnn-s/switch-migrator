@@ -70,9 +70,6 @@ reconcile against LLDP, and list unplaced rows instead of dropping them.
   prints.
 * **LACP timeout**: the lab builds use `timeout-time short`; the generator uses
   the default. Waits on C4.7 (the company standard).
-* **A collection that crashes half-way** is reported unreachable and its
-  partial data is dropped (`workflow/collect.py`). Keeping what was read would
-  need the collector to hand back its audit when it raises.
 * **Old VOSS baselines for the MAC check** (D9): a `--save-raw` folder of old
   VOSS switches holds `fdb-entry`, which `migration_check` does not read.
   `--mac-snapshot` is the way today.

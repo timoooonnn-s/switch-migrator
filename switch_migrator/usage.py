@@ -173,13 +173,34 @@ def _degraded(mlt: MltState | None) -> Verdict | None:
     return DEGRADED, [f"member of MLT {mlt.mlt_id} still forwarding ({up} up)"]
 
 
+def _down_age_unknown(port: PortState) -> Verdict:
+    """Down, and nothing says since when - every down port of an ERS, whose
+    `show interfaces` has no date (and whose counters are not read).
+
+    Calling all of them UNCERTAIN planned every dead port of an ERS stack onto
+    the new switches, which defeats the consolidation the move is for. So a
+    port is UNCERTAIN only when something points to a device behind it - a
+    name someone configured, an LLDP neighbour. With nothing, it is LIKELY
+    UNUSED: not planned, but listed to be checked at the rack (round 2, R7).
+    """
+    if port.admin_up is False:
+        return LIKELY_UNUSED, ["admin disabled, age of the change unknown"]
+    neighbor = port.lldp_neighbor or port.lldp_neighbor_ip
+    if neighbor:
+        return UNCERTAIN, [f"link down, age unknown - LLDP still names {neighbor}"]
+    if port.name:
+        return UNCERTAIN, [f"link down, age unknown - the port is named '{port.name}'"]
+    return LIKELY_UNUSED, ["link down, age of the change unknown, nothing on it "
+                           "names a device"]
+
+
 def _down(port: PortState, unused_after_days: int, uptime_days: int | None) -> Verdict:
     """Down: how confident are we that it is dead?"""
     days = port.last_change_days
     if port.has_traffic is True:
         return UNCERTAIN, ["link down but has passed traffic"]
     if days is None:
-        return UNCERTAIN, ["link down, age of the change unknown"]
+        return _down_age_unknown(port)
     if days < unused_after_days:
         return UNCERTAIN, [f"link down only {days}d (< {unused_after_days}d)"]
     # down long enough to call it. Counters make it certain; without them, or on
