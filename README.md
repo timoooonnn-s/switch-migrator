@@ -369,11 +369,14 @@ directory you started it in (`--where` prints which).
   7  Everything            run 3-6 in one go with the collected data
   8  Snapshot              save this session's data, or load an earlier one
   9  Dry run               list every command a collection would send
+  d  Changes since plan    old switches now vs the snapshot the plan was made from
   h  Health check          go/no-go before the window: what is already broken?
+  k  Check new-switch config  before the paste: does it fit? after: did it take?
   m  Generate MLT blocks   new switches' MLT config from a filled-in cabling sheet
   r  Rack sheet            print version of a filled-in cabling sheet for the technicians
   v  Verify migration      after the window: check every re-patched link
   c  Compare MAC snapshots two saved MAC folders, by MAC - connects to nothing
+  a  Anonymise captures    a raw-capture folder, made safe to send - same column widths
   b  Handover bundle      one folder with every output and an index to hand over
   s  Settings              output directory, offline replay, manifest, target switch
   0  Quit

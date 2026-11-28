@@ -592,3 +592,53 @@ def test_the_panel_shows_the_home_once_and_file_names_after_it(tmp_path,
     monkeypatch.setattr(M.Path, "home", classmethod(lambda _cls: tmp_path / "me"))
     assert M._short(tmp_path / "me" / "sheets" / "x.xlsx") == "~/sheets/x.xlsx"
     assert M._short(Path("/srv/other/x.xlsx")) == "/srv/other/x.xlsx"
+
+
+# ------------------------- the checks around the change ----------------------
+
+def test_new_switch_check_before_the_paste_reads_the_named_switch(env):
+    """Option k, before: the generated file names the switch to read (here the
+    offline 'sw-voss' stands in for a new switch); a port it does not have is
+    refused at the desk, not on the night."""
+    tmp, _cfg_path, _inv, _raw = env
+    new = tmp / "new"
+    new.mkdir()
+    (new / "sw-voss.cfg").write_text("interface GigabitEthernet 9/99\nflex-uni enable\nexit\n")
+    s = _session(env)
+    console = ScriptedConsole(["b", str(new)])
+    M.action_new_switch_check(s, console, _offline_creds)
+    assert list((tmp / "out").glob("preflight-*.xlsx"))
+    assert "does not exist on this switch" in console.file.getvalue()
+
+
+def test_new_switch_check_after_the_paste_lists_what_is_missing(env):
+    tmp, _cfg_path, _inv, _raw = env
+    new = tmp / "new"
+    new.mkdir()
+    (new / "sw-voss.cfg").write_text("i-sid 2500695 elan\nc-vid 999 port 1/4\nexit\n")
+    s = _session(env)
+    console = ScriptedConsole(["a", str(new)])
+    M.action_new_switch_check(s, console, _offline_creds)
+    assert list((tmp / "out").glob("config-check-*.xlsx"))
+    assert "c-vid 999 port 1/4" in console.file.getvalue()
+
+
+def test_changes_since_plan_compares_the_session_with_a_snapshot(env):
+    tmp, _cfg_path, _inv, _raw = env
+    s = _session(env)
+    M.action_collect(s, ScriptedConsole(["n", "n"]), _offline_creds)
+    plan = sorted((tmp / "out").rglob("snapshot-*.json"))[0]
+    up = next(p for p in s.audits[0].ports if not p.oper_up)
+    up.oper_up = True                                 # a server patched in since
+    console = ScriptedConsole([str(plan)])
+    M.action_changes(s, console)
+    assert list((tmp / "out").glob("changes-since-plan-*.xlsx"))
+    assert "port came up" in console.file.getvalue()
+
+
+def test_anonymise_action_makes_a_safe_copy(env):
+    tmp, _cfg_path, _inv, raw = env
+    s = _session(env)
+    M.action_anonymize(s, ScriptedConsole([str(raw), str(tmp / "safe")]))
+    assert (tmp / "safe").is_dir()
+    assert "sw-voss" not in "".join(p.name for p in (tmp / "safe").iterdir())

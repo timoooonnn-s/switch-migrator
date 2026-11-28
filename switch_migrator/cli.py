@@ -23,14 +23,12 @@ from switch_migrator import (
     anonymize,
     cabling_sheet,
     config_check,
-    drift,
     handover,
     health,
     location,
     mac_check,
     mlt_generate,
     paths,
-    preflight,
     standard,
     verify,
     version_check,
@@ -69,7 +67,15 @@ from switch_migrator.workflow.collect import (
 )
 from switch_migrator.workflow.macs import after_recorder, mac_check_targets, run_mac_check
 from switch_migrator.workflow.outputs import OutputOptions, write_outputs, write_rack_sheet
-from switch_migrator.workflow.report import PlanSetup, Report, ReportOptions, build_report
+from switch_migrator.workflow.report import (
+    PlanSetup,
+    Report,
+    ReportOptions,
+    build_report,
+    print_changes,
+    print_config_check,
+    print_preflight,
+)
 
 log = logging.getLogger("switch_migrator")
 
@@ -854,10 +860,6 @@ def _print_verification(report: verify.VerifyReport, console: Console) -> None:
                           f"{v.old_port} -> {v.new_switch} {v.new_port}: {v.why}")
 
 
-# changes since the plan printed on the console; the sheet has them all
-SHOW_CHANGES = 15
-
-
 def _print_findings(report: Report, console: Console) -> None:
     """The console lines of the checks a report carries."""
     if report.health is not None:
@@ -865,50 +867,11 @@ def _print_findings(report: Report, console: Console) -> None:
     if report.verify is not None:
         _print_verification(report.verify, console)
     if report.config_check is not None:
-        _print_config_check(report.config_check, console)
+        print_config_check(report.config_check, console)
     if report.changes is not None:
-        _print_changes(report.changes, console)
+        print_changes(report.changes, console)
     if report.preflight is not None:
-        _print_preflight(report.preflight, console)
-
-
-def _print_preflight(results: list[preflight.PreflightResult], console: Console) -> None:
-    for r in results:
-        if r.problem:
-            console.print(f"[bold red]Preflight {r.switch}:[/bold red] {r.problem}")
-            continue
-        color = "bold red" if r.errors else "bold green"
-        console.print(f"[{color}]Preflight {r.switch}:[/{color}] {len(r.errors)} "
-                      f"error(s), {len(r.findings) - len(r.errors)} other finding(s)")
-        for f in r.findings:
-            if f.level != preflight.NOTE:
-                console.print(f"  [{'red' if f.level == preflight.ERROR else 'yellow'}]"
-                              f"{f.level}[/] {f.where}: {f.what}")
-
-
-def _print_changes(found: list[drift.Change], console: Console) -> None:
-    warns = [c for c in found if c.severity == drift.WARN]
-    color = "bold yellow" if warns else "bold green"
-    console.print(f"[{color}]Changes since the plan:[/{color}] {len(warns)} that "
-                  f"affect it, {len(found) - len(warns)} note(s) - see the "
-                  f"'Changes Since Plan' sheet")
-    for c in warns[:SHOW_CHANGES]:
-        console.print(f"  [yellow]{c.switch} {c.where}[/yellow]: {c.what} "
-                      f"({c.before} -> {c.after})")
-
-
-def _print_config_check(results: list[config_check.CheckResult],
-                        console: Console) -> None:
-    for r in results:
-        if r.problem:
-            console.print(f"[bold red]Config check {r.switch}:[/bold red] {r.problem}")
-            continue
-        color = "bold red" if r.missing else "bold green"
-        console.print(f"[{color}]Config check {r.switch}:[/{color}] {r.present} of "
-                      f"{r.expected} statement(s) on the switch, {len(r.missing)} "
-                      f"missing, {len(r.extra)} extra")
-        for f in r.missing:
-            console.print(f"  [red]MISSING[/red] {f.context}: {f.statement}")
+        print_preflight(report.preflight, console)
 
 
 def _run(args: argparse.Namespace, run: _Run, console: Console) -> int:

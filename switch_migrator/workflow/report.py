@@ -104,6 +104,49 @@ def print_plan(plan: MigrationPlan, console: Console) -> None:
         console.print(f"  [dim]{len(plan.hints)} hint(s) on the 'Plan notes' sheet[/dim]")
 
 
+# changes since the plan printed on the console; the sheet has them all
+SHOW_CHANGES = 15
+
+
+def print_preflight(results: list[preflight.PreflightResult], console: Console) -> None:
+    for r in results:
+        if r.problem:
+            console.print(f"[bold red]Preflight {r.switch}:[/bold red] {r.problem}")
+            continue
+        color = "bold red" if r.errors else "bold green"
+        console.print(f"[{color}]Preflight {r.switch}:[/{color}] {len(r.errors)} "
+                      f"error(s), {len(r.findings) - len(r.errors)} other finding(s)")
+        for f in r.findings:
+            if f.level != preflight.NOTE:
+                console.print(f"  [{'red' if f.level == preflight.ERROR else 'yellow'}]"
+                              f"{f.level}[/] {f.where}: {f.what}")
+
+
+def print_changes(found: list[drift.Change], console: Console) -> None:
+    warns = [c for c in found if c.severity == drift.WARN]
+    color = "bold yellow" if warns else "bold green"
+    console.print(f"[{color}]Changes since the plan:[/{color}] {len(warns)} that "
+                  f"affect it, {len(found) - len(warns)} note(s) - see the "
+                  f"'Changes Since Plan' sheet")
+    for c in warns[:SHOW_CHANGES]:
+        console.print(f"  [yellow]{c.switch} {c.where}[/yellow]: {c.what} "
+                      f"({c.before} -> {c.after})")
+
+
+def print_config_check(results: list[config_check.CheckResult],
+                        console: Console) -> None:
+    for r in results:
+        if r.problem:
+            console.print(f"[bold red]Config check {r.switch}:[/bold red] {r.problem}")
+            continue
+        color = "bold red" if r.missing else "bold green"
+        console.print(f"[{color}]Config check {r.switch}:[/{color}] {r.present} of "
+                      f"{r.expected} statement(s) on the switch, {len(r.missing)} "
+                      f"missing, {len(r.extra)} extra")
+        for f in r.missing:
+            console.print(f"  [red]MISSING[/red] {f.context}: {f.statement}")
+
+
 def build_report(audits: list[SwitchAudit], fabric: FabricState, cfg: Config,
                  opts: ReportOptions, console: Console | None = None) -> Report:
     report = Report()
