@@ -14,18 +14,21 @@ change board.
 
 ## What you run, and when
 
-| Stage | Command | The question it answers |
-|---|---|---|
-| Weeks before | *(no extra flag)* | Does every VLAN on the old switches exist in the fabric? |
-| | `--extract-config` | What does the new device's config need to look like? |
-| Days before | `--migration-sheets` | What has to be re-patched, and what is on each port? |
-| Window opens | `--health-check` | Is anything already broken that this would make worse? |
-| During | `--generate-mlt` | The MLT config for the new switches, from the filled-in sheet |
-| After | `--verify-migration` | Did every link come back up where it should? |
-| Handover | `--handover` | One folder, with an index, for a reviewer or the change record |
+| Stage | Command | Menu | The question it answers |
+|---|---|---|---|
+| Weeks before | *(no extra flag)* | 3 | Does every VLAN on the old switches exist in the fabric? |
+| Days before | `--migration-sheets --plan --save-snapshot` | 5 | What moves where, what is on each port, and the config for each new switch |
+| New switches racked | `--preflight` | k | Does each generated config fit the switch it is for? |
+| Window opens | `--changes-since SNAPSHOT` | d | What changed on the old switches since the plan? |
+| | `--health-check` | h | Is anything already broken that this would make worse? |
+| After the paste | `--check-config` | k | Did every line of the pasted config take? |
+| After the re-patch | `--verify-migration SHEET` | v | Did every link come back where it should? |
+| Handover | `--handover` | b | One folder, with an index, for a reviewer or the change record |
 
-Each has its own section below. Running `switch-migrator` with no arguments
-opens an interactive menu that does all of it without flags.
+**[docs/MIGRATION-NIGHT.md](docs/MIGRATION-NIGHT.md)** walks through one window
+in that order, with what to do when a step says no. Each step has its own
+section below. Running `switch-migrator` with no arguments opens an
+interactive menu that does all of it without flags.
 
 The three steps every migration has also exist as verbs, shorthands for the
 flags that do them (every flag still works on its own):

@@ -1,0 +1,138 @@
+# One migration, start to finish
+
+The order a DC migration window runs in, with the command (and the menu key)
+for each step and what to do when a step says no. Every step only reads from
+the switches; the one thing that changes a switch is the paste in step 5, done
+by a person.
+
+Names below: old switches in `old.yaml`, new pair `leaf-a,leaf-b`, 52-port
+model with 4 fabric uplinks. Put the layout in `config.yaml`
+(`plan: {ports: 52, uplinks: 4}`) and the flags `--new-ports/--new-uplinks`
+can be left out.
+
+---
+
+## 1. Days before: collect, plan, baseline
+
+```bash
+switch-migrator -i old.yaml --plan --new-switch leaf-a,leaf-b \
+    --save-snapshot --mac-snapshot output/mac-pre
+```
+
+Menu: `2` (collect, with running-config and MACs, and the MAC snapshot), then
+`5` with a plan.
+
+You get the workbook (Port Info, **Cabling** with the plan pre-filled, Plan,
+Not moved, Plan notes, Coverage), `config/new/leaf-a.cfg` and `leaf-b.cfg`, a
+snapshot of the old switches, and the MAC baseline.
+
+**Read before the sheet goes out:**
+* **Coverage**: a switch with thin VLAN data has a sheet with holes in it.
+* **Plan notes**: every `check` line is a link a person should look at, such
+  as an SMLT leg whose partner was not found, or a teamed server.
+* **Not moved**: unused ports are listed there. Someone has to confirm at the
+  rack that nothing is plugged in.
+* **The header of each `.cfg`**: PROBLEMS, DECISIONS NEEDED (I-SIDs, recorded
+  under `isid_conventions.explicit`, then plan again) and `[UNVERIFIED]` lines.
+
+Changed a NEW switch/port in the sheet? Plan again around it, from the
+snapshot, with no device contacted:
+
+```bash
+switch-migrator --from-snapshot output/snapshot-<stamp>.json --plan \
+    --new-switch leaf-a,leaf-b --pins edited-cabling.xlsx
+```
+
+## 2. New switches racked (after ZTP): does the config fit?
+
+```bash
+switch-migrator --preflight            # menu: k, then b
+```
+
+It reads the switches the `.cfg` files are named after and checks each file
+against its switch. **ERROR** means don't paste:
+* the port doesn't exist on this switch: wrong model or wrong switch;
+* the port runs IS-IS, or belongs to an MLT the file doesn't create: that's a
+  fabric uplink;
+* an MLT id is already taken by other members;
+* LACP is off globally while the file has LACP MLTs. A generated file sets
+  `lacp enable` itself, so this one only fires on a hand-written file.
+
+## 3. Window opens: what changed, what is already broken?
+
+```bash
+switch-migrator -i old.yaml --migration-sheets \
+    --changes-since output/snapshot-<plan stamp>.json --health-check
+```
+
+Menu: `2`, then `d` and `h`.
+
+* **Changes Since Plan**: a port that came up is a device the plan doesn't
+  know about. A port that went down, or another neighbour or device, means a
+  planned link may be wrong. Re-plan with `--pins` (step 1) if it matters.
+* **Health**: **BLOCK** means stop. Typical causes: a degraded MLT (the first
+  cable you pull is an outage), a split vIST, lost uplink redundancy, or VLANs
+  with nowhere to land in the fabric.
+
+## 4. Print the rack sheet
+
+```bash
+switch-migrator --rack-sheet cabling.xlsx    # menu: r
+```
+
+One page per old switch, ports in faceplate order, with the new switch and
+port, and a Done box.
+
+## 5. Paste, then check the paste
+
+Paste `config/new/<switch>.cfg` on each new switch (`enable`, `configure
+terminal`, paste, `end`). The file contains no line that asks a y/n question.
+
+```bash
+switch-migrator --check-config         # menu: k, then a
+```
+
+**MISSING** is a line the switch refused, or that was never pasted. Paste it
+by hand and check again. **EXTRA** is something on the switch the file didn't
+ask for: a leftover or a default. Take a look; it isn't an error.
+
+## 6. Re-patch, tick Done, verify
+
+Technicians move the cables and tick **Done** in the cabling sheet.
+
+```bash
+switch-migrator verify cabling.xlsx --mac-baseline output/mac-pre --mac-watch
+```
+
+Menu: `v`, with the baseline offered.
+
+* **PASS**: link up, and a MAC the old port learned is back on this port (or
+  the LLDP neighbour matches).
+* **WARN**: link up, but not confirmed yet. Quiet hosts haven't spoken; run it
+  again in a few minutes. `--mac-watch` keeps reading until the count stops
+  falling.
+* **FAIL**: link down, port missing, or the switch can't be read.
+* **PENDING**: not ticked Done yet.
+
+The summary sheet also lists ports that are up on a new switch but in no sheet
+row: a cable somebody moved without writing it down.
+
+## 7. Hand over
+
+```bash
+switch-migrator --handover             # menu: b
+```
+
+One folder, with an `index.html` that says what every file is.
+
+---
+
+## When you need help from outside the window
+
+Send output, not screenshots, and anonymise it first:
+
+```bash
+switch-migrator anonymize output/raw raw-anon    # menu: a
+```
+
+Column widths are kept, so the tool reads the copy like the original.
