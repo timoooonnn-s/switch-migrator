@@ -56,25 +56,14 @@ The one generated combination not yet seen working: an LACP MLT carrying
 LACP MLTs up as VLAN trunks. It stays `[UNVERIFIED]` in the generated header
 until R4-2 shows it up.
 
-## 4. Verifying the services of an MLT member port
-
-**Waits on:** nothing. A design choice; small.
-
-`show interfaces gigabitEthernet i-sid` lists port endpoints only. A `c-vid …
-mlt N` endpoint is not on it (lab round 2: "4 out of 6"). So verification
-cannot compare the I-SIDs of an MLT member port, and falls back to a note.
-Options: read `show i-sid` (its MLT INTERFACES column), or the running-config
-the check-config path already reads. The first costs one command on the new
-switches and no secret.
-
-## 5. AixBOMS import
+## 4. AixBOMS import
 
 **Waits on:** C3 (an export of one switch, CSV and Excel).
 
 Designed in council D5: classify values by shape, find our side of each row,
 reconcile against LLDP, and list unplaced rows instead of dropping them.
 
-## 6. Smaller
+## 5. Smaller
 
 * **`lacp smlt-sys-id`** in `--preflight`: an LACP SMLT needs the same value on
   both peers. Waits on C4.1 (is it ZTP's?) and a config that shows how it

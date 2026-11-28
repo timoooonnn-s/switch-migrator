@@ -636,6 +636,8 @@ def _enrich_migration_fields(audit: SwitchAudit, runner: CommandSource,
 
     if not pull_macs:
         return
+    if audit.platform is Platform.VOSS and not audit.running_config:
+        _read_mlt_services(audit, runner)
     _apply_learned_macs(audit, by_port, _collect_fdb(audit, runner), mac_cap)
     if audit.platform is Platform.VOSS:
         _apply_optics(by_port, _run(audit, runner, "show pluggable-optical-modules basic",
@@ -643,6 +645,25 @@ def _enrich_migration_fields(audit: SwitchAudit, runner: CommandSource,
         _apply_traffic_counters(by_port, _run(
             audit, runner, "show interfaces gigabitEthernet statistics",
             required=False, absent_ok=True))
+
+
+def _read_mlt_services(audit: SwitchAudit, runner: CommandSource) -> None:
+    """The I-SIDs of each MLT, from `show i-sid`, when no config was read.
+
+    The verification reads the new switches without their config, and the
+    per-port I-SID table does not list MLT endpoints - so a member port's
+    services could not be compared. One command, no secret in its output."""
+    out = _run(audit, runner, "show i-sid", required=False, absent_ok=True)
+    if not out:
+        return
+    endpoints = voss_parsers.parse_isid_mlt_endpoints(out)
+    for mlt in audit.mlts:
+        # as bindings, so the I-SID survives the report's resolution step
+        # (which rebuilds every holder's I-SID list from its bindings)
+        _merge_bindings(mlt.bindings, [VlanBinding(vlan=None, isid=isid,
+                                                   source="show i-sid")
+                                       for isid in sorted(endpoints.get(mlt.mlt_id, ()))])
+        mlt.isids = sorted({b.isid for b in mlt.bindings if b.isid is not None})
 
 
 def _apply_learned_macs(audit: SwitchAudit, by_port: dict[str, PortState],

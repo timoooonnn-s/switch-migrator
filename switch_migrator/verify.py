@@ -146,7 +146,11 @@ def _verify_row(row: CablingRow, audit: SwitchAudit | None,
     v.link = "up" if port.oper_up else ("down" if port.oper_up is False else "?")
     v.neighbor_found = port.lldp_neighbor or port.lldp_neighbor_ip or ""
     v.vlans_found = list(port.vlans)
-    v.isids_found = list(port.isids)
+    # a member port carries its MLT's services too; the per-port I-SID table
+    # does not list MLT endpoints (`c-vid ... mlt N`)
+    mlt = next((m for m in audit.mlts if m.mlt_id == port.mlt_id), None) \
+        if port.mlt_id is not None else None
+    v.isids_found = sorted(set(port.isids) | set(mlt.isids if mlt else []))
     v.mlt_found = port.mlt_id
     found_macs = _norm_macs(port.macs)
     overlap = _norm_macs(row.macs) & found_macs

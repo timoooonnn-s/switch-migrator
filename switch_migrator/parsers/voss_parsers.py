@@ -83,6 +83,10 @@ VLAN_ISID_COLUMNS_9X = 4
 ISID_FDB_FIELDS = 5
 _ISID_FDB_PORT = re.compile(r"^Port-(\d+(?:/\d+){1,2})$", re.IGNORECASE)
 _ISID_FDB_MLT = re.compile(r"^MLT-(\d+)$", re.IGNORECASE)
+# `show i-sid`: the 8.x header has six columns (ID TYPE PORT MLT ORIGIN NAME),
+# 9.x seven; MLT INTERFACES is followed by ORIGIN and NAME on both
+ISID_COLUMNS_8X = 6
+ISID_COLUMNS_AFTER_MLT = 3
 # `show interfaces gigabitEthernet auto-sense`: port | status | state at least
 AUTO_SENSE_FIELDS = 3
 # `show isis spbm i-sid all`: HOST_NAME is the sixth column on every release
@@ -783,3 +787,46 @@ def parse_isid_mac_table(output: str) -> dict[str, list[tuple[str, int | None]]]
             key = f"name:{tokens[3]}"      # an MLT printed by its name
         result.setdefault(key, []).append((normalize_mac(tokens[2]), None))
     return result
+
+
+def parse_isid_mlt_endpoints(output: str) -> dict[int, set[int]]:
+    """`show i-sid` -> {MLT id: I-SIDs it is an endpoint of}.
+
+    The MLT INTERFACES column prints `c2200:401-402` for `c-vid 2200 mlt 401`
+    and `mlt 402` (9.4 lab), `u:401` for untagged traffic, and a bare MLT id
+    for a CVLAN I-SID. Per-port tables do not list MLT endpoints at all (`show
+    interfaces gigabitEthernet i-sid`: '4 out of 6'), so this is where an
+    MLT's services are read on a switch whose config is not.
+    """
+    lines = output.splitlines()
+    columns = _isid_columns(lines)
+    if columns is None or len(columns) < ISID_COLUMNS_8X:
+        return {}
+    mlt_column = len(columns) - ISID_COLUMNS_AFTER_MLT
+    result: dict[int, set[int]] = {}
+    current: int | None = None
+    for line in lines:
+        tokens = line.split()
+        if not tokens or _RULE_RE.fullmatch(line):
+            continue
+        if re.fullmatch(r"\d{1,9}", tokens[0]) and len(tokens) >= MIN_ISID_ROW_FIELDS \
+                and not tokens[1].isdigit():
+            current = None if "out of" in line.lower() else int(tokens[0])
+        elif not line.startswith(" "):
+            current = None                    # a legend or footer line
+        if current is None:
+            continue
+        for mlt_id in _mlt_ids(spilled_cells(line, columns)[mlt_column]):
+            result.setdefault(mlt_id, set()).add(current)
+    return result
+
+
+def _mlt_ids(cell_text: str) -> list[int]:
+    """'c2200:401-402,u:403' -> [401, 402, 403]; '-' -> []."""
+    ids: list[int] = []
+    for part in cell_text.split(","):
+        spec = part.split(":")[-1].strip()
+        if re.fullmatch(r"\d+(?:-\d+)?", spec):
+            lo, _, hi = spec.partition("-")
+            ids.extend(range(int(lo), int(hi or lo) + 1))
+    return ids

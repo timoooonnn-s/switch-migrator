@@ -10,8 +10,9 @@ from switch_migrator import cabling_sheet, config_check, preflight, verify
 from switch_migrator.collectors.switch import Reads, collect_switch, full_vlan_name
 from switch_migrator.config import Config, SshSettings, SwitchTarget
 from switch_migrator.connection import OfflineRunner
-from switch_migrator.models import Platform, PortState, SwitchAudit
+from switch_migrator.models import FabricState, Platform, PortState, SwitchAudit
 from switch_migrator.parsers import voss_parsers
+from switch_migrator.workflow.report import ReportOptions, build_report
 
 LAB = Path(__file__).parent / "fixtures" / "voss_94_lab3"
 
@@ -226,3 +227,37 @@ def test_a_flex_uni_mac_reaches_the_port_and_passes_verification(tmp_path: Path)
                      "ers-1,7,leaf-a,1/2,00:50:79:66:68:01\n")
     verdict = verify.verify(cabling_sheet.load(sheet), [audit]).verdicts[0]
     assert verdict.result == verify.PASS
+
+
+def test_mlt_services_come_from_show_i_sid() -> None:
+    """`c-vid 2200 mlt 401` and `mlt 402` print as 'c2200:401-402' (9.4 lab);
+    the per-port table does not list them at all."""
+    endpoints = voss_parsers.parse_isid_mlt_endpoints(_read("after_paste_show_i_sid.txt"))
+    assert endpoints == {401: {2502200}, 402: {2502200}}
+    eight = (Path(__file__).parent / "fixtures" / "voss" / "show_i_sid.txt").read_text()
+    assert voss_parsers.parse_isid_mlt_endpoints(eight) == {2: {10100, 10200}}
+
+
+def test_an_mlt_member_port_verifies_by_its_mlts_isid(tmp_path: Path) -> None:
+    """A member of a flex-UNI MLT has no I-SID of its own on the switch; its
+    services are the MLT's. Read from `show i-sid`, they count - and survive
+    the report step that rebuilds I-SIDs from bindings."""
+    raw = tmp_path / "raw"
+    shutil.copytree(Path(__file__).parent / "fixtures" / "voss_94", raw / "leaf-a")
+    shutil.copy(LAB / "after_paste_show_i_sid.txt", raw / "leaf-a" / "show_i_sid.txt")
+    (raw / "leaf-a" / "show_mlt.txt").write_text(
+        (raw / "leaf-a" / "show_mlt.txt").read_text().replace(
+            "10    6153    lacp-to-peer", "401   6153    lacp-to-peer"))
+    cfg = Config(dvr_controllers=[], core_switch_patterns=[], isid_offsets=[],
+                 isid_explicit={}, excluded_vlans=set(), ssh=SshSettings())
+    audit = collect_switch(SwitchTarget("leaf-a", "leaf-a", Platform.VOSS),
+                           OfflineRunner("leaf-a", raw), cfg, Reads(macs=True))
+    sheet = tmp_path / "cabling.csv"
+    sheet.write_text("Old switch,Old port,NEW switch,NEW port,Port VLANs,Port I-SIDs\n"
+                     "ers-1,7,leaf-a,1/6,2200,2502200\n")
+    report = build_report([audit], FabricState(), cfg,
+                          ReportOptions(verify_sheet=cabling_sheet.load(sheet)))
+    assert report.verify is not None
+    verdict = report.verify.verdicts[0]
+    assert verdict.isids_found == [2502200]
+    assert "every expected I-SID" in verdict.why
