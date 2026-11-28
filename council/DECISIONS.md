@@ -634,3 +634,41 @@ The 9.4 lab6 build (fabric-engine-parser fixtures; `show mlt` in
 tests/fixtures/voss_94) had LACP MLTs up with their members and no `mlt N
 member` line: members joining from the port side is verified, and no longer
 [UNVERIFIED]. Still unverified: flex-UNI c-vids on an LACP MLT that is up.
+
+## D20 — Working session on branch review-round-4 (2026-11-28)
+
+User decisions this session: ERS aggregation built **doc-derived** now and
+corrected when B1 arrives; the generated config sets global `lacp enable`
+(D19); the new checks go into the **menu**; work lands as commits on a branch.
+
+Built:
+* **I-SID FDB** read with the MAC tables (flex-UNI MACs are only there), so
+  verification finds a server's MAC on a flex-UNI port; MLT services from `show
+  i-sid` (`c2200:401-402`), so an MLT member port is verified by its MLT's
+  I-SIDs. The MAC check (`migration_check`) still reads only the VLAN FDB -
+  docs/FOLLOW-UPS.md #1 has the proposal, which waits on lab R4-1.
+* **ERS IST / SMLT / SLT / LACP** from the running-config; the plan pairs SMLT
+  legs by SMLT id and keeps LACP bundles together (`tests/fixtures/ers_doc_pair`).
+* **Menu** `k` (preflight / check-config), `d` (changes since plan), `a`
+  (anonymise); new-switch targets take the inventory's entry when it has one.
+* **docs/**: MIGRATION-NIGHT.md (one window, in order), FOLLOW-UPS.md, an index.
+
+Fixed - each a real wrong value or a silent loss, each with a test:
+* ERS stack ranges `1/25-26` lost every port but the first.
+* A VOSS trunk's default VLAN was read as untagged (it is tagged unless
+  `untag-port-default-vlan`), so a VOSS->FE move put it on untagged-traffic.
+* Every down ERS port was UNCERTAIN (no date on ERS), so the plan placed every
+  dead port of a stack - consolidation defeated. Now LIKELY UNUSED unless a
+  name or LLDP neighbour points to a device.
+* The per-port FDB fallback ran on every empty table - up to 48 extra commands
+  per verification of a flex-UNI leaf.
+* A collection that stopped part-way dropped everything it had read.
+* A pin to a switch outside --new-switch was covered by no config file, silently.
+* Verbs failed after options (`-c x.yaml verify sheet`).
+* Smaller: carried-over MLT ids no VOSS switch takes, non-convention warnings
+  with no convention configured, health counts, handover blurbs, README counts.
+
+Behaviour changes to confirm: the ERS unknown-age rule above (it changes what
+the plan places - R7 is kept, the definition of 'uncertain' is narrower), and
+the VOSS default-VLAN reading (from the VOSS CLI reference; no capture shows
+`untag-port-default-vlan` either way).
