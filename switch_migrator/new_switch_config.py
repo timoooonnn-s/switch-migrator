@@ -178,7 +178,8 @@ class _Builder:
                       "fabric": "the old switch / the fabric"}.get(decision.source,
                                                                     decision.source)
             assert decision.isid is not None   # explicit and fabric decisions carry one
-            if decision.source == "fabric" and decision.isid not in decision.candidates:
+            if decision.source == "fabric" and decision.candidates \
+                    and decision.isid not in decision.candidates:
                 # VLAN numbers are local and the fabric is not: an attachment
                 # outside the convention may be another site's service that
                 # happens to use the same VLAN id

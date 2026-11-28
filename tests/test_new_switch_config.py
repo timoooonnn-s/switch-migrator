@@ -262,3 +262,11 @@ def test_no_generated_line_asks_a_question():
     for result in configs.values():
         for line in result.text.splitlines():
             assert not _ASKS_YES_NO.match(line.strip()), line
+
+
+def test_without_a_convention_no_isid_breaks_it():
+    """No offsets configured: there is no convention to deviate from, and
+    flagging every I-SID buried the real problems."""
+    configs, _ = _configs(Config([], [], [], {}, {1}, ssh=SshSettings()))
+    problems = [p for c in configs.values() for p in c.problems]
+    assert not any("not a convention I-SID" in p for p in problems)
