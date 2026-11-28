@@ -869,9 +869,9 @@ instead of SMLT pairs.
 
 **LACP is carried, never invented.** `lacp enable key <id>` is emitted only
 when the sheet's **LACP** column says the old aggregation ran it. Where the
-sheet says nothing (`?` — ERS MLTs today, whose LACP state the tool does not
-read yet), no LACP line is emitted and the MLT carries a `# [!] LACP unknown`
-note to set it by hand.
+sheet says nothing (`?` — an ERS MLT read without its running-config, which
+alone states LACP there), no LACP line is emitted and the MLT carries a
+`# [!] LACP unknown` note to set it by hand.
 
 It refuses to guess where guessing is dangerous. **No I-SID, c-vid or VLAN
 binding is ever emitted** — that is `--extract-config` and the I-SID decision
@@ -1370,8 +1370,17 @@ not failures.
 * **A VLAN in the running-config that `show vlan` never listed** is adopted
   into the switch's VLAN set, so it reaches the fabric comparison instead of
   ending up as an unresolved `?` on the sheet.
-* **ERS LACP-only trunks** (without MLT) are not listed as MLTs; their ports
-  still appear in the Ports sheet with link state.
+* **ERS aggregation comes from the running-config** (read with
+  `--migration-sheets`): the IST (`ist enable peer-ip … vlan …` - so an IST
+  MLT no longer has to be *named* "ist"), SMLT legs (`smlt N` under `interface
+  mlt`), single-port SMLTs (`smlt port P N`) and LACP (`lacp key port … N`,
+  `lacp aggregation port … enable`, `lacp key N mlt-id M`). The plan pairs the
+  two cores' SMLT legs **by SMLT id**, which on ERS need not be the MLT id, and
+  keeps an LACP bundle together. An LACP key bound to no MLT, and an SLT,
+  appear as MLTs of their own (named `lacp key N` / `SLT N`, ids above 1000 so
+  they never collide with a real one). The syntax is from Nortel's SMLT guide
+  and Extreme's KB - **doc-derived** until a real ERS config is captured
+  (`tests/fixtures/ers_doc_pair`).
 * **MLT member-up counts** are computed by cross-referencing member ports
   with the live port table rather than trusting the MLT status column —
   more reliable across firmware versions.

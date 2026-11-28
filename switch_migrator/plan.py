@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 
 from switch_migrator import standard, usage
 from switch_migrator.cabling_sheet import CablingRow
-from switch_migrator.models import Platform, PortState, SwitchAudit
+from switch_migrator.models import MltState, Platform, PortState, SwitchAudit
 from switch_migrator.parsers.common import SLOT_PORT_PARTS, port_sort_key
 
 # two new peers; two sides of an aggregation
@@ -248,7 +248,12 @@ class _Scan:
     out: list[Attachment] = field(default_factory=list)
     not_moved: list[NotMoved] = field(default_factory=list)
     lags: dict[tuple[str, int], list[Link]] = field(default_factory=dict)
-    smlt: dict[tuple[str, int], bool] = field(default_factory=dict)
+    # (switch, MLT id) -> the id its SMLT pairs under on the two cores, None
+    # when the MLT is not an SMLT leg
+    smlt: dict[tuple[str, int], int | None] = field(default_factory=dict)
+    # (switch, MLT id) -> how a person calls it: 'MLT 4', or for an
+    # aggregation `show mlt` does not list, its own name ('lacp key 30')
+    labels: dict[tuple[str, int], str] = field(default_factory=dict)
 
 
 def attachments(audits: list[SwitchAudit]) -> tuple[list[Attachment], list[NotMoved], list[str]]:
@@ -285,43 +290,63 @@ def _scan_audit(scan: _Scan, audit: SwitchAudit) -> None:
             continue
         if mlt is not None:
             scan.lags.setdefault((audit.name, mlt.mlt_id), []).append(link)
-            scan.smlt[(audit.name, mlt.mlt_id)] = "smlt" in (
-                mlt.admin.lower(), mlt.current.lower())
+            scan.smlt[(audit.name, mlt.mlt_id)] = _smlt_key(mlt)
+            scan.labels[(audit.name, mlt.mlt_id)] = (mlt.name if mlt.origin
+                                                     else f"MLT {mlt.mlt_id}")
         else:
             scan.out.append(Attachment(SINGLE, [[link]]))
+
+
+def _smlt_key(mlt: MltState) -> int | None:
+    """The id the two cores pair this SMLT leg under: the SMLT id where the
+    switch states one (ERS: `smlt 2` under `interface mlt 5` - it need not be
+    the MLT id), else the MLT id of an MLT whose state says smlt (VOSS)."""
+    if mlt.smlt_id is not None:
+        return mlt.smlt_id
+    if "smlt" in (mlt.admin.lower(), mlt.current.lower()):
+        return mlt.mlt_id
+    return None
 
 
 def _attach_lags(scan: _Scan, peers: dict[str, str], in_run: set[str]) -> None:
     """One attachment per old LAG; the two legs of an SMLT become one."""
     lags = scan.lags
+    by_smlt = {(switch, key): (switch, mlt_id)
+               for (switch, mlt_id), key in scan.smlt.items() if key is not None}
     done: set[tuple[str, int]] = set()
     for (switch, mlt_id), links in sorted(lags.items()):
         if (switch, mlt_id) in done:
             continue
         done.add((switch, mlt_id))
         peer = peers.get(switch)
-        smlt = scan.smlt[(switch, mlt_id)]
-        if smlt and peer and (peer, mlt_id) in lags:
-            done.add((peer, mlt_id))
-            first, second = sorted([switch, peer])
-            sides = [sorted(lags[(first, mlt_id)], key=lambda link: port_sort_key(link.old_port)),
-                     sorted(lags[(second, mlt_id)], key=lambda link: port_sort_key(link.old_port))]
+        key = scan.smlt[(switch, mlt_id)]
+        smlt = key is not None
+        other = by_smlt.get((peer, key)) if key is not None and peer else None
+        if other is not None:
+            done.add(other)
+            (first, first_id), (second, second_id) = sorted([(switch, mlt_id), other])
+            sides = [sorted(lags[(name, lag_id)], key=lambda link: port_sort_key(link.old_port))
+                     for name, lag_id in ((first, first_id), (second, second_id))]
             scan.out.append(Attachment(DUAL, sides, lag=True,
-                                       evidence=f"SMLT {mlt_id} on {first} + {second}"))
+                                       evidence=f"SMLT {key} on {first} + {second}"))
             continue
         if len(links) == 1:
             link = links[0]
+            label = scan.labels[(switch, mlt_id)]
             if smlt and peer and peer not in in_run:
                 link.flags.append(f"other SMLT leg is on {peer}, which is not in this run")
             elif smlt and not peer:
-                link.flags.append(f"was SMLT {mlt_id}: the other leg's switch is not "
+                link.flags.append(f"was SMLT {key}: the other leg's switch is not "
                                   f"in this run - planned as a plain port")
+            elif smlt:
+                link.flags.append(f"was SMLT {key}, but {peer} has no live leg of it "
+                                  f"(down or unused there?) - planned as a plain port")
             else:
-                link.flags.append(f"was MLT {mlt_id} with one link - planned as a plain port")
+                link.flags.append(f"was {label} with one link - planned as a plain port")
             scan.out.append(Attachment(SINGLE, [[link]]))
             continue
         scan.out.append(Attachment(DUAL, _split(links), lag=True,
-                                   evidence=f"MLT {mlt_id} on {switch}"))
+                                   evidence=f"{scan.labels[(switch, mlt_id)]} on {switch}"))
 
 
 def _teaming_hints(singles: list[Attachment]) -> list[str]:

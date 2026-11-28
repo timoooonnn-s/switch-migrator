@@ -1,0 +1,4 @@
+Id  Name              Members            Bpdu      Mode              Status   Type
+--  ----------------  -----------------  --------  ----------------  -------  ------
+1   core-peer         21,23              All       Basic             Enabled  Trunk
+2   srv-db            17                 All       Basic             Enabled  Trunk

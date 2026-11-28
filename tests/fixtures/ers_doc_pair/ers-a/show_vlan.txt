@@ -1,0 +1,8 @@
+Id   Name                 Type     Protocol         PID    Active IVL/SVL Mgmt
+---- -------------------- -------- ---------------- ------ ------ ------- ----
+1    VLAN #1              Port     None             0x0000 Yes    IVL     Yes
+        Port Members: NONE
+695  servers              Port     None             0x0000 Yes    IVL     No
+        Port Members: 5-9,11,17,21,23
+4000 ist                  Port     None             0x0000 Yes    IVL     No
+        Port Members: 21,23

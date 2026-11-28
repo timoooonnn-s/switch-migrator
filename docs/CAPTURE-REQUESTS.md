@@ -291,7 +291,12 @@ show mac-address-table
 ```
 
 Ideally the IST peer as well (same commands), so an SMLT pair can be matched
-across both. Also type `q` and Enter at the ERS prompt and note what happens
+across both. What the doc-derived parser assumes and these would confirm or
+correct (`tests/fixtures/ers_doc_pair/README.txt`): `ist enable peer-ip X vlan
+N` (or `ist peer-ip` + `ist enable`) and `smlt N` inside `interface mlt M`;
+`smlt port P N` for an SLT; `lacp key port P K`, `lacp mode port P active`,
+`lacp aggregation port P enable` under `interface Ethernet ALL` and `lacp key
+K mlt-id M` - and how `show mlt` lists an LACP trunk. Also type `q` and Enter at the ERS prompt and note what happens
 (finding 7, the ERS side).
 
 ### B2. A standalone ERS access switch with LACP towards a server (if B1 has none)

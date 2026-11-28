@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from switch_migrator.config import Config, SwitchTarget
 from switch_migrator.connection import CommandError, CommandSource
 from switch_migrator.models import (
+    IstState,
     LldpNeighbor,
     MltState,
     Platform,
@@ -27,6 +28,7 @@ from switch_migrator.parsers.common import (
     parse_lldp_neighbors,
     parse_lldp_neighbors_summary,
     parse_mac_table,
+    port_sort_key,
 )
 from switch_migrator.usage import (
     classify_audit,
@@ -713,9 +715,83 @@ def _apply_traffic_counters(by_port: dict[str, PortState], output: str | None) -
             port.has_traffic = bool(port.has_traffic) or any(c > 0 for c in counters)
 
 
+# ids for ERS aggregations `show mlt` does not list: an LACP key with no MLT
+# bound to it, and a single-port SMLT. Above any ERS MLT id (at most 64 on a
+# 5900), so they never collide with a real one.
+LACP_KEY_MLT_BASE = 1000
+SLT_MLT_BASE = 2000
+
+
+def _apply_ers_aggregation(audit: SwitchAudit) -> None:
+    """The ERS aggregation the MLT table does not show, from the running-config.
+
+    `show mlt` lists configured MLTs, but not which is the IST (recognised by
+    its name alone so far), which ones are SMLT legs and under which SMLT id
+    the two cores pair them, the single-port SMLTs, or the ports LACP bundles.
+    Without them a server dual-homed to an ERS IST pair was planned as two
+    unrelated links, and an LACP bundle as loose ports. DOC-DERIVED syntax
+    (ers_config.ErsModel); a real config replaces the guesswork (B1).
+    """
+    if audit.platform is not Platform.ERS or not audit.running_config:
+        return
+    try:
+        model = ers_config.parse_ers_config(audit.running_config)
+    except Exception as exc:                      # never lose a run to a config
+        audit.warnings.append(f"running-config: aggregation not read ({exc})")
+        return
+    by_id = {m.mlt_id: m for m in audit.mlts}
+    _apply_ers_ist(audit, model, by_id)
+    for mlt_id, smlt_id in model.smlt.items():
+        if mlt_id in by_id:
+            by_id[mlt_id].smlt_id = smlt_id
+    _apply_ers_lacp(audit, model, by_id)
+    for port, slt_id in sorted(model.slt.items()):
+        audit.mlts.append(MltState(SLT_MLT_BASE + slt_id, name=f"SLT {slt_id}",
+                                   admin="Enabled", members=[port], smlt_id=slt_id,
+                                   origin=f"single-port SMLT {slt_id} (running-config)"))
+
+
+def _apply_ers_ist(audit: SwitchAudit, model: ers_config.ErsModel,
+                   by_id: dict[int, MltState]) -> None:
+    if model.ist_mlt is None:
+        return
+    if model.ist_mlt in by_id:
+        by_id[model.ist_mlt].is_ist = True
+    if audit.ist is None:
+        audit.ist = IstState(peer_ip=model.ist_peer, vlan=model.ist_vlan, enabled=True,
+                             raw="from the running-config")
+    elif not audit.ist.peer_ip:
+        audit.ist.peer_ip = model.ist_peer
+
+
+def _apply_ers_lacp(audit: SwitchAudit, model: ers_config.ErsModel,
+                    by_id: dict[int, MltState]) -> None:
+    """Ports with LACP aggregation on, grouped by key: into the MLT the key is
+    bound to (`lacp key 20 mlt-id 2`), or into an LACP-only bundle."""
+    keys: dict[int, list[str]] = {}
+    for port, lacp in model.lacp.items():
+        if lacp.aggregation and lacp.key is not None and lacp.mode != "off":
+            keys.setdefault(lacp.key, []).append(port)
+    for key, ports in sorted(keys.items()):
+        bound = model.lacp_key_mlt.get(key)
+        mlt_id = bound if bound is not None else LACP_KEY_MLT_BASE + key
+        mlt = by_id.get(mlt_id)
+        if mlt is None:
+            mlt = MltState(mlt_id, name=f"lacp key {key}", admin="Enabled",
+                           smlt_id=model.smlt.get(mlt_id),
+                           origin=(f"LACP key {key} -> MLT {mlt_id} (running-config)"
+                                   if bound is not None else
+                                   f"LACP key {key}, no MLT bound (running-config)"))
+            audit.mlts.append(mlt)
+            by_id[mlt_id] = mlt
+        mlt.members = sorted(set(mlt.members) | set(ports), key=port_sort_key)
+        mlt.lacp = True
+
+
 def _enrich(audit: SwitchAudit, runner: CommandSource, cfg: Config,
             pull_macs: bool = False) -> None:
     """LLDP neighbor names, uplink flags and MLT member-up counts."""
+    _apply_ers_aggregation(audit)
     neighbors = _read_lldp(audit, runner)
     have_port_state = bool(audit.ports)
     port_oper = {}
