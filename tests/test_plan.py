@@ -328,3 +328,15 @@ def test_port_ids_from_the_pinned_sheet_survive_a_new_switch():
     assert {("ers-1", p.port): p.uid for p in again.ports} == printed
     top = max(int(uid[1:]) for uid in printed.values())
     assert [p.uid for p in earlier.ports] == [f"P{top + 1:04d}", f"P{top + 2:04d}"]
+
+
+def test_a_pin_to_a_switch_outside_the_run_is_said_not_swallowed():
+    """Only the switches on --new-switch get a config file, so a link pinned
+    to another one was in no file at all, silently (council D16)."""
+    stack = _ers_stack()
+    port = next(p for p in stack.ports if p.usage == "IN USE" and p.mlt_id is None)
+    plan = _plan([stack], pins={(stack.name, port.port): ("leaf-z", "1/30", None, "")})
+    move = plan.move_for(stack.name, port.port)
+    assert move is not None
+    assert move.new_switch == "leaf-z"                 # kept as written
+    assert any("leaf-z" in p and "no config file" in p for p in plan.problems)

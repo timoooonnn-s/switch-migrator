@@ -442,6 +442,16 @@ def _apply_pins(atts: list[Attachment], pins: Pins, switches: dict[str, _Switch]
                 move.flags.append("member of an aggregation, but no NEW MLT ID in the sheet")
             switch = switches.get(new_switch)
             number = layout.number(new_port)
+            if switch is None:
+                # kept as written - it may be a deliberate placement - but
+                # only the switches on --new-switch get a config file, so
+                # this link would be in none, without a word
+                move.flags.append(f"{new_switch} is not on --new-switch: kept, but "
+                                  f"no config file covers it")
+                plan.problems.append(
+                    f"{link.old_switch} {link.old_port} is pinned to {new_switch} "
+                    f"{new_port}, which is not on --new-switch - add it there, or "
+                    f"configure that link by hand (no config file covers it)")
             if switch is not None and number is not None:
                 if number in switch.used:
                     move.flags.append(f"{new_switch} {new_port} is planned twice")
