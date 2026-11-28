@@ -101,7 +101,7 @@ ask for: a leftover or a default. Take a look; it isn't an error.
 Technicians move the cables and tick **Done** in the cabling sheet.
 
 ```bash
-switch-migrator verify cabling.xlsx --mac-baseline output/mac-pre --mac-watch
+switch-migrator verify cabling.xlsx --mac-baseline output/mac-pre --mac-watch --handover
 ```
 
 Menu: `v`, with the baseline offered.
@@ -119,11 +119,10 @@ row: a cable somebody moved without writing it down.
 
 ## 7. Hand over
 
-```bash
-switch-migrator --handover             # menu: b
-```
-
-One folder, with an `index.html` that says what every file is.
+`--handover` on the verification run (step 6) bundles what that run wrote. The
+menu's `b` bundles **everything in the output folder** - the plan, the
+checks, the verification - which is usually what the change record wants. One
+folder, with an `index.html` that says what every file is.
 
 ---
 

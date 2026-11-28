@@ -473,3 +473,14 @@ def test_the_three_verbs_are_shorthands_for_their_flags():
     assert expand_verb(["--plan"]) == ["--plan"]               # flags pass through
     args = build_arg_parser().parse_args(expand_verb(["verify", "s.csv", "--no-fabric"]))
     assert args.verify_migration == Path("s.csv")
+
+
+def test_a_verb_after_options_is_still_a_verb():
+    """`-c site.yaml verify sheet.xlsx` failed with 'unrecognized arguments':
+    only a verb in first place was expanded."""
+    assert expand_verb(["-c", "x.yaml", "verify", "s.xlsx"]) == \
+        ["-c", "x.yaml", "--verify-migration", "s.xlsx"]
+    assert expand_verb(["-o", "out", "collect", "-i", "inv"]) == \
+        ["-o", "out", "--save-snapshot", "--migration-sheets", "-i", "inv"]
+    # a value is a value, even one spelled like a verb
+    assert expand_verb(["-c", "verify"]) == ["-c", "verify"]

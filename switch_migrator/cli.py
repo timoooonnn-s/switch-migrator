@@ -1007,9 +1007,27 @@ VERBS = {
 
 def expand_verb(argv: list[str]) -> list[str]:
     """'plan -i x.yaml ...' -> '--plan -i x.yaml ...'. Flags-only command lines
-    pass through untouched, so every existing script keeps working."""
-    if argv and argv[0] in VERBS:
-        return [*VERBS[argv[0]], *argv[1:]]
+    pass through untouched, so every existing script keeps working.
+
+    The verb is the first word that is neither an option nor an option's
+    value, so `-c site.yaml verify sheet.xlsx` works as well as `verify
+    sheet.xlsx -c site.yaml` - only the second did, and the first failed with
+    'unrecognized arguments'."""
+    takes_value = {opt: action.nargs for action in build_arg_parser()._actions
+                   for opt in action.option_strings if action.nargs != 0}
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        if token in VERBS:
+            return [*argv[:i], *VERBS[token], *argv[i + 1:]]
+        if not token.startswith("-"):
+            return argv                     # a word that is not a verb
+        follows = argv[i + 1] if i + 1 < len(argv) else ""
+        # an option with an optional value (--save-snapshot) leaves a verb or
+        # another option alone
+        consumes = token in takes_value and "=" not in token and not (
+            takes_value[token] == "?" and (follows.startswith("-") or follows in VERBS))
+        i += 2 if consumes else 1
     return argv
 
 
