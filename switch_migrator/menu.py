@@ -836,6 +836,7 @@ def action_health(s: Session, console: Console) -> None:
     console.print(f"[{color}]Pre-migration health: {health.verdict}[/{color}] - "
                   f"{counts[health_mod.BLOCK]} blocked, "
                   f"{counts[health_mod.WARN]} with warnings, "
+                  f"{counts[health_mod.UNKNOWN]} not judged, "
                   f"{counts[health_mod.OK]} clean")
     if not s.collected_fabric:
         console.print("[dim]No fabric data in this session - VLANs that have "

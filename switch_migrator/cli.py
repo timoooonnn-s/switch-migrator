@@ -532,6 +532,7 @@ def _render_health(report: health.HealthReport, console: Console) -> None:
     console.print(f"\n[{color}]Pre-migration health: {verdict}[/{color}] - "
                   f"{counts[health.BLOCK]} switch(es) blocked, "
                   f"{counts[health.WARN]} with warnings, "
+                  f"{counts[health.UNKNOWN]} not judged, "
                   f"{counts[health.OK]} clean")
     for f in report.blockers:
         console.print(f"  [red]BLOCK[/red] {f.switch} {f.check}: {f.detail}")

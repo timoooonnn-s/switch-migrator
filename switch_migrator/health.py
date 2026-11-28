@@ -213,7 +213,7 @@ def _check_degraded_ports(a: SwitchAudit) -> list[Finding]:
                 degraded.append(p)
     if not degraded:
         return []
-    listed = ", ".join(p.port for p in degraded[:8])
+    listed = ", ".join(p.port for p in degraded[:SHOW_DEGRADED])
     more = (f" (+{len(degraded) - SHOW_DEGRADED} more)"
                 if len(degraded) > SHOW_DEGRADED else "")
     return [Finding(a.name, WARN, "degraded ports",
@@ -234,7 +234,7 @@ def _check_comparisons(a: SwitchAudit,
         by_status.setdefault(c.status, []).append(c.vlan_id)
     out = []
     for status, vlans in by_status.items():
-        listed = ", ".join(str(v) for v in sorted(vlans)[:10])
+        listed = ", ".join(str(v) for v in sorted(vlans)[:SHOW_VLANS])
         more = f" (+{len(vlans) - SHOW_VLANS} more)" if len(vlans) > SHOW_VLANS else ""
         out.append(Finding(
             a.name, BLOCK, "VLAN vs fabric",
