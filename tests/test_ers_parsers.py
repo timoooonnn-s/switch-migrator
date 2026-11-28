@@ -167,3 +167,12 @@ def test_a_bare_number_at_index_four_is_still_refused():
     out = ("Id Name Bpdu Mode Status Type\n"
            "4  7    All  Basic Enabled Trunk\n")
     assert ers_parsers.parse_mlt(out) == []
+
+
+def test_an_ers_stack_range_keeps_its_unit():
+    """ERS stacks write '1/25-26' for unit 1, ports 25 to 26 (Nortel's own
+    SMLT guide: `mlt 1 member 1/25-26,2/25-26`). Read as two ports it gave
+    '1/25' and a bare '26' - every port of the range but the first lost."""
+    assert expand_port_list("1/25-26,2/25-26") == ["1/25", "1/26", "2/25", "2/26"]
+    assert expand_port_list("49-50") == ["49", "50"]
+    assert expand_port_list("1/1-1/3") == ["1/1", "1/2", "1/3"]

@@ -152,6 +152,10 @@ def _span_channelized(s_parts: list[str], e_parts: list[str]) -> list[str] | Non
 def expand_port_list(raw: str, span_subports: bool = False) -> list[str]:
     """Expand '1/1-1/3,1/10' -> ['1/1','1/2','1/3','1/10'].
 
+    ERS stacks shorten a range to '1/25-26' (unit 1, ports 25 to 26); the end
+    takes the start's unit. Read as two ports, it left '26' as a port of no
+    unit, and every port of the range but the first missing.
+
     Ranges expand within the last element (the port number). A range that
     crosses slots or parent ports cannot be enumerated from the text alone, so
     it is kept as its two endpoints rather than guessed - and logged, because
@@ -170,6 +174,9 @@ def expand_port_list(raw: str, span_subports: bool = False) -> list[str]:
             continue
         start, end = chunk.split("-", 1)
         s_parts, e_parts = start.split("/"), end.split("/")
+        if len(e_parts) == 1 and len(s_parts) > 1:
+            # ERS stack shorthand: '1/25-26' is 1/25 to 1/26 (the unit stays)
+            e_parts = [*s_parts[:-1], e_parts[0]]
         if len(s_parts) == len(e_parts) and s_parts[:-1] == e_parts[:-1]:
             prefix = "/".join(s_parts[:-1])
             lo, hi = int(s_parts[-1]), int(e_parts[-1])
