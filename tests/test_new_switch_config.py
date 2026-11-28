@@ -100,18 +100,23 @@ def test_an_smlt_gets_the_same_4xx_on_both_peers_with_its_lacp_and_service():
         # LACP: members join from the port side - a 9.4 switch accepted that
         assert "mlt 401 member" not in text
         # tagging on the port before LACP runs on it, as the working lab
-        # builds do; LACP on globally is named, not set (global config)
+        # builds do; LACP on globally, after every LACP port (a fresh box has
+        # it off); the SMLT's smlt-sys-id is named - vIST setup, not this file
         assert ("interface GigabitEthernet 1/1\nencapsulation dot1q\n"
                 "lacp key 401 aggregation enable\nlacp enable\nno shutdown\nexit") in text
-        assert "NEEDS GLOBAL CONFIG" in text
-        assert "'lacp enable' in global config" in text
+        lacp_section = text.index("# LACP CONFIGURATION")
+        assert text.index("lacp key 401") < lacp_section < text.index("# I-SID CONFIGURATION")
+        assert "#\nlacp enable\n" in text[lacp_section:]
+        assert "NEEDS GLOBAL CONFIG THIS FILE CANNOT SET" in text
+        assert "lacp smlt-sys-id" in text
         block = _block(text, "interface mlt 401")
         assert block.splitlines()[1:4] == ["smlt", "lacp enable key 401", "flex-uni enable"]
         assert "encapsulation" not in block          # invalid input inside interface mlt
         assert "mlt 401 encapsulation dot1q" in text  # the form the switch prints
         assert "c-vid 2200 mlt 401" in _block(text, "i-sid 2502200 elan")
-        assert {UNVERIFIED_MLT_ENCAP, UNVERIFIED_LACP_MEMBERS} \
-            <= set(configs[switch].unverified)
+        assert UNVERIFIED_MLT_ENCAP in configs[switch].unverified
+        # verified by the 9.4 lab6 build: LACP MLTs up, members from the port
+        assert UNVERIFIED_LACP_MEMBERS not in configs[switch].unverified
         assert UNVERIFIED_CVID_MLT not in configs[switch].unverified   # tagged only
         assert "# UNVERIFIED" in text
 

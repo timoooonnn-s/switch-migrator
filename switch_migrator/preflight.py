@@ -174,10 +174,12 @@ def _member_findings(generated: dict[str, set[str]], audit: SwitchAudit) -> list
 def _lacp_findings(generated: dict[str, set[str]],
                    running: dict[str, set[str]]) -> list[_Found]:
     """LACP needs `lacp enable` in global config; a factory-default 9.4 box
-    does not have it, and without it no port runs LACP (lab)."""
+    does not have it, and without it no port runs LACP (lab). A generated file
+    sets it itself; a hand-written one may not."""
     uses_lacp = any(s.startswith("lacp enable key") for c, block in generated.items()
                     if _MLT_CONTEXT.match(c) for s in block)
-    if not uses_lacp or not running or "lacp enable" in running.get("", set()):
+    if not uses_lacp or not running or "lacp enable" in running.get("", set()) \
+            or "lacp enable" in generated.get("", set()):
         return []
     return [("LACP", ERROR, "the file has LACP MLTs but LACP is off globally on this "
                             "switch ('lacp enable' in global config) - no port will "

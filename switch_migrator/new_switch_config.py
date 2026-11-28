@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from switch_migrator import standard
 from switch_migrator.config import Config
 from switch_migrator.isid import IsidDecision, resolve
-from switch_migrator.mlt_generate import MltPlan, auto_sense_off, render_sections
+from switch_migrator.mlt_generate import LACP_ON, MltPlan, auto_sense_off, render_sections
 from switch_migrator.models import (
     BOTH,
     TAGGED,
@@ -49,17 +49,18 @@ from switch_migrator.plan import MigrationPlan, Move
 # tried.
 UNVERIFIED_CVID_MLT = ("'untagged-traffic mlt <id>': not yet pasted on a switch "
                        "('c-vid <vlan> mlt <id>' was accepted by 9.4)")
-UNVERIFIED_MLT_ENCAP = ("'mlt <id> encapsulation dot1q' on an LACP MLT: set before "
-                        "LACP runs (9.4 refuses it afterwards) and shown by 'show mlt', "
-                        "but an LACP MLT has not yet been seen up with its members")
-# what a file with an LACP MLT needs that it does not set itself: global config
-LACP_GLOBAL = ("LACP MLTs here need LACP on globally ('lacp enable' in global "
-               "config: without it no port runs LACP) and, on an SMLT pair, the same "
-               "'lacp smlt-sys-id' on both peers - neither is in this file; "
-               "--preflight checks the first")
+UNVERIFIED_MLT_ENCAP = ("flex-UNI c-vids on an LACP MLT: its tagging lines match a "
+                        "9.4 lab build whose LACP MLT came up tagged (a VLAN trunk); "
+                        "with flex-UNI c-vids on it, one has not been seen up yet")
+# Kept for the record and for older tests: LACP members joining from the port
+# side is verified - the 9.4 lab6 build's LACP MLTs came up with their members
+# and no `mlt N member` line (fabric-engine-parser fixtures, tests/fixtures/voss_94).
 UNVERIFIED_LACP_MEMBERS = ("LACP members join from the port side ('lacp key <id> "
-                           "aggregation enable', 'lacp enable'): accepted by 9.4, "
-                           "membership not yet seen in 'show mlt'")
+                           "aggregation enable', 'lacp enable')")
+# global config an LACP SMLT needs that this file cannot know: the vIST pair's
+LACP_SMLT_SYS_ID = ("an LACP SMLT needs the same 'lacp smlt-sys-id' on both peers "
+                    "(vIST pair setup - not in this file; a 9.4 switch warns about it "
+                    "on every 'smlt')")
 
 
 @dataclass
@@ -125,6 +126,7 @@ class _Builder:
         self.problems: list[str] = []
         self.unverified: set[str] = set()
         self.global_notes: set[str] = set()    # global config this file needs
+        self.lacp = False                       # any LACP MLT: LACP on globally
         self.decisions: dict[int, IsidDecision] = {}
         self.untagged_isid: dict[str, int] = {}   # target -> the I-SID it is untagged in
 
@@ -288,8 +290,9 @@ def _render_lag(b: _Builder, sec: _Sections, mlt_id: int, members: list[Move],
     if tagged and lacp:
         b.unverified.add(UNVERIFIED_MLT_ENCAP)
     if lacp:
-        b.global_notes.add(LACP_GLOBAL)
-        b.unverified.add(UNVERIFIED_LACP_MEMBERS)
+        b.lacp = True
+        if peer:
+            b.global_notes.add(LACP_SMLT_SYS_ID)
     sec.mlt_plans.append(MltPlan(
         switch=b.switch, mlt_id=mlt_id, name=members[0].new_mlt_name or f"MLT{mlt_id}",
         members=sorted({m.new_port for m in members}, key=port_sort_key),
@@ -381,7 +384,7 @@ def _header(b: _Builder, peer: str, moves: list[Move]) -> list[str]:
                 "# first switch before pasting the rest:"]
         out += [f"#   - {u}" for u in sorted(b.unverified)]
     if b.global_notes:
-        out += ["#", "# NEEDS GLOBAL CONFIG THIS FILE DOES NOT SET:"]
+        out += ["#", "# NEEDS GLOBAL CONFIG THIS FILE CANNOT SET:"]
         out += [f"#   - {n}" for n in sorted(b.global_notes)]
     if b.decisions:
         out += ["#", f"# DECISIONS NEEDED: {len(b.decisions)} VLAN(s) have no I-SID "
@@ -409,6 +412,9 @@ def _assemble(b: _Builder, peer: str, moves: list[Move], sec: _Sections) -> str:
     if sec.phase2 or sec.member_lines:
         out += ["", "#", "# PORT CONFIGURATION - PHASE II", "#",
                 *sec.member_lines, *sec.phase2]
+    if b.lacp:
+        out += ["", "#", "# LACP CONFIGURATION - on globally, last: a fresh switch has it",
+                "# off, and without it no port runs LACP", "#", *LACP_ON]
 
     services = _service_lines(b)
     if services or b.notes:

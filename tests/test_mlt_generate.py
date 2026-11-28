@@ -229,6 +229,7 @@ def test_the_emitted_block_matches_the_devices_own_syntax(tmp_path):
         assert (f"interface GigabitEthernet {port}\nlacp key 35 aggregation enable\n"
                 f"lacp enable\nexit") in text
     assert "interface mlt 35\nsmlt\nlacp enable key 35\nflex-uni enable\nexit" in text
+    assert text.rstrip().endswith("lacp enable")         # on globally, last
     # the context a human needs to check it against reality
     assert "carried VLAN(s): 695" in text
     assert "I-SID(s): 2500695" in text

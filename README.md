@@ -640,7 +640,11 @@ prints its own config.
   with `smlt` (when the switch has a peer), `lacp enable key 4xx` only where
   the old aggregation ran LACP, and `flex-uni enable`. An LACP MLT gets no
   member line: its ports join with `lacp key 4xx aggregation enable` and
-  `lacp enable`.
+  `lacp enable` (tagged ones `encapsulation dot1q` first), and the file ends
+  its port part with **`lacp enable` in global config** - a fresh switch has
+  LACP off, and without it no port runs LACP. The one global line the file
+  sets; an LACP SMLT's `lacp smlt-sys-id` belongs to the vIST pair and is
+  named in the header instead.
 * **Ports** — phase I `encapsulation dot1q` for ports that carry tagged
   traffic; phase II `default-vlan-id 0`, the old port's name, `flex-uni
   enable`, `no shutdown` (`shutdown` if the old port was admin-down) and the
@@ -660,7 +664,8 @@ block plus `<switch>.isid-decisions.txt` — never a guess. VLANs 1 and 31 and
 
 **Not in the file, on purpose:** everything ZTP set (domain, DNS, syslog, SSH,
 SNMP, mgmt), the vIST and the NNI uplinks. There is no code path that could
-emit them.
+emit them. The single global line it does write is `lacp enable`, and only
+when the file has LACP MLTs.
 
 Lines a real switch has not confirmed yet are marked `[UNVERIFIED]` and listed
 in the file's header — today `mlt N encapsulation dot1q` on an LACP MLT

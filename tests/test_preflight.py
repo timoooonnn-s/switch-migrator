@@ -124,5 +124,7 @@ def test_lacp_mlts_on_a_switch_with_lacp_off_globally_are_refused() -> None:
     audit.mlts = []
     found = _found(preflight.check("leaf-a", generated, audit))
     assert found["LACP"][0][0] == preflight.ERROR
+    # a generated file sets it itself
+    assert "LACP" not in _found(preflight.check("leaf-a", generated + "lacp enable\n", audit))
     audit.running_config += "lacp enable\n"
     assert "LACP" not in _found(preflight.check("leaf-a", generated, audit))

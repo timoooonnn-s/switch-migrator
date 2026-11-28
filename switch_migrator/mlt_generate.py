@@ -340,6 +340,11 @@ _HEADER = """\
 """
 
 
+# LACP on globally. A fresh 9.4 switch has it off and no port runs LACP
+# without it (lab); the lab builds set it last, after every LACP port.
+LACP_ON = ["lacp enable"]
+
+
 def _runs(ports: list[str]) -> list[str]:
     """'1/1', '1/2', '1/3', '1/7' -> '1/1-1/3', '1/7': consecutive ports of one
     slot as a range, the form a 9.4 switch takes after `interface
@@ -451,4 +456,6 @@ def render(result: MltGenerateResult, source: str = "") -> str:
         if sec.ports_last:
             out.append("\n#\n# LACP MEMBER PORTS\n#")
             out += sec.ports_last
+            out.append("\n#\n# LACP CONFIGURATION - on globally, last\n#")
+            out += LACP_ON
     return "\n".join(out).rstrip() + "\n"

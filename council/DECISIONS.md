@@ -619,3 +619,18 @@ effects: the generated `no auto-sense enable` lines stay as a safety net (one
 block per run of ports; silently accepted where it is off, and a port left in
 auto-sense would refuse to become an MLT member), and lab fabrics are built by
 hand like production, not by auto-sense.
+
+## D19 — The new switch config sets `lacp enable` (2026-11-28)
+
+**Amends D3** (three blocks, no global config). User decision: a file with LACP
+MLTs ends its port part with `lacp enable` in global config. A fresh 9.4 switch
+has LACP off and no port runs LACP without it (lab round 3); naming it in the
+header was one more thing to forget at 3 a.m. It is the only global line, and
+only when the file needs it. `--preflight` still refuses a hand-written file
+with LACP MLTs on a switch where LACP is off. An LACP SMLT's `lacp
+smlt-sys-id` stays out: it is vIST pair setup (R10), named in the header.
+
+The 9.4 lab6 build (fabric-engine-parser fixtures; `show mlt` in
+tests/fixtures/voss_94) had LACP MLTs up with their members and no `mlt N
+member` line: members joining from the port side is verified, and no longer
+[UNVERIFIED]. Still unverified: flex-UNI c-vids on an LACP MLT that is up.
