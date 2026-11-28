@@ -1,0 +1,21 @@
+************************************************************************************
+                Command Execution Time: Sat Nov 28 14:32:36 2026 UTC
+************************************************************************************
+
+============================================================================================================================================
+                                                              I-SID Fdb Table
+============================================================================================================================================
+I-SID     STATUS     MAC-ADDRESS        INTERFACE        TYPE       DEST-MAC           BVLAN DEST-SYSNAME       AREA-ROLE  AREA-NAME        
+--------------------------------------------------------------------------------------------------------------------------------------------
+30100     learned    00:50:79:66:68:01  Port-1/2         LOCAL      00:00:00:00:00:00  0                                           
+30200     learned    00:50:79:66:68:03  MLT-403          LOCAL      00:00:00:00:00:00  0                                           
+30100     learned    00:50:79:66:68:02  Port-1/1         NON-LOCAL  02:bb:00:00:82:00  4051  node-b                               
+30200     learned    00:50:79:66:68:04  MLT-403          IST_PEER   00:00:00:00:00:00  0                                           
+30100     self       0c:63:ca:7a:00:81  Port-cpp         LOCAL      00:00:00:00:00:00  0                                           
+
+c: customer vid   u: untagged-traffic
+C: manually configured; D: discovered by FA or EPT
+M: FA management; E: discovered by EAP; A: auto-sense
+l: discover by local switch  r: discover by remote VIST switch
+
+All 5 out of 5 Total Num of i-sid FDB Entries displayed

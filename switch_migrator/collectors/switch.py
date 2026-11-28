@@ -362,12 +362,32 @@ def _collect_fdb(audit: SwitchAudit, runner: CommandSource
                    required=False, absent_ok=True)
         return parse_mac_table(out) if out else {}
 
+    table = _collect_vlan_fdb(audit, runner)
+    # flex-UNI MACs are in the I-SID FDB, not the VLAN FDB (decision 0007), and
+    # every port the new-switch config writes is flex-UNI: without this read a
+    # verification on the new switches found no MAC on any of them
+    out = _run(audit, runner, "show i-sid mac-address-entry", required=False,
+               absent_ok=True)
+    for key, entries in (voss_parsers.parse_isid_mac_table(out) if out else {}).items():
+        known = {mac for mac, _ in table.get(key, [])}
+        table.setdefault(key, []).extend(e for e in entries if e[0] not in known)
+    return table
+
+
+def _collect_vlan_fdb(audit: SwitchAudit, runner: CommandSource
+                      ) -> dict[str, list[tuple[str, int | None]]]:
+    """The VLAN FDB of a VOSS switch, whole box first, per up port if not.
+
+    Per port only when the release REFUSED the bare command. A bare command
+    that answered with an empty table is an answer: a flex-UNI leaf has
+    nothing in its VLAN FDB (9.4 lab: '0 out of 2 entries'), and asking each
+    up port again cost up to 48 commands on every verification run. (No text
+    at all is not an answer - a real one has its header - which is also what
+    keeps --dry-run listing the per-port form.)"""
     out = _run(audit, runner, "show interfaces gigabitEthernet fdb-entry",
                required=False, absent_ok=True)
-    if out:
-        whole_box = parse_mac_table(out)
-        if whole_box:
-            return whole_box
+    if out and out.strip():
+        return parse_mac_table(out)
 
     table: dict[str, list[tuple[str, int | None]]] = {}
     up_ports = [p.port for p in audit.ports if p.oper_up]

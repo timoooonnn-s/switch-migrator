@@ -6,7 +6,7 @@ parsers had answered from 8.x behaviour or from documentation."""
 import shutil
 from pathlib import Path
 
-from switch_migrator import config_check, preflight
+from switch_migrator import cabling_sheet, config_check, preflight, verify
 from switch_migrator.collectors.switch import Reads, collect_switch, full_vlan_name
 from switch_migrator.config import Config, SshSettings, SwitchTarget
 from switch_migrator.connection import OfflineRunner
@@ -187,3 +187,42 @@ def test_every_port_of_a_fresh_node_starts_in_auto_sense() -> None:
         _read("r3_fresh_show_interfaces_gigabitethernet_auto_sense.txt"))
     assert set(states.values()) == {"DOWN"}
     assert len(states) >= 12           # the capture stops at the pager
+
+
+# --- the I-SID FDB (flex-UNI MACs) --------------------------------------------
+
+DOC = Path(__file__).parent / "fixtures" / "voss_94_doc"
+
+
+def test_the_isid_fdb_keeps_only_macs_learned_on_this_switchs_ports() -> None:
+    """LOCAL rows on a port or an MLT; NON-LOCAL (learned over the fabric),
+    IST_PEER (the vIST peer's leg) and the switch's own 'self' MACs are not
+    on a port of this switch."""
+    table = voss_parsers.parse_isid_mac_table(
+        (DOC / "show_i_sid_mac_address_entry.txt").read_text())
+    assert table == {"1/2": [("00:50:79:66:68:01", None)],
+                     "mlt:403": [("00:50:79:66:68:03", None)]}
+    assert voss_parsers.parse_isid_mac_table(_read("show_i_sid_mac_address_entry.txt")) == {}
+
+
+def test_a_flex_uni_mac_reaches_the_port_and_passes_verification(tmp_path: Path) -> None:
+    """Every port the new-switch config writes is flex-UNI, whose MACs are not
+    in the VLAN FDB. Read from the I-SID FDB, the server's MAC is on its new
+    port and the link verifies - without it, every row was 'no MAC yet'."""
+    raw = tmp_path / "raw"
+    shutil.copytree(Path(__file__).parent / "fixtures" / "voss_94", raw / "leaf-a")
+    shutil.copy(DOC / "show_i_sid_mac_address_entry.txt",
+                raw / "leaf-a" / "show_i_sid_mac_address_entry.txt")
+    cfg = Config(dvr_controllers=[], core_switch_patterns=[], isid_offsets=[],
+                 isid_explicit={}, excluded_vlans=set(), ssh=SshSettings())
+    audit = collect_switch(SwitchTarget("leaf-a", "leaf-a", Platform.VOSS),
+                           OfflineRunner("leaf-a", raw), cfg, Reads(macs=True))
+    ports = {p.port: p for p in audit.ports}
+    assert ports["1/2"].macs == ["00:50:79:66:68:01"]
+    assert "00:50:79:66:68:02" not in ports["1/1"].macs      # NON-LOCAL
+
+    sheet = tmp_path / "cabling.csv"
+    sheet.write_text("Old switch,Old port,NEW switch,NEW port,MAC addresses\n"
+                     "ers-1,7,leaf-a,1/2,00:50:79:66:68:01\n")
+    verdict = verify.verify(cabling_sheet.load(sheet), [audit]).verdicts[0]
+    assert verdict.result == verify.PASS

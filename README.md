@@ -1234,7 +1234,7 @@ command. Then, per platform:
 | VLANs | `show vlan i-sid`, `show vlan basic`, `show vlan members` | `show vlan` (incl. `Port Members`) |
 | per-port VLAN/I-SID | `show interfaces gigabitEthernet i-sid` | — |
 | neighbors | `show lldp neighbor summary` → `show lldp neighbor` | `show lldp neighbor` → `... summary` |
-| learned MACs † | `show interfaces gigabitEthernet fdb-entry` | `show mac-address-table` |
+| learned MACs † | `show interfaces gigabitEthernet fdb-entry` **and** `show i-sid mac-address-entry` (flex-UNI MACs are only in the I-SID FDB) | `show mac-address-table` |
 | optics † | `show pluggable-optical-modules basic` | — |
 | traffic counters † | `show interfaces gigabitEthernet statistics` | — |
 | model, release, uptime | `show sys-info` | `show sys-info` |
@@ -1255,9 +1255,11 @@ its columns describe.
 On the **DvR controllers**: `show dvr interfaces`, `show isis spbm i-sid all`,
 `show i-sid`, `show vlan i-sid`.
 
-A plain audit run is **12 commands** per VOSS switch and **8** per ERS; with
-`--migration-sheets` and `--extract-config` it is **16** and **10**. Each DvR
-controller gets **5**. Two commands separated by `→` are a fallback chain — the
+A plain audit run is at most **14 commands** per VOSS switch and **9** per ERS,
+fallback spellings included; with `--migration-sheets` and `--extract-config`
+at most **19** and **11** (on a VOSS release that refuses the whole-box
+`fdb-entry`, plus one per up port). Each DvR controller gets **5**. `--dry-run`
+is the authority - it runs the real collectors. Two commands separated by `→` are a fallback chain — the
 second is only sent if the device rejects the first.
 
 `show vlan members` (VOSS) and the `Port Members` line of `show vlan` (ERS)

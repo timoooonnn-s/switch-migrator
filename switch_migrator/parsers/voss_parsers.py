@@ -11,6 +11,7 @@ from typing import TypedDict
 
 from switch_migrator.models import IstState, MltState, PortIsidRow, PortState, VlanInfo
 from switch_migrator.parsers.common import (
+    MAC_RE,
     PORT_RE,
     TEXT,
     TOKEN,
@@ -18,6 +19,7 @@ from switch_migrator.parsers.common import (
     is_port_list,
     is_vlan_id,
     name_says_ist,
+    normalize_mac,
     parse_updown,
     spilled_cells,
 )
@@ -77,6 +79,10 @@ MIN_SPBM_ISID_FIELDS = 4
 # `show vlan i-sid`: VLAN_ID | I-SID | VLAN NAME | I-SID NAME on 9.x, and the
 # same without VLAN NAME on 8.x
 VLAN_ISID_COLUMNS_9X = 4
+# `show i-sid mac-address-entry`: I-SID | STATUS | MAC | INTERFACE | TYPE at least
+ISID_FDB_FIELDS = 5
+_ISID_FDB_PORT = re.compile(r"^Port-(\d+(?:/\d+){1,2})$", re.IGNORECASE)
+_ISID_FDB_MLT = re.compile(r"^MLT-(\d+)$", re.IGNORECASE)
 # `show interfaces gigabitEthernet auto-sense`: port | status | state at least
 AUTO_SENSE_FIELDS = 3
 # `show isis spbm i-sid all`: HOST_NAME is the sixth column on every release
@@ -742,3 +748,38 @@ def parse_port_auto_sense(output: str) -> dict[str, str]:
                 and tokens[1].lower() == "enable":
             states[tokens[0]] = tokens[2]
     return states
+
+
+def parse_isid_mac_table(output: str) -> dict[str, list[tuple[str, int | None]]]:
+    """`show i-sid mac-address-entry` -> {interface: [(mac, None)]}, in the
+    shape `parse_mac_table` returns, for the MACs learned on THIS switch's
+    user ports.
+
+    Flex-UNI (Switched UNI) MACs live in the I-SID FDB, not in the VLAN FDB
+    (decision 0007) - and every port the new-switch config writes is flex-UNI.
+    Columns, from a real 9.4 header:
+        I-SID STATUS MAC-ADDRESS INTERFACE TYPE DEST-MAC BVLAN DEST-SYSNAME ...
+    Only rows `learned` + `LOCAL` count: NON-LOCAL rows were learned over the
+    fabric (their INTERFACE is the uplink) and IST_PEER rows on the vIST
+    peer's leg - neither says anything about a port of this switch. INTERFACE
+    is 'Port-1/7' or 'MLT-401' (returned as 'mlt:401', fanned out to the
+    members by the caller). The row layout is Extreme's documented example
+    (KB 000121112); a capture with learned rows is still to come.
+    """
+    result: dict[str, list[tuple[str, int | None]]] = {}
+    for line in output.splitlines():
+        tokens = line.split()
+        if len(tokens) < ISID_FDB_FIELDS or not tokens[0].isdigit() \
+                or tokens[1].lower() != "learned" or tokens[4].upper() != "LOCAL" \
+                or not MAC_RE.match(tokens[2]):
+            continue
+        port = _ISID_FDB_PORT.match(tokens[3])
+        mlt = _ISID_FDB_MLT.match(tokens[3])
+        if port:
+            key = port.group(1)
+        elif mlt:
+            key = f"mlt:{mlt.group(1)}"
+        else:
+            key = f"name:{tokens[3]}"      # an MLT printed by its name
+        result.setdefault(key, []).append((normalize_mac(tokens[2]), None))
+    return result
