@@ -1429,11 +1429,15 @@ The test suite runs entirely offline against captured CLI fixtures in
 `tests/fixtures/` — including a full end-to-end pipeline test through
 collectors, comparison and report writers.
 
-Two fixture directories are **doc-derived, not captured from a device**:
-`tests/fixtures/voss_9x/` and `tests/fixtures/ers_boss8x/`, each with a README
-saying so. They pin the tolerance behaviour above for shapes no capture exists
-for yet — replace them with real `--save-raw` output when you have it, and
-keep the tests.
+Fixtures come in two kinds, and every folder's README says which:
+
+* **Captured**: `voss/`, `voss_94/`, `voss_prod/`, `ers/`, `mac-check/`, and
+  `voss_94_lab3/`, the GNS3 9.4 lab rounds of docs/CAPTURE-REQUESTS.md, kept
+  with their transcripts.
+* **Doc-derived, not captured from a device**: `voss_9x/`, `ers_boss8x/`,
+  `voss_94_doc/` (I-SID FDB rows) and `ers_doc_pair/` (ERS IST/SMLT/SLT/LACP
+  config). They pin behaviour for shapes no capture exists for yet. Replace
+  them with real `--save-raw` output when you have it, and keep the tests.
 
 `docs/CONNECTIONS.md` documents the connection layer in depth (both platforms,
 its invariants, and how to add a third one). `docs/MAC-CHECK.md` documents the
