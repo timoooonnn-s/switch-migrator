@@ -47,14 +47,29 @@ _DESCRIPTIONS = [
     ("mac-check", "The MAC-level before/after check: every end-device address "
                   "the old switches had learned, and whether it is back - on "
                   "the planned port, in the planned VLAN, or somewhere else."),
+    ("verification", "After the window: every re-patched link checked on the "
+                     "new switches - link, MACs back, neighbour, services."),
+    ("health-check", "Before the window: what was already broken - degraded "
+                     "MLTs, a split vIST, lost uplink redundancy."),
+    ("rack-sheet", "The print version of the cabling sheet for the technicians "
+                   "at the rack, one page per old switch."),
+    ("preflight", "Before the paste: each generated new-switch config checked "
+                  "against the switch it is for (ports, MLT ids, LACP)."),
+    ("config-check", "After the paste: every statement of the generated configs "
+                     "checked on the switch - what was refused is listed."),
+    ("changes-since-plan", "What changed on the old switches between the plan's "
+                           "snapshot and the window - links the plan does not "
+                           "know about."),
     ("csv-", "The same sheets as CSV, one file each."),
     (".csv", "One report sheet as CSV."),
 ]
 
 # The config extracts arrive as a whole directory rather than a file, so it is
 # matched by name instead of by a substring of one.
-_CONFIG_DIR_TEXT = ("Per-device configuration: a neutralized extract (VOSS) or "
-                    "a generated flex-UNI draft plus its I-SID decisions (ERS).")
+_CONFIG_DIR_TEXT = ("Configuration: per old device a neutralized extract (VOSS) or "
+                    "a generated flex-UNI draft plus its I-SID decisions (ERS); "
+                    "in new/ the config for each NEW switch from the plan; "
+                    "mlt-blocks.cfg from a filled-in cabling sheet.")
 
 # Which report tables are worth showing on the index page itself. The rest are
 # in the workbook; these three are the ones somebody skims before opening it.
