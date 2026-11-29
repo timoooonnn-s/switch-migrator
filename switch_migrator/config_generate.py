@@ -152,7 +152,9 @@ def generate_voss_from_ers(ers: ErsModel, cfg: Config,
         access_used.update(low)
         services.append(_service_block(source, vid, d, low, high))
 
-    ports_out = _flex_uni_ports(ers, cfg, access_used)
+    # the company standard names ports only on a management switch
+    ports_out = _flex_uni_ports(ers, cfg, access_used,
+                                named=cfg.is_management_switch(device_name))
     src = f"Source switch : {device_name}" if device_name else "Source: ERS switch"
     numbering = (f"Stack unit 1's ports 1-{access_ports} keep their number as 1/N; "
                  f"other units and higher ports are\n#   flagged. For a move or "
@@ -225,14 +227,15 @@ def _service_block(source: _ErsSource, vid: int, d: IsidDecision,
     return "\n".join(block)
 
 
-def _flex_uni_ports(ers: ErsModel, cfg: Config, access_used: set[str]) -> list[str]:
+def _flex_uni_ports(ers: ErsModel, cfg: Config, access_used: set[str],
+                    named: bool) -> list[str]:
     """The flex-UNI access ports."""
     ports_out: list[str] = []
     for port_id in sorted(access_used, key=_port_order):
         ers_port = ers.ports.get(port_id)
         ports_out.append(f"interface GigabitEthernet {_voss_port(port_id)}")
         ports_out.append("default-vlan-id 0")
-        if ers_port and ers_port.name:
+        if ers_port and ers_port.name and named:
             ports_out.append(f'name "{ers_port.name}"')
         ports_out.append("flex-uni enable")
         ports_out.append("shutdown" if (ers_port and ers_port.shutdown) else "no shutdown")

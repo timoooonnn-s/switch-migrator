@@ -176,3 +176,20 @@ def test_an_ers_stack_range_keeps_its_unit():
     assert expand_port_list("1/25-26,2/25-26") == ["1/25", "1/26", "2/25", "2/26"]
     assert expand_port_list("49-50") == ["49", "50"]
     assert expand_port_list("1/1-1/3") == ["1/1", "1/2", "1/3"]
+
+
+def test_parse_gbic_info_names_the_module_of_each_port(fixture):
+    modules = ers_parsers.parse_gbic_info(
+        fixture("ers_doc_gbic", "show_interfaces_gbic_info.txt"))
+    assert modules == {"49": "10GBASE-SR AVAYA AA1403015-E6",
+                       # a type the switch has no name for: vendor and part say it
+                       "50": "AVAGO AFBR-5601Z-NT1",
+                       "51": ""}
+    assert ers_parsers.parse_gbic_info("") == {}
+    assert ers_parsers.parse_gbic_info("% Invalid input detected at '^' marker.") == {}
+
+
+def test_a_gbic_block_nothing_could_be_read_from_is_unknown_not_empty():
+    modules = ers_parsers.parse_gbic_info("Port Number 49\n  Mystery Label  X\n"
+                                          "Port Number 50\n  GBIC Type  1000BaseSX\n")
+    assert modules == {"49": None, "50": "1000BaseSX"}

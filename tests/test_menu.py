@@ -314,7 +314,7 @@ def test_generate_mlt_action_writes_blocks(env, tmp_path):
     s = _session(env)
     M.action_generate_mlt(s, ScriptedConsole([str(sheet), "y"]))
     out = (tmp / "out" / "config" / "mlt-blocks.cfg").read_text()
-    assert 'mlt 35 enable name "srv-lag"' in out
+    assert 'mlt 35 enable name "f11"' in out     # the standard's name, not srv-lag
     assert "mlt 35 member 1/1,1/2" in out
     assert "smlt" in out
 

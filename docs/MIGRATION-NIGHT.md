@@ -22,16 +22,20 @@ switch-migrator -i old.yaml --plan --new-switch leaf-a,leaf-b \
 Menu: `2` (collect, with running-config and MACs, and the MAC snapshot), then
 `5` with a plan.
 
-You get the workbook (Port Info, **Cabling** with the plan pre-filled, Plan,
-Not moved, Plan notes, Coverage), `config/new/leaf-a.cfg` and `leaf-b.cfg`, a
-snapshot of the old switches, and the MAC baseline.
+You get the workbook (**Cabling** with the plan pre-filled - the installer's
+tab - and **Engineering**, the same rows with everything needed to configure
+them, then Plan, Plan notes, Coverage),
+`config/new/leaf-a.cfg` and `leaf-b.cfg`, a snapshot of the old switches, and
+the MAC baseline. The installer writes on Cabling only; Engineering shows what
+they wrote, row for row by Port ID.
 
 **Read before the sheet goes out:**
 * **Coverage**: a switch with thin VLAN data has a sheet with holes in it.
 * **Plan notes**: every `check` line is a link a person should look at, such
   as an SMLT leg whose partner was not found, or a teamed server.
-* **Not moved**: unused ports are listed there. Someone has to confirm at the
-  rack that nothing is plugged in.
+* **Plan**: the modules each new switch's ports need - pack them.
+* **Shaded rows on Cabling**: unused ports stay on the sheet. Someone has to
+  confirm at the rack that nothing is plugged in.
 * **The header of each `.cfg`**: PROBLEMS, DECISIONS NEEDED (I-SIDs, recorded
   under `isid_conventions.explicit`, then plan again) and `[UNVERIFIED]` lines.
 
@@ -74,14 +78,11 @@ Menu: `2`, then `d` and `h`.
   cable you pull is an outage), a split vIST, lost uplink redundancy, or VLANs
   with nowhere to land in the fabric.
 
-## 4. Print the rack sheet
+## 4. Print the Cabling tab
 
-```bash
-switch-migrator --rack-sheet cabling.xlsx    # menu: r
-```
-
-One page per old switch, ports in faceplate order, with the new switch and
-port, and a Done box.
+Print the **Cabling** tab: A4 landscape, one page per old switch, ports in
+faceplate order, with the new switch and port, Done and Notes. It is the same
+tab the installer writes on, so what comes back from the floor is the file.
 
 ## 5. Paste, then check the paste
 

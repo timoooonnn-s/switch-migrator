@@ -192,3 +192,48 @@ def parse_ist(output: str) -> IstState | None:
             ist.session_up = value.lower() in ("up", "true", "established")
             found = True
     return ist if found else None
+
+
+# `show interfaces gbic-info`: one block per port that has a module, label then
+# value ('Port Number 47', 'GBIC Type 1000BaseSX', 'Vendor Part # AFBR-...').
+# DOC-DERIVED: the labels are from an Avaya KB example (ES 470, 3.6.5), not from
+# a capture of ours - request B3 in docs/CAPTURE-REQUESTS.md. The value may or
+# may not follow a ':'.
+_GBIC_PORT = re.compile(r"^\s*(?:unit/)?port(?:\s+number)?\s*:?\s*(\d+(?:/\d+)?)\s*$", re.I)
+_GBIC_FIELD = re.compile(r"^\s*(gbic type|sfp type|vendor name|vendor part\s*(?:#|no\.?|number)?)"
+                         r"\s*:?\s+(\S.*?)\s*$", re.I)
+# a GBIC Type that says nothing is plugged in
+_NO_MODULE = re.compile(r"\b(none|not present|no gbic|no sfp|empty|absent)\b", re.I)
+
+
+def parse_gbic_info(output: str) -> dict[str, str | None]:
+    """{port: module} for every port the output lists - the module as
+    'type vendor part', '' when the type says nothing is plugged in, None
+    when none of the port's lines could be read (unknown, never 'none').
+    A type the switch calls 'Unsupported' (an optic it has no name for) is
+    still a module: its vendor and part number name it."""
+    blocks: dict[str, dict[str, str]] = {}
+    current: dict[str, str] | None = None
+    for line in output.splitlines():
+        head = _GBIC_PORT.match(line)
+        if head:
+            current = blocks.setdefault(head.group(1), {})
+            continue
+        field = _GBIC_FIELD.match(line)
+        if field and current is not None:
+            key = field.group(1).lower().split()[0:2]
+            current.setdefault(" ".join(key), field.group(2))
+    out: dict[str, str | None] = {}
+    for port, info in blocks.items():
+        if not info:
+            out[port] = None
+            continue
+        kind = info.get("gbic type") or info.get("sfp type") or ""
+        if _NO_MODULE.search(kind):
+            out[port] = ""
+            continue
+        if kind.lower() == "unsupported":
+            kind = ""
+        out[port] = " ".join(v for v in (kind, info.get("vendor name", ""),
+                                         info.get("vendor part", "")) if v)[:60]
+    return out

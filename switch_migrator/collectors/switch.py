@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from switch_migrator.config import Config, SwitchTarget
 from switch_migrator.connection import CommandError, CommandSource
 from switch_migrator.models import (
+    ERS_NO_MODULE,
     IstState,
     LldpNeighbor,
     MltState,
@@ -657,6 +658,9 @@ def _enrich_migration_fields(audit: SwitchAudit, runner: CommandSource,
     if audit.platform is Platform.VOSS and not audit.running_config:
         _read_mlt_services(audit, runner)
     _apply_learned_macs(audit, by_port, _collect_fdb(audit, runner), mac_cap)
+    if audit.platform is Platform.ERS:
+        _apply_ers_modules(by_port, _run(audit, runner, "show interfaces gbic-info",
+                                         required=False, absent_ok=True))
     if audit.platform is Platform.VOSS:
         _apply_optics(by_port, _run(audit, runner, "show pluggable-optical-modules basic",
                                     required=False, absent_ok=True))
@@ -724,6 +728,32 @@ def _slot_port_rows(output: str | None, by_port: dict[str, PortState]
         port = by_port.get(tokens[0])
         if port is not None:
             yield port, tokens
+
+
+def _apply_ers_modules(by_port: dict[str, PortState], output: str | None) -> None:
+    """ERS reports no media type, so which link is fibre comes from here: a
+    port with a module gets it as its transceiver; a port listed without one,
+    and - once the output named at least one port - every port it does not
+    list, is a fixed copper port. If nothing in the output could be read, the
+    media stays unknown (and the plan says so) rather than guessed."""
+    modules = ers_parsers.parse_gbic_info(output or "")
+    if all(module is None for module in modules.values()):
+        return                          # nothing read (or not a shape we know)
+    standalone = all("/" not in p for p in by_port)
+    listed = set()
+    for raw_port, module in modules.items():
+        name = raw_port.split("/", 1)[1] if standalone and raw_port.startswith("1/") else raw_port
+        port = by_port.get(name)
+        if port is None:
+            continue
+        listed.add(name)
+        if module:
+            port.transceiver = port.transceiver or module
+        elif module == "" and not port.media:
+            port.media = ERS_NO_MODULE
+    for name, port in by_port.items():
+        if name not in listed and not port.transceiver and not port.media:
+            port.media = ERS_NO_MODULE
 
 
 def _apply_optics(by_port: dict[str, PortState], output: str | None) -> None:

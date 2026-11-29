@@ -19,8 +19,8 @@ from switch_migrator.report.migration import (
     assign_port_uids,
     build_cabling,
     build_cabling_by_location,
+    build_engineering,
     build_plan_tables,
-    build_port_info,
 )
 from switch_migrator.report.migration_tables import (
     build_changes,
@@ -97,7 +97,7 @@ def print_plan(plan: MigrationPlan, console: Console) -> None:
                       f"single-homed + {fill.pinned} pinned of {fill.access_ports} "
                       f"access ports, {fill.free} free")
     console.print(f"Plan: {len(plan.moves)} link(s) placed, "
-                  f"{len(plan.not_moved)} not moved (see the 'Not moved' sheet)")
+                  f"{len(plan.not_moved)} not moved (shaded on the Cabling tab, with the reason)")
     for problem in plan.problems:
         console.print(f"  [bold yellow]![/bold yellow] {problem}")
     if plan.hints:
@@ -167,7 +167,7 @@ def build_report(audits: list[SwitchAudit], fabric: FabricState, cfg: Config,
                                     mlt_name=cfg.plan.mlt_name, pins=opts.plan.pins)
             if console is not None:
                 print_plan(report.plan, console)
-        sheets = [build_port_info(audits)]
+        sheets: list[Table] = []
         if opts.split is not None:
             # no combined sheet next to the split ones: this is a fill-in
             # document, and one link on two sheets means one set of answers
@@ -180,6 +180,7 @@ def build_report(audits: list[SwitchAudit], fabric: FabricState, cfg: Config,
                     console.print(f"  {line}")
         else:
             sheets.append(build_cabling(audits, opts.new_switches, report.plan))
+            sheets.append(build_engineering(audits, report.plan))
         if report.plan is not None:
             sheets += build_plan_tables(report.plan)
         report.sections["sheets"] = sheets

@@ -35,7 +35,9 @@ def test_an_old_mlt_becomes_one_block_with_its_members(tmp_path):
         _member("1/1", "1/11"), _member("1/2", "1/12")]))
     assert len(result.plans) == 1
     p = result.plans[0]
-    assert (p.switch, p.mlt_id, p.name) == ("leaf-01", 35, "MLT035.srv")
+    # named by the standard on its first new port - not after the old name,
+    # which often names the device
+    assert (p.switch, p.mlt_id, p.name) == ("leaf-01", 35, "f111")
     assert p.members == ["1/11", "1/12"]
     assert p.smlt
     assert p.flex_uni
@@ -221,7 +223,7 @@ def test_the_emitted_block_matches_the_devices_own_syntax(tmp_path):
         _member("1/2", "1/12", **{"Port VLANs": "695", "Port I-SIDs": "2500695"}),
     ]))
     text = G.render(result, source="cabling.xlsx")
-    assert 'mlt 35 enable name "MLT035.srv"' in text
+    assert 'mlt 35 enable name "f111"' in text
     # an LACP MLT: members join from the port side, after auto-sense is off
     assert "mlt 35 member" not in text
     assert "interface GigabitEthernet 1/11-1/12\nno auto-sense enable\nexit" in text

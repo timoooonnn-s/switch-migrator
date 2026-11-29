@@ -73,7 +73,7 @@ from switch_migrator.workflow.collect import (
     render_dry_run,
 )
 from switch_migrator.workflow.macs import after_recorder, run_mac_check
-from switch_migrator.workflow.outputs import OutputOptions, write_outputs, write_rack_sheet
+from switch_migrator.workflow.outputs import OutputOptions, write_outputs
 from switch_migrator.workflow.report import (
     PlanSetup,
     ReportOptions,
@@ -311,7 +311,7 @@ _ENTRIES = [
     ("2", "Collect from devices", "connect once; all outputs below reuse this data"),
     ("3", "Audit vs fabric", "compare every VLAN against the DvR fabric state"),
     ("4", "Inventory report", "port/MLT/VLAN state only, no fabric comparison"),
-    ("5", "Migration sheets", "port info + DC cabling sheet + MAC-check commands"),
+    ("5", "Migration sheets", "cabling + engineering sheets + MAC-check commands"),
     ("6", "Config extract", "neutralized VOSS config / generated ERS->VOSS draft"),
     ("7", "Everything", "run 3-6 in one go with the collected data"),
     ("8", "Snapshot", "save this session's data, or load an earlier one"),
@@ -320,7 +320,6 @@ _ENTRIES = [
     ("h", "Health check", "go/no-go before the window: what is already broken?"),
     ("k", "Check new-switch config", "before the paste: does it fit? after: did it take?"),
     ("m", "Generate MLT blocks", "new switches' MLT config from a filled-in cabling sheet"),
-    ("r", "Rack sheet", "print version of a filled-in cabling sheet for the technicians"),
     ("v", "Verify migration", "after the window: check every re-patched link"),
     ("c", "Compare MAC snapshots", "two saved MAC folders, by MAC - connects to nothing"),
     ("a", "Anonymise captures", "a raw-capture folder, made safe to send - same column widths"),
@@ -682,7 +681,8 @@ def _ask_plan(s: Session, console: Console) -> PlanSetup | None:
             console.print("[yellow]No layout given - sheets without a plan.[/yellow]")
             return None
         try:
-            layout = Layout(ports=int(ports), uplinks=int(uplinks))
+            layout = Layout(ports=int(ports), uplinks=int(uplinks),
+                            media=s.cfg.plan.media)
             break
         except ValueError as exc:
             console.print(f"[red]{exc or 'enter two numbers'}[/red]")
@@ -860,7 +860,7 @@ def action_generate_mlt(s: Session, console: Console) -> None:
         console.print(f"[red]{exc}[/red]")
         return
     smlt = _yes(console, "SMLT pairs (same MLT id on both vIST peers)?", True)
-    result = mlt_generate.plan(sheet, smlt=smlt)
+    result = mlt_generate.plan(sheet, smlt=smlt, name_template=s.cfg.plan.mlt_name)
     for problem in result.problems:
         console.print(f"[yellow]![/yellow] {problem}")
     out = s.output_dir / "config" / "mlt-blocks.cfg"
@@ -873,22 +873,6 @@ def action_generate_mlt(s: Session, console: Console) -> None:
         console.print(f"  {plan.switch}  MLT {plan.mlt_id} \"{plan.name}\"  "
                       f"members {','.join(plan.members)}")
     console.print(f"[green]Written:[/green] {out}")
-
-
-def action_rack_sheet(s: Session, console: Console) -> None:
-    """Cabling sheet in, printable rack sheet out. Touches no device."""
-
-    raw = _ask(console, "Filled-in cabling sheet (.xlsx or .csv)", path=True)
-    if not raw:
-        return
-    try:
-        sheet = cabling_sheet.load(_in_path(raw))
-    except cabling_sheet.SheetError as exc:
-        console.print(f"[red]{exc}[/red]")
-        return
-    path = write_rack_sheet(sheet, s.output_dir)
-    console.print(f"[green]Rack sheet[/green] ({len(sheet.migrated)} of "
-                  f"{len(sheet.rows)} link(s) planned): {path}")
 
 
 def action_verify(s: Session, console: Console, creds_fn: CredsFn) -> None:
@@ -1478,7 +1462,6 @@ def _menu_actions(s: Session, console: Console,
         "9": lambda: action_dry_run(s, console),
         "h": lambda: action_health(s, console),
         "m": lambda: action_generate_mlt(s, console),
-        "r": lambda: action_rack_sheet(s, console),
         "v": lambda: action_verify(s, console, creds_fn),
         "c": lambda: action_mac_compare(s, console),
         "d": lambda: action_changes(s, console),

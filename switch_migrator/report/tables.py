@@ -13,6 +13,9 @@ from switch_migrator.models import (
     VlanComparison,
 )
 
+# the title of the pack list under the Cabling rows: where reading the sheet stops
+MODULES_TITLE = "Modules to bring"
+
 
 @dataclass
 class Table:
@@ -44,6 +47,26 @@ class Table:
     page_break_column: str = ""
     # How many leading columns stay on screen while scrolling right.
     freeze_columns: int = 0
+    # Columns whose cells, in Excel, show another table's cell of the same
+    # name, looked up by Port ID - so two tabs cannot disagree about what a
+    # human wrote. CSV and the console get the values in `rows`.
+    linked_columns: list[str] = field(default_factory=list)
+    linked_table: str = ""
+    # --- for paper ------------------------------------------------------------
+    # Fixed widths (Excel character units) for a table that is printed: chosen
+    # so all columns fit the page at full size instead of being shrunk to fit.
+    column_widths: dict[str, int] = field(default_factory=dict)
+    # Rows at least this tall (points), wrapped text taller - room to write by
+    # hand. 0 leaves Excel's default.
+    min_row_height: float = 0
+    # --- a block after the rows, on a page of its own (Excel only) -----------
+    # Not data: the sheet reader stops at its title. `summary_columns` are
+    # (header, how many table columns it spans), spanning the whole width;
+    # each summary row has one value per summary column.
+    summary_title: str = ""
+    summary_columns: list[tuple[str, int]] = field(default_factory=list)
+    summary: list[list[object]] = field(default_factory=list)
+    summary_manual: list[str] = field(default_factory=list)
 
     def add(self, row: Sequence[object], severity: str | None = None) -> None:
         self.rows.append(list(row))

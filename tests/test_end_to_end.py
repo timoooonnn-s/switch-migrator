@@ -135,7 +135,7 @@ def test_snapshot_run_reproduces_the_live_reports_exactly(tmp_path):
     replay_csv = next(replay.glob("csv-*"))
     produced = sorted(p.name for p in live_csv.glob("*.csv"))
     assert "cabling.csv" in produced
-    assert "port_info.csv" in produced
+    assert "engineering.csv" in produced
     for name in produced:
         assert (live_csv / name).read_text() == (replay_csv / name).read_text(), name
 

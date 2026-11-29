@@ -117,6 +117,8 @@ class _Builder:
         self.switch = switch
         self.plan = plan
         self.cfg = cfg
+        # the company standard names ports only on a management switch
+        self.name_ports = cfg.is_management_switch(switch)
         self.ports = {(a.name, p.port): p for a in audits for p in a.ports}
         self.mlts = {(a.name, m.mlt_id): m for a in audits for m in a.mlts}
         self.vlan_names = {v.vlan_id: v.name for a in audits for v in a.vlans}
@@ -295,7 +297,9 @@ def _render_lag(b: _Builder, sec: _Sections, mlt_id: int, members: list[Move],
         if peer:
             b.global_notes.add(LACP_SMLT_SYS_ID)
     sec.mlt_plans.append(MltPlan(
-        switch=b.switch, mlt_id=mlt_id, name=members[0].new_mlt_name or f"MLT{mlt_id}",
+        switch=b.switch, mlt_id=mlt_id,
+        name=members[0].new_mlt_name or _template_name(members[0].new_port, mlt_id,
+                                                       b.cfg.plan.mlt_name),
         members=sorted({m.new_port for m in members}, key=port_sort_key),
         smlt=bool(peer), lacp=lacp, flex_uni=True,
         id_source="from the plan (4xx of the first port)",
@@ -308,7 +312,7 @@ def _render_lag(b: _Builder, sec: _Sections, mlt_id: int, members: list[Move],
         port = b.ports.get(move.link.key)
         sec.member_lines += ["", *_comment_for(move, port),
                              f"interface GigabitEthernet {move.new_port}"]
-        if port and port.name:
+        if port and port.name and b.name_ports:
             sec.member_lines.append(f'name "{port.name}"')
         if lacp:
             # the port's tagging before LACP runs on it - the order the working
@@ -334,7 +338,7 @@ def _render_plain_port(b: _Builder, sec: _Sections, move: Move) -> None:
                        "encapsulation dot1q", "exit"]
     sec.phase2 += ["", *_comment_for(move, port),
                    f"interface GigabitEthernet {move.new_port}", "default-vlan-id 0"]
-    if port and port.name:
+    if port and port.name and b.name_ports:
         sec.phase2.append(f'name "{port.name}"')
     sec.phase2.append("flex-uni enable")
     if port is not None and port.admin_up is False:
@@ -343,6 +347,14 @@ def _render_plain_port(b: _Builder, sec: _Sections, move: Move) -> None:
     else:
         sec.phase2.append("no shutdown")
     sec.phase2 += [*list(b.cfg.plan.port_lines), "exit"]
+
+
+def _template_name(first_port: str, mlt_id: int, template: str) -> str:
+    """The standard's MLT name for a LAG on `first_port` - never the device's."""
+    try:
+        return standard.mlt_name_for_new_lag(first_port, template)
+    except standard.ConventionError:
+        return f"MLT{mlt_id}"
 
 
 def _dedupe(bindings: list[VlanBinding]) -> list[VlanBinding]:

@@ -86,10 +86,29 @@ def test_a_desk_port_gets_its_services_on_the_new_port():
     phase1 = text[text.index("PHASE I\n"):text.index("PHASE II")]
     assert f"interface GigabitEthernet {new.new_port}\nencapsulation dot1q" in phase1
     port = _block(text[text.index("PHASE II"):], f"interface GigabitEthernet {new.new_port}")
-    assert port.splitlines()[1:] == ["default-vlan-id 0", 'name "desk-12"',
+    # the standard names no ports on a normal switch
+    assert port.splitlines()[1:] == ["default-vlan-id 0",
                                      "flex-uni enable", "no shutdown",
                                      "slpp-guard enable timeout 0",
                                      "spanning-tree mstp edge-port true"]
+
+
+def test_only_a_management_switch_names_its_ports():
+    configs, plan = _configs(_cfg(management_switches=["leaf-*"]))
+    new = plan.move_for("ers-1", "1/1")
+    port = _block(configs[new.new_switch].text.split("PHASE II", 1)[1],
+                  f"interface GigabitEthernet {new.new_port}")
+    assert 'name "desk-12"' in port.splitlines()
+    plain, _ = _configs(_cfg(management_switches=["mgmt-*"]))
+    assert 'name "desk-12"' not in plain[new.new_switch].text
+
+
+def test_a_new_mlt_is_named_by_the_standard_not_by_the_old_name():
+    configs, plan = _configs()
+    lag = plan.move_for("ers-1", "1/5")
+    text = configs[lag.new_switch].text
+    assert f'name "{lag.new_mlt_name}"' in text
+    assert "srv-lag" not in text.split("# ", 1)[0]
 
 
 def test_an_smlt_gets_the_same_4xx_on_both_peers_with_its_lacp_and_service():

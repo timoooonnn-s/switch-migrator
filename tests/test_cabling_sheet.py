@@ -11,11 +11,19 @@ from pathlib import Path
 
 import pytest
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils import get_column_letter
 
 from switch_migrator import cabling_sheet as CS
 from switch_migrator.models import UNTAGGED, Platform, PortState, SwitchAudit, VlanBinding
-from switch_migrator.report.excel import SHEET_SCHEMA, STAMP_SHEET, write_excel
-from switch_migrator.report.migration import assign_port_uids, build_cabling
+from switch_migrator.report.excel import (
+    SHEET_SCHEMA,
+    STAMP_SHEET,
+    printable_width_mm,
+    printed_width_mm,
+    write_csv,
+    write_excel,
+)
+from switch_migrator.report.migration import assign_port_uids, build_cabling, build_engineering
 from switch_migrator.report.tables import Table
 
 HEADERS = ["VLAN", "Type", "Port ID", "End device / neighbor", "NEW switch",
@@ -283,9 +291,8 @@ def _written_sheet(tmp_path, rows=None):
                                                tagging=UNTAGGED,
                                                source="running-config")])]
     assign_port_uids([a])
-    table = build_cabling([a], ["new-01", "new-02"])
     path = tmp_path / "cabling.xlsx"
-    write_excel([table], path)
+    write_excel([build_cabling([a], ["new-01", "new-02"]), build_engineering([a])], path)
     return path
 
 
@@ -303,6 +310,56 @@ def test_the_written_cabling_sheet_reads_back(tmp_path):
     assert row.rack_new == ""
     # the hidden stamp is not mistaken for a worksheet of links
     assert "_migrator" not in sheet.sheets_read
+    # tagging lives on the Engineering tab: joined in by Port ID
+    assert sheet.sheets_read == ["Cabling", "Engineering"]
+
+
+def test_the_installer_tab_holds_only_what_the_installer_needs(tmp_path):
+    wb = load_workbook(_written_sheet(tmp_path))
+    header = [c.value for c in wb["Cabling"][1]]
+    assert header == ["Port ID", "End device", "Rack (old)", "Old switch", "Old port",
+                      "Rack (new)", "NEW switch", "NEW port", "Done", "Notes"]
+    # the engineer's tab starts with the very same columns
+    eng = [c.value for c in wb["Engineering"][1]]
+    assert eng[:len(header)] == header
+
+
+def test_the_engineering_tab_shows_what_the_installer_wrote(tmp_path):
+    """One place to write: Engineering looks the row up on Cabling by Port ID,
+    so the two tabs cannot disagree after an edit."""
+    wb = load_workbook(_written_sheet(tmp_path))
+    header = [c.value for c in wb["Engineering"][1]]
+    cell = wb["Engineering"].cell(row=2, column=header.index("NEW port") + 1).value
+    assert cell.startswith("=IFERROR(")
+    assert "MATCH($A2,'Cabling'!$A:$A,0)" in cell
+
+
+def test_an_edit_on_the_cabling_tab_wins_over_engineering(tmp_path):
+    """The installer's columns are read from Cabling only - even if a stale
+    value sits in the same column on Engineering (a pasted-over formula)."""
+    path = _written_sheet(tmp_path)
+    wb = load_workbook(path)
+    cab, eng = wb["Cabling"], wb["Engineering"]
+    col = [c.value for c in cab[1]].index("NEW port") + 1
+    cab.cell(row=2, column=col).value = "1/7"
+    eng.cell(row=2, column=col).value = "1/99"
+    sw = [c.value for c in cab[1]].index("NEW switch") + 1
+    cab.cell(row=2, column=sw).value = "new-01"
+    wb.save(path)
+    row = CS.load(path).rows[0]
+    assert (row.new_switch, row.new_port) == ("new-01", "1/7")
+    assert row.neighbor == "srv-a"                  # from Engineering
+
+
+def test_the_csv_export_reads_back_as_a_pair(tmp_path):
+    a = SwitchAudit(name="old-01", host="old-01", platform=Platform.VOSS, reachable=True)
+    a.ports = [PortState(port="1/1", oper_up=True, lldp_neighbor="srv-a", usage="IN USE",
+                         bindings=[VlanBinding(vlan=695, isid=2500695, tagging=UNTAGGED)])]
+    assign_port_uids([a])
+    write_csv([build_cabling([a]), build_engineering([a])], tmp_path)
+    sheet = CS.load(tmp_path / "cabling.csv")
+    assert sheet.sheets_read == ["cabling.csv", "engineering.csv"]
+    assert sheet.rows[0].tagging == "untagged"          # from engineering.csv
 
 
 def test_the_stamp_records_the_build_that_wrote_the_sheet(tmp_path):
@@ -390,3 +447,42 @@ def test_a_genuinely_foreign_column_is_still_reported(tmp_path):
     sheet = CS.load(path)
     assert any("1 column(s) not written by this tool" in p
                for p in sheet.problems)
+
+
+# --- on paper -------------------------------------------------------------------
+
+def test_the_cabling_tab_prints_on_a4_landscape_at_full_size(tmp_path):
+    """The installer takes the Cabling tab to the rack on paper: every column on
+    an A4 landscape page without shrinking it, the header on every page."""
+    ws = load_workbook(_written_sheet(tmp_path))["Cabling"]
+    assert int(ws.page_setup.paperSize) == int(ws.PAPERSIZE_A4)
+    assert ws.page_setup.orientation == "landscape"
+    assert ws.page_setup.fitToWidth == 1
+    assert ws.print_title_rows.replace("$", "") == "1:1"
+    widths = [ws.column_dimensions[get_column_letter(i)].width
+              for i in range(1, ws.max_column + 1)]
+    assert printed_width_mm(widths) <= printable_width_mm()
+    assert "&A" in ws.oddHeader.center.text
+    assert "&P" in ws.oddFooter.center.text
+    # room to write by hand
+    assert ws.row_dimensions[2].height >= 24
+
+
+def test_the_vlan_cell_is_read_back_into_vlans_isids_and_tagging(tmp_path):
+    path = tmp_path / "cabling.csv"
+    path.write_text("Port ID,Old switch,Old port,VLAN -> I-SID\n"
+                    'P1,sw,1/1,"110->10110 (t), 250->? (t), untagged->10120 (u)"\n'
+                    "P2,sw,1/2,(nothing read)\n")
+    one, two = CS.load(path).rows
+    assert (one.port_vlans, one.port_isids, one.tagging) == ([110, 250], [10110, 10120],
+                                                              "mixed")
+    assert (two.port_vlans, two.tagging) == ([], "")
+
+
+def test_the_workbook_opens_on_the_cabling_tab(tmp_path):
+    a = SwitchAudit(name="old-01", host="old-01", platform=Platform.VOSS, reachable=True)
+    a.ports = [PortState(port="1/1", oper_up=True, usage="IN USE")]
+    assign_port_uids([a])
+    path = tmp_path / "w.xlsx"
+    write_excel([Table("Summary", ["A"]), build_cabling([a]), build_engineering([a])], path)
+    assert load_workbook(path).active.title == "Cabling"

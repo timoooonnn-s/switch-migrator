@@ -10,13 +10,14 @@ from switch_migrator.report.tables import Table
 _STYLES = {"ok": "green", "warn": "yellow", "error": "bold red", None: ""}
 
 # tables whose whole point is the exported file, not the terminal
-_FILE_ONLY = ("Ports", "MLTs", "Fabric I-SIDs", "Port Info")
+_FILE_ONLY = ("Ports", "MLTs", "Fabric I-SIDs")
 
 
 def _file_only(title: str) -> bool:
-    # the per-location cabling sheets are titled 'Cabling <group>'
-    # (--split-by-location), so the whole family is matched by prefix
-    return title in _FILE_ONLY or title.startswith("Cabling")
+    # the per-location cabling sheets are titled 'Cabling <group>' and
+    # 'Engineering <group>' (--split-by-location), so both families are
+    # matched by prefix
+    return title in _FILE_ONLY or title.startswith(("Cabling", "Engineering"))
 
 
 def render(tables: list[Table], console: Console | None = None,

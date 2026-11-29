@@ -19,6 +19,9 @@ The rule is the one the planners used by hand (user, round 1 Q2 and round 2):
   balanced so both peers fill equally.
 * The **last N ports are uplinks** and are never planned. When a pair is full the next
   pair on `--new-switch` is used; what fits nowhere is reported, never squeezed in.
+* On a model that **mixes RJ45 and SFP ports** (`plan.media`), a link only goes to a
+  port that takes its cable: copper to RJ45, fibre and DAC to SFP. A link whose media
+  the old switch did not report (ERS) is planned as copper, and listed.
 * **Deterministic and pinnable**: old switch, then old port, in faceplate order; the
   same input gives the same plan, and a link a human fixed keeps its place.
 
@@ -29,12 +32,20 @@ hints; pin them by hand (round 2, R5).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from switch_migrator import standard, usage
 from switch_migrator.cabling_sheet import CablingRow
-from switch_migrator.models import MltState, Platform, PortState, SwitchAudit
+from switch_migrator.models import (
+    RJ45,
+    SFP,
+    MltState,
+    Platform,
+    PortState,
+    SwitchAudit,
+    is_copper,
+)
 from switch_migrator.parsers.common import SLOT_PORT_PARTS, port_sort_key
 
 # two new peers; two sides of an aggregation
@@ -47,6 +58,7 @@ Pins = dict[PortKey, tuple[str, str, "int | None", str]]
 
 DUAL = "dual-homed"
 SINGLE = "single-homed"
+PINNED = "pinned in the sheet"
 
 _DEAD = (usage.UNUSED, usage.LIKELY_UNUSED)
 
@@ -58,11 +70,37 @@ class Layout:
     ports: int
     uplinks: int
     slot: int = 1
+    # port number -> the cage it has (RJ45 / SFP), for a model that mixes
+    # them (plan.media). Empty: every access port takes any cable.
+    media: Mapping[int, str] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
         if self.ports < 1 or self.uplinks < 0 or self.uplinks >= self.ports:
             raise ValueError(f"a new switch needs more ports than uplinks "
                              f"(ports {self.ports}, uplinks {self.uplinks})")
+        if not self.media:
+            return
+        if bad := sorted(n for n in self.media if n > self.ports):
+            raise ValueError(f"plan.media names port {bad[0]}, but the model has "
+                             f"{self.ports} ports")
+        if missing := [n for n in range(1, self.access_ports + 1) if n not in self.media]:
+            raise ValueError(f"plan.media does not say what port(s) "
+                             f"{_ranges(missing)} take - list every access port "
+                             f"(1-{self.access_ports}) under rj45 or sfp")
+
+    @property
+    def mixed(self) -> bool:
+        return bool(self.media)
+
+    def takes(self, number: int, cable: str) -> bool:
+        """Port `number` takes a cable of this kind. Unknown media is planned
+        as copper: most access links are, and it is listed for a check."""
+        return not self.media or self.media.get(number) == (cable or RJ45)
+
+    def cage(self, port: str) -> str:
+        """RJ45 / SFP of a new port, '' when the layout does not say."""
+        number = self.number(port)
+        return self.media.get(number, "") if number is not None else ""
 
     @property
     def access_ports(self) -> int:
@@ -90,6 +128,14 @@ class Link:
     old_mlt_id: int | None = None
     flags: list[str] = field(default_factory=list)
     unit: str = "1"                   # the box it sits on: the ERS stack unit
+    # which of the two new peers it belongs on, 0 or 1, when the old network
+    # had two boxes: the old vIST pair, or two stack units. None = either.
+    # Keeps the redundancy a device had: an HA pair split across the old A and
+    # B switch stays split across the new ones.
+    side: int | None = None
+    vlans: frozenset[int] = frozenset()   # what the old port carried
+    plug: str = ""                    # optic / DAC the old port held
+    cable: str = ""                   # RJ45 / SFP: the port it needs; '' unknown
 
     @property
     def key(self) -> tuple[str, str]:
@@ -145,6 +191,8 @@ class SwitchFill:
     dual: int = 0                     # ports used from the bottom (dual-homed)
     single: int = 0                   # ports used from the top (single-homed)
     pinned: int = 0
+    # free ports per cage on a mixed model: {'rj45': 3, 'sfp': 10}
+    free_by_media: dict[str, int] = field(default_factory=dict)
 
     @property
     def free(self) -> int:
@@ -170,8 +218,28 @@ class MigrationPlan:
     def overflow(self) -> list[NotMoved]:
         return [n for n in self.not_moved if n.reason.startswith(OVERFLOW)]
 
+    def module_for(self, move: Move) -> str:
+        """The module the new port needs: the one the old port held - none on
+        an RJ45 port, where the cable goes straight in."""
+        if self.layout.cage(move.new_port) == RJ45:
+            return ""
+        return move.link.plug
+
 
 OVERFLOW = "no room"
+
+CAGE_NAMES = {RJ45: "RJ45", SFP: "SFP"}
+
+
+def _ranges(numbers: list[int]) -> str:
+    """[1, 2, 3, 7] -> '1-3, 7'."""
+    out: list[str] = []
+    for n in sorted(numbers):
+        if out and int(out[-1].rsplit("-", 1)[-1]) == n - 1:
+            out[-1] = f"{out[-1].split('-')[0]}-{n}"
+        else:
+            out.append(str(n))
+    return ", ".join(out)
 
 
 # --------------------------------------------------------------------------
@@ -192,7 +260,9 @@ def _link(audit: SwitchAudit, p: PortState) -> Link:
         flags.append("down leg of a live MLT - check the cable")
     return Link(audit.name, p.port, p.uid, p.usage,
                 p.lldp_neighbor or p.lldp_neighbor_ip or p.name, p.mlt_id, flags,
-                unit=_unit(audit.platform, p.port))
+                unit=_unit(audit.platform, p.port),
+                vlans=frozenset(b.vlan for b in p.bindings if b.vlan is not None),
+                plug=p.plug, cable=p.cable)
 
 
 def old_peers(audits: list[SwitchAudit]) -> dict[str, str]:
@@ -263,8 +333,10 @@ def attachments(audits: list[SwitchAudit]) -> tuple[list[Attachment], list[NotMo
     for audit in sorted(audits, key=lambda a: a.name):
         if audit.reachable:
             _scan_audit(scan, audit)
-    _attach_lags(scan, old_peers(audits), {a.name for a in audits})
+    peers = old_peers(audits)
+    _attach_lags(scan, peers, {a.name for a in audits})
     out = scan.out
+    _set_sides([a for a in out if a.kind == SINGLE], peers)
     hints = _teaming_hints([a for a in out if a.kind == SINGLE])
     out.sort(key=lambda a: a.order)
     return out, scan.not_moved, hints
@@ -349,10 +421,38 @@ def _attach_lags(scan: _Scan, peers: dict[str, str], in_run: set[str]) -> None:
                                    evidence=f"{scan.labels[(switch, mlt_id)]} on {switch}"))
 
 
+def _set_sides(singles: list[Attachment], peers: dict[str, str]) -> None:
+    """The new peer a single-homed link belongs on, where the old network had
+    two sides:
+
+    * an old vIST pair: everything on the first old switch goes to the first
+      new peer, everything on the second to the second - the old network was
+      built A/B, so an HA pair (two firewalls, two NICs) stays split;
+    * a stack: only a device whose name is on two units (a server teamed
+      across units) - odd units first, even second. Other stack ports have
+      no side and are balanced, or one new switch would take a whole stack.
+    """
+    names_on_units: dict[tuple[str, str], set[str]] = {}
+    for att in singles:
+        link = att.links[0]
+        if link.neighbor:
+            names_on_units.setdefault((link.old_switch, link.neighbor), set()).add(link.unit)
+    for att in singles:
+        link = att.links[0]
+        peer = peers.get(link.old_switch)
+        if peer:
+            link.side = sorted([link.old_switch, peer]).index(link.old_switch)
+        elif (link.unit.isdigit() and link.neighbor
+              and len(names_on_units[(link.old_switch, link.neighbor)]) >= PAIR):
+            link.side = (int(link.unit) - 1) % PAIR
+
+
 def _teaming_hints(singles: list[Attachment]) -> list[str]:
-    """The same neighbour name on two plain ports of different old switches or
-    units may be ONE server teamed without LACP (R5) - or two servers with the
-    same NIC model, which is why this is never acted on."""
+    """The same neighbour name on two plain ports, one on each side of the old
+    pair (or on two stack units), carrying the same VLANs, may be ONE server
+    teamed without LACP (R5) - or two servers with the same NIC model, which is
+    why this is never acted on. A device's data port and its management port
+    (same name, different VLANs, often on another switch) is not a candidate."""
     by_name: dict[str, list[Link]] = {}
     for att in singles:
         link = att.links[0]
@@ -361,11 +461,14 @@ def _teaming_hints(singles: list[Attachment]) -> list[str]:
     out = []
     for name, links in sorted(by_name.items()):
         boxes = {(link.old_switch, link.unit) for link in links}
-        if len(links) == PAIR and len(boxes) == PAIR:
+        sides = {link.side for link in links}
+        if (len(links) == PAIR and len(boxes) == PAIR and None not in sides
+                and len(sides) == PAIR and links[0].vlans == links[1].vlans):
             where = " and ".join(f"{link.old_switch} {link.old_port}" for link in links)
-            out.append(f"'{name}' is on {where}: if that is one server teamed across "
-                       f"two switches, give both the same NEW port on the two peers "
-                       f"in the sheet and plan again")
+            out.append(f"'{name}' is on {where} with the same VLANs: one server "
+                       f"teamed across the pair? Its legs stay one per new peer, "
+                       f"as two plain ports - check at the server that it does not "
+                       f"expect LACP")
     return out
 
 
@@ -378,9 +481,20 @@ class _Switch:
         self.fill = SwitchFill(name, peer, layout.access_ports)
         self.used: set[int] = set()
         self.access = layout.access_ports
+        self.layout = layout
 
-    def free(self, number: int) -> bool:
-        return 1 <= number <= self.access and number not in self.used
+    def free(self, number: int, cable: str | None = None) -> bool:
+        """Port `number` is free - and, with a `cable`, takes it."""
+        return (1 <= number <= self.access and number not in self.used
+                and (cable is None or self.layout.takes(number, cable)))
+
+    def free_by_media(self) -> dict[str, int]:
+        access = range(1, self.access + 1)
+        counts = dict.fromkeys(sorted({self.layout.media[n] for n in access}), 0)
+        for n in access:
+            if n not in self.used:
+                counts[self.layout.media[n]] += 1
+        return counts
 
 
 def _pairs(names: list[str]) -> list[tuple[str, str | None]]:
@@ -409,13 +523,32 @@ def allocate(atts: list[Attachment], new_switches: list[str], layout: Layout,
     for att in singles:
         _place_single(att, switches, new_switches, plan)
 
+    for s in switches.values():
+        if layout.mixed:
+            s.fill.free_by_media = s.free_by_media()
     plan.fill = [s.fill for s in switches.values()]
     plan.moves.sort(key=lambda m: (m.link.old_switch, port_sort_key(m.link.old_port)))
     if plan.overflow:
         plan.problems.append(
             f"{len(plan.overflow)} link(s) did not fit on {', '.join(new_switches)} - "
             f"add another pair to --new-switch, or free ports by hand")
+    if layout.mixed:
+        _unknown_media_hint(plan)
     return plan
+
+
+def _unknown_media_hint(plan: MigrationPlan) -> None:
+    """Links whose media nobody read went to RJ45 ports: one line, not one
+    per row - on an ERS run it is every link."""
+    unknown = [m for m in plan.moves if not m.link.cable and m.rule != PINNED]
+    if not unknown:
+        return
+    switches = sorted({m.link.old_switch for m in unknown})
+    plan.hints.append(
+        f"{len(unknown)} link(s) from {', '.join(switches)}: the old switch did not "
+        f"report the port media, so they are planned on RJ45 ports. A fibre or DAC "
+        f"link among them needs an SFP port - check the cables at the rack and "
+        f"move those rows in the sheet")
 
 
 def _apply_pins(atts: list[Attachment], pins: Pins, switches: dict[str, _Switch],
@@ -437,7 +570,7 @@ def _apply_pins(atts: list[Attachment], pins: Pins, switches: dict[str, _Switch]
                                                      "place it by hand"))
         for link in pinned:
             new_switch, new_port, mlt_id, name = pins[link.key]
-            move = Move(link, new_switch, new_port, mlt_id, name, rule="pinned in the sheet")
+            move = Move(link, new_switch, new_port, mlt_id, name, rule=PINNED)
             if att.lag and mlt_id is None:
                 move.flags.append("member of an aggregation, but no NEW MLT ID in the sheet")
             switch = switches.get(new_switch)
@@ -458,6 +591,12 @@ def _apply_pins(atts: list[Attachment], pins: Pins, switches: dict[str, _Switch]
                     plan.problems.append(f"{new_switch} {new_port} is planned twice")
                 if number > layout.access_ports:
                     move.flags.append(f"{new_port} is an uplink port on this layout")
+                elif (link.cable and not layout.takes(number, link.cable)
+                      and not _copper_module(link)):
+                    wrong = (f"{CAGE_NAMES[link.cable]} link pinned on {new_switch} "
+                             f"{new_port}, an {CAGE_NAMES[layout.media[number]]} port")
+                    move.flags.append(wrong)
+                    plan.problems.append(f"{link.old_switch} {link.old_port}: {wrong}")
                 switch.used.add(number)
                 switch.fill.pinned += 1
             plan.moves.append(move)
@@ -473,7 +612,8 @@ def _place_dual(att: Attachment, switches: dict[str, _Switch], order: list[str],
             continue
         sa, sb = switches[a], switches[b]
         start = next((p for p in range(1, layout.access_ports - n + 2)
-                      if all(sa.free(p + i) and sb.free(p + i) for i in range(n))), None)
+                      if _fits(sa, p, att.sides[0], n) and _fits(sb, p, att.sides[1], n)),
+                     None)
         if start is None:
             continue
         mlt_id, name, flags = None, "", []
@@ -494,28 +634,68 @@ def _place_dual(att: Attachment, switches: dict[str, _Switch], order: list[str],
                 plan.moves.append(Move(link, switch.fill.name, layout.port(start + i),
                                        mlt_id, name, rule, list(flags)))
         return
+    media = f" ({_cables(att.links)})" if layout.mixed else ""
     for link in att.links:
-        plan.not_moved.append(NotMoved(link, f"{OVERFLOW}: dual-homed, {n} port(s) "
+        plan.not_moved.append(NotMoved(link, f"{OVERFLOW}: dual-homed, {n} port(s){media} "
                                              f"needed on both peers"))
+
+
+def _copper_module(link: Link) -> bool:
+    """A copper SFP: planned on SFP with its module, but an RJ45 port takes
+    its patch cable just as well - a choice for a human, never a problem."""
+    return link.cable == SFP and is_copper(link.plug)
+
+
+def _fits(switch: _Switch, start: int, side: list[Link], n: int) -> bool:
+    """Ports start..start+n-1 are free on `switch`, each taking the cable of the
+    side's link at that position (a shorter side leaves its last ports free)."""
+    return all(switch.free(start + i, side[i].cable if i < len(side) else None)
+               for i in range(n))
+
+
+def _cables(links: list[Link]) -> str:
+    return " + ".join(sorted({CAGE_NAMES[link.cable or RJ45] for link in links}))
 
 
 def _place_single(att: Attachment, switches: dict[str, _Switch], order: list[str],
                   plan: MigrationPlan) -> None:
     link = att.links[0]
     for a, b in _pairs(order):
-        # balance inside the pair: the switch with fewer single-homed links first
         candidates = [switches[a]] + ([switches[b]] if b else [])
-        candidates.sort(key=lambda s: (s.fill.single, order.index(s.fill.name)))
+        if link.side is not None and b:
+            # the side it had: old A -> new A, so an HA pair stays split
+            wanted = candidates[link.side]
+            candidates = [wanted, *[s for s in candidates if s is not wanted]]
+        else:
+            # no side: balance inside the pair, fewer single-homed links first
+            candidates.sort(key=lambda s: (s.fill.single, order.index(s.fill.name)))
+            wanted = None
         for switch in candidates:
-            number = next((p for p in range(switch.access, 0, -1) if switch.free(p)), None)
+            number = next((p for p in range(switch.access, 0, -1)
+                           if switch.free(p, link.cable)), None)
             if number is None:
                 continue
             switch.used.add(number)
             switch.fill.single += 1
-            plan.moves.append(Move(link, switch.fill.name,
-                                   f"{plan.layout.slot}/{number}", rule="single-homed"))
+            move = Move(link, switch.fill.name, f"{plan.layout.slot}/{number}",
+                        rule="single-homed")
+            if wanted is not None and switch is not wanted:
+                move.flags.append(f"belongs on {wanted.fill.name} (its old side), "
+                                  f"which is full - its partner may be on the same switch")
+            plan.moves.append(move)
             return
-    plan.not_moved.append(NotMoved(link, f"{OVERFLOW}: single-homed"))
+    if not plan.layout.mixed:
+        plan.not_moved.append(NotMoved(link, f"{OVERFLOW}: single-homed"))
+    elif _copper_module(link):
+        plan.not_moved.append(NotMoved(
+            link, f"{OVERFLOW}: single-homed, no free SFP port - its copper module's "
+                  f"cable also fits a free RJ45 port (pin it in the sheet)"))
+    elif link.cable == SFP:
+        plan.not_moved.append(NotMoved(link, f"{OVERFLOW}: single-homed, no free SFP port"))
+    else:
+        plan.not_moved.append(NotMoved(
+            link, f"{OVERFLOW}: single-homed, no free RJ45 port - a free SFP port "
+                  f"with a 1000BASE-T module would take it (pin it in the sheet)"))
 
 
 # --------------------------------------------------------------------------
@@ -529,7 +709,7 @@ def make_plan(audits: list[SwitchAudit], new_switches: list[str], layout: Layout
     atts, not_moved, hints = attachments(audits)
     plan = allocate(atts, new_switches, layout, mlt_name, pins)
     plan.not_moved = not_moved + plan.not_moved
-    plan.hints = hints
+    plan.hints = hints + plan.hints
     if len(new_switches) % 2:
         plan.problems.append(
             f"{new_switches[-1]} has no peer on --new-switch: dual-homed links "

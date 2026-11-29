@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -125,3 +126,36 @@ def test_inventory_console_line_is_read(tmp_path):
     targets = load_inventory(inv)
     assert targets[0].console == "12"
     assert targets[1].console == ""
+
+
+def test_management_switches_match_by_name_pattern(tmp_path: Path):
+    cfg = load_config(_write(tmp_path, "management_switches: ['*-oob-*', 'MGMT*']\n"))
+    assert cfg.is_management_switch("dc2-oob-01")
+    assert cfg.is_management_switch("mgmt-e12")          # case does not matter
+    assert not cfg.is_management_switch("dc2-e12-fe01a")
+
+
+def test_without_management_switches_no_switch_is_one(tmp_path: Path):
+    assert not load_config(_write(tmp_path, "")).is_management_switch("dc2-oob-01")
+
+
+def test_plan_media_maps_port_ranges_to_cages(tmp_path: Path):
+    cfg = load_config(_write(tmp_path, "plan:\n  ports: 52\n  uplinks: 4\n  media:\n"
+                                       "    rj45: 1-24\n"
+                                       "    SFP: ['25-40', 41, '42-48, 49-52']\n"))
+    assert cfg.plan.media[1] == cfg.plan.media[24] == "rj45"
+    assert cfg.plan.media[25] == cfg.plan.media[52] == "sfp"
+    assert len(cfg.plan.media) == 52
+    assert load_config(_write(tmp_path, "plan:\n  ports: 52\n")).plan.media == {}
+
+
+@pytest.mark.parametrize(("media", "message"), [
+    ("{rj45: 1-24, sfp: 20-48}", "port 20 as both rj45 and sfp"),
+    ("{qsfp: 49-52}", "only rj45 and sfp"),
+    ("{rj45: 1-x}", "'1-x' is not a port number"),
+    ("{rj45: 24-1}", "bad range '24-1'"),
+    ("1-24", "must map rj45/sfp"),
+])
+def test_plan_media_mistakes_are_named(tmp_path: Path, media: str, message: str):
+    with pytest.raises(ConfigError, match=re.escape(message)):
+        load_config(_write(tmp_path, f"plan:\n  media: {media}\n"))

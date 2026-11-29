@@ -178,9 +178,12 @@ def _audit(name: str) -> SwitchAudit:
 def test_the_cabling_sheet_splits_into_one_table_per_group():
     audits = [_audit("gx-11-s72-p1"), _audit("gx-12-s01-p9"), _audit("mu-01-a")]
     tables = build_cabling_by_location(audits, RULES)
-    assert [t.title for t in tables] == ["Cabling Frankfurt", "Cabling Munich"]
+    # per group the installer's tab and the engineer's, with the same rows
+    assert [t.title for t in tables] == ["Cabling Frankfurt", "Engineering Frankfurt",
+                                         "Cabling Munich", "Engineering Munich"]
     # two switches with two ports each in Frankfurt, one in Munich
-    assert [len(t.rows) for t in tables] == [4, 2]
+    assert [len(t.rows) for t in tables] == [4, 4, 2, 2]
+    assert tables[1].linked_table == "Cabling Frankfurt"
 
 
 def test_no_link_appears_on_two_sheets():
@@ -188,7 +191,8 @@ def test_no_link_appears_on_two_sheets():
     can answer it and one set of answers is lost."""
     audits = [_audit("gx-11-s72-p1"), _audit("mu-01-a")]
     combined = build_cabling(audits)
-    tables = build_cabling_by_location(audits, RULES)
+    tables = [t for t in build_cabling_by_location(audits, RULES)
+              if t.title.startswith("Cabling")]
 
     def keys(table):
         old_switch = table.headers.index("Old switch")
@@ -210,4 +214,5 @@ def test_without_configured_locations_the_split_falls_back_to_name_prefixes():
     audits = [_audit("gx-11-s72-p1"), _audit("gx-12-s01-p9")]
     titles = [t.title for t in
               build_cabling_by_location(audits, L.LocationRules())]
-    assert titles == ["Cabling gx-11", "Cabling gx-12"]
+    assert titles == ["Cabling gx-11", "Engineering gx-11",
+                      "Cabling gx-12", "Engineering gx-12"]

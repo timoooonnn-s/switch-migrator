@@ -405,6 +405,27 @@ K mlt-id M` - and how `show mlt` lists an LACP trunk. Also type `q` and Enter at
 ### B2. A standalone ERS access switch with LACP towards a server (if B1 has none)
 Same commands as B1.
 
+### B3. ERS modules: `show interfaces gbic-info`
+Unblocks: D24 - which ERS links are fibre, DAC or a copper SFP, so the plan puts
+them on SFP ports and the pack list counts their modules. ERS prints no media
+type, so without this every ERS link is planned as copper.
+
+Any ERS with at least one SFP/SFP+ in use (an uplink is fine), ideally one with
+a fibre or copper SFP towards an end device as well, and a stack if there is
+one (to see how a unit's port is numbered):
+
+```
+show interfaces gbic-info
+show interfaces
+show sys-info
+```
+
+The parser (`ers_parsers.parse_gbic_info`) follows the field labels of an Avaya
+KB example (Port Number, GBIC Type, Vendor Name, Vendor Part #) and is pinned
+by a made-up fixture (`tests/fixtures/ers_doc_gbic`). Still a guess: whether
+there are colons, how an empty cage or a port without a module is printed, and
+how a stack numbers its ports.
+
 ---
 
 ## C — company outputs and standards (needs work)

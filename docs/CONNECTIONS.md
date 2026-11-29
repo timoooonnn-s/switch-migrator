@@ -130,7 +130,7 @@ of these branch points.
 | 3 | `connection.py:429` in `_connect()` | `if platform is Platform.ERS: connect_cls = _patient_ers_class()` | the Ctrl-Y login gate; the VOSS path is untouched |
 | 4 | `collectors/switch.py:38` | `if VOSS: _collect_voss() else: _collect_ers()` | entirely different command sets |
 | 5 | `collectors/switch.py:208` `_collect_fdb()` | `if not VOSS:` → `show mac-address-table`; VOSS → `show interfaces gigabitEthernet fdb-entry` (bare, then per-up-port) | VOSS has no `show mac-address-table` |
-| 6 | `collectors/switch.py:336` in `_enrich_migration_fields()` | VOSS-only: `show pluggable-optical-modules basic`, `show interfaces gigabitEthernet statistics` | no ERS equivalent used |
+| 6 | `collectors/switch.py` in `_enrich_migration_fields()` | VOSS: `show pluggable-optical-modules basic`, `show interfaces gigabitEthernet statistics`; ERS: `show interfaces gbic-info` | modules on both; no ERS counter command used |
 | 7 | `collectors/switch.py:389` in `_enrich()` | LLDP command **order**: VOSS tries `summary` first, ERS tries the block form first | each platform's native form first; the other is a fallback |
 | 8 | `parsers/` | `voss_parsers` vs `ers_parsers`, shared helpers in `common.py` | different table layouts |
 | 9 | `compare.py:74`, `compare.py:129` | VOSS-only local VLAN↔I-SID binding logic; `LOCAL_ONLY` verdict is VOSS-only | ERS has no I-SID concept, so absence from the fabric *is* the finding |
@@ -437,6 +437,7 @@ Command set (`_collect_ers`, plus `_enrich*`):
 | VLANs | `show vlan` | includes indented `Port Members:` continuation lines |
 | neighbors | `show lldp neighbor` → `show lldp neighbor summary` | block form first; ERS rejects `summary` |
 | MACs † | `show mac-address-table` | |
+| modules † | `show interfaces gbic-info` | which port holds a module (ERS has no media column); absent → quiet. Parser doc-derived until request B3 |
 | uptime † | `show sys-info` | |
 | config ‡ | `show running-config` | translated to a VOSS flex-UNI draft |
 

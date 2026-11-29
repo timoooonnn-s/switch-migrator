@@ -66,7 +66,7 @@ from switch_migrator.workflow.collect import (
     render_dry_run,
 )
 from switch_migrator.workflow.macs import after_recorder, mac_check_targets, run_mac_check
-from switch_migrator.workflow.outputs import OutputOptions, write_outputs, write_rack_sheet
+from switch_migrator.workflow.outputs import OutputOptions, write_outputs
 from switch_migrator.workflow.report import (
     PlanSetup,
     Report,
@@ -258,19 +258,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "rounds, 3)")
     parser.add_argument("--sheet-name", metavar="NAME", default="",
                         help="worksheet to read from the .xlsx given to "
-                             "--verify-migration / --generate-mlt / "
-                             "--rack-sheet (default: "
+                             "--verify-migration / --generate-mlt (default: "
                              "the 'Cabling' sheet)")
     parser.add_argument("--generate-mlt", type=Path, metavar="SHEET",
                         help="generate the VOSS MLT config blocks for the new "
                              "switches from a filled-in cabling sheet, to "
                              "<output>/config/mlt-blocks.cfg. Reads no device.")
-    parser.add_argument("--rack-sheet", type=Path, metavar="SHEET",
-                        help="print version of a filled-in cabling sheet for "
-                             "the technicians: one page per old switch, in "
-                             "faceplate order, what is on each port and where "
-                             "it goes, a box to tick. Writes "
-                             "<output>/rack-sheet-<stamp>.xlsx. Reads no device.")
     parser.add_argument("--no-smlt", action="store_true",
                         help="--generate-mlt: emit plain single-switch MLTs "
                              "instead of SMLT pairs")
@@ -329,7 +322,7 @@ def setup_logging(output_dir: Path, debug: bool) -> None:
 # the ones that name something to WRITE (-o, --mac-snapshot, --save-snapshot)
 # stay exactly as typed, because a run writes where it was told to.
 _INPUT_PATHS = ("inventory", "offline", "from_snapshot", "pins", "changes_since",
-                "verify_migration", "generate_mlt", "rack_sheet")
+                "verify_migration", "generate_mlt")
 
 
 def _resolve_paths(args: argparse.Namespace) -> None:
@@ -463,7 +456,7 @@ def _check_plan_args(args: argparse.Namespace, cfg: Config) -> PlanSetup:
                           "--new-uplinks N (or plan: {ports: 52, uplinks: 4} in "
                           "config.yaml) - the last N ports are the fabric uplinks")
     try:
-        layout = PlanLayout(ports=ports, uplinks=uplinks)
+        layout = PlanLayout(ports=ports, uplinks=uplinks, media=cfg.plan.media)
         standard.mlt_name_for_new_lag("1/1", cfg.plan.mlt_name)
     except (ValueError, standard.ConventionError) as exc:
         raise ConfigError(f"--plan: {exc}") from None
@@ -474,21 +467,6 @@ def _check_plan_args(args: argparse.Namespace, cfg: Config) -> PlanSetup:
     except cabling_sheet.SheetError as exc:
         raise ConfigError(f"--pins: {exc}") from None
     return PlanSetup(layout, pins_from_sheet(rows), uids_from_sheet(rows))
-
-
-def _run_rack_sheet(args: argparse.Namespace, console: Console) -> int:
-    """--rack-sheet: filled-in cabling sheet in, printable rack sheet out."""
-    try:
-        sheet = _load_sheet(args.rack_sheet, args)
-    except cabling_sheet.SheetError as exc:
-        console.print(f"[bold red]Cabling sheet:[/bold red] {exc}")
-        return 2
-    path = write_rack_sheet(sheet, args.output_dir)
-    for problem in sheet.problems:
-        console.print(f"[yellow]{problem}[/yellow]")
-    console.print(f"Rack sheet: {len(sheet.migrated)} of {len(sheet.rows)} link(s) "
-                  f"have a new port planned. Written: [bold]{path}[/bold]")
-    return 0
 
 
 def _run_generate_mlt(args: argparse.Namespace, console: Console) -> int:
@@ -1075,10 +1053,6 @@ def main(argv: list[str] | None = None) -> int:
 
 def _dispatch(args: argparse.Namespace, console: Console) -> int:
     """The non-interactive runs."""
-    # the rack sheet is paperwork: a sheet in, a print version out - no config,
-    # no credentials, no device
-    if args.rack_sheet:
-        return _run_rack_sheet(args, console)
     try:
         run = _prepare(args, console)
     except ConfigError as exc:
