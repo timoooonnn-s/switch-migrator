@@ -12,7 +12,7 @@ from switch_migrator.collectors.switch import Reads, collect_switch, full_vlan_n
 from switch_migrator.config import Config, SshSettings, SwitchTarget
 from switch_migrator.connection import OfflineRunner
 from switch_migrator.models import FabricState, Platform, PortState, SwitchAudit
-from switch_migrator.parsers import voss_parsers
+from switch_migrator.parsers import voss_config, voss_parsers
 from switch_migrator.workflow.report import ReportOptions, build_report
 
 LAB = Path(__file__).parent / "fixtures" / "voss_94_lab3"
@@ -260,3 +260,70 @@ def test_an_mlt_member_port_verifies_by_its_mlts_isid(tmp_path: Path) -> None:
     verdict = report.verify.verdicts[0]
     assert verdict.isids_found == [2502200]
     assert "every expected I-SID" in verdict.why
+
+
+# ---- round 4 (2026-11-29) ----
+
+def test_a_generated_lacp_flex_uni_mlt_with_a_c_vid_comes_up() -> None:
+    """R4-2: the MLT exactly as the generator writes it (LACP, flex-UNI, a
+    c-vid on the MLT) formed with both members against an LACP partner."""
+    out = _read("r4_node-a_show_mlt_lacp_flex_uni_up.txt")
+    (mlt,) = voss_parsers.parse_mlt(out)
+    assert (mlt.mlt_id, mlt.members, mlt.current) == (403, ["1/3", "1/4"], "norm")
+    assert mlt.in_datapath is True
+    assert voss_parsers.parse_mlt_lacp(out) == {403: True}
+    model = voss_config.parse_voss_config(_read("r4_node-a_show_running_config.txt"))
+    assert [(b.vlan, b.isid, b.tagging) for b in voss_config.mlt_bindings(model)[403]] \
+        == [(100, 30200, "t")]
+    # its tagging is set (ENCAP DOT1Q enable) but, as in round 3, not printed
+    assert "mlt 403 encapsulation" not in _read("r4_node-a_show_running_config.txt")
+
+
+def test_an_access_port_prints_no_default_vlan_id_and_is_untagged() -> None:
+    """R4-3: 1/6 is in VLAN 50 without `encapsulation dot1q`; the running-
+    config prints no `default-vlan-id` for it (the switch reports 50). 1/5 is
+    a trunk with `untag-port-default-vlan enable`, printed as such."""
+    model = voss_config.parse_voss_config(_read("r4_node-a_show_running_config.txt"))
+    assert "1/6" not in model.port_default_vlan
+    assert model.port_untag_default == {"1/5"}
+    bindings = voss_config.port_bindings(model)
+    assert [(b.vlan, b.tagging) for b in bindings["1/6"]] == [(50, "u")]
+    assert [(b.vlan, b.tagging) for b in bindings["1/5"]] == [(50, "u")]
+    # auto-sense off leaves every port out of VLAN 1
+    assert model.vlan_members[1] == []
+
+
+def test_an_untagged_flex_uni_port_has_no_vlan_in_the_port_isid_table() -> None:
+    rows = voss_parsers.parse_port_isid(
+        _read("r4_node-a_show_interfaces_gigabitethernet_i_sid_untag.txt"))
+    assert rows == [{"port": "1/2", "isid": 30100, "vlan": None}]
+
+
+def test_an_empty_isid_fdb_reads_as_empty() -> None:
+    assert voss_parsers.parse_isid_mac_table(
+        _read("r4_node-a_show_i_sid_mac_address_entry_empty.txt")) == {}
+
+
+# ---- round 5 (2026-11-29) ----
+
+def test_the_real_isid_fdb_header_is_the_one_the_parser_was_built_on() -> None:
+    """R5-1: the first real `show i-sid mac-address-entry` with a row. Its
+    header is the doc-derived fixture's, character for character; the row is
+    a MAC behind the fabric (NON-LOCAL), so it is not this switch's port."""
+    real = _read("r5_node-a_show_i_sid_mac_address_entry_remote.txt")
+    doc = (LAB.parent / "voss_94_doc" / "show_i_sid_mac_address_entry.txt").read_text()
+
+    def header(text: str) -> str:
+        return next(line for line in text.splitlines() if line.startswith("I-SID"))
+
+    assert header(real) == header(doc)
+    assert "NON-LOCAL" in real
+    assert voss_parsers.parse_isid_mac_table(real) == {}
+
+
+def test_a_trunk_reports_its_default_vlan_and_its_other_vlans() -> None:
+    """R5-2: node-b 1/5, default VLAN 51, member of 50 and 51, tagged."""
+    out = _read("r5_node-b_show_interfaces_gigabitethernet_vlan.txt")
+    row = next(line.split() for line in out.splitlines() if line.startswith("1/5"))
+    assert row[:6] == ["1/5", "enable", "false", "false", "51", "50,51"]
+    assert row[7] == "disable"          # UNTAG DEFVLAN: off by default

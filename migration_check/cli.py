@@ -115,6 +115,13 @@ def _add_compare_options(parser: argparse.ArgumentParser) -> None:
         "--vlan-map", action="append", default=[], metavar="OLD=NEW", help="renumbered VLANs"
     )
     parser.add_argument(
+        "--isid-map",
+        action="append",
+        default=[],
+        metavar="VLAN=ISID",
+        help="the I-SID an old VLAN lands in on a flex-UNI switch (decision 0014)",
+    )
+    parser.add_argument(
         "--port-map", type=Path, help="CSV: Old switch, Old port, New switch, New port"
     )
     parser.add_argument("--json", type=Path, help="also write the full result as JSON here")
@@ -128,12 +135,13 @@ def _port_key(text: str) -> PortKey:
     return device, port
 
 
-def _vlan_map(pairs: Sequence[str]) -> dict[int, int]:
+def _vlan_map(pairs: Sequence[str], option: str = "--vlan-map") -> dict[int, int]:
+    example = "OLD=NEW, e.g. 735=1735" if option == "--vlan-map" else "VLAN=ISID, e.g. 100=30100"
     mapping = {}
     for pair in pairs:
         old, equals, new = pair.partition("=")
         if not equals or not old.strip().isdigit() or not new.strip().isdigit():
-            raise ValueError(f"--vlan-map {pair!r}: expected OLD=NEW, e.g. 735=1735")
+            raise ValueError(f"{option} {pair!r}: expected {example}")
         mapping[int(old)] = int(new)
     return mapping
 
@@ -199,7 +207,11 @@ def _run_show(args: argparse.Namespace) -> int:
 def _run_diff(args: argparse.Namespace) -> int:
     before = [_load(path, args) for path in args.before]
     comparison = compare(
-        before, _load(args.after, args), _vlan_map(args.vlan_map), _port_map(args.port_map)
+        before,
+        _load(args.after, args),
+        _vlan_map(args.vlan_map),
+        _port_map(args.port_map),
+        _vlan_map(args.isid_map, "--isid-map"),
     )
     return _finish(comparison, args)
 
@@ -209,12 +221,15 @@ def _run_watch(args: argparse.Namespace) -> int:
     targets = _targets(args)
     before = [_load(path, args) for path in args.before]
     vlan_map, port_map = _vlan_map(args.vlan_map), _port_map(args.port_map)
+    isid_map = _vlan_map(args.isid_map, "--isid-map")
     connect = _sessions(args)
     result = watch(
         take_snapshot=lambda folder: capture(
             targets, folder, connect, label="after", workers=args.workers, log=_log
         ),
-        compare_round=lambda folder: compare(before, _load(folder, args), vlan_map, port_map),
+        compare_round=lambda folder: compare(
+            before, _load(folder, args), vlan_map, port_map, isid_map
+        ),
         out=args.out,
         interval_seconds=args.interval,
         max_rounds=args.rounds,

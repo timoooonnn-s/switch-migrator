@@ -4,32 +4,18 @@ Work that is understood but waits on something, most important first. Each
 says what it waits on; the device output is listed in
 [CAPTURE-REQUESTS.md](CAPTURE-REQUESTS.md).
 
-## 1. The MAC check on flex-UNI new switches
+## 1. The MAC check on flex-UNI new switches: confirm on real gear
 
-**Waits on:** lab R4-1 (a learned row of `show i-sid mac-address-entry`).
+**Waits on:** C5 from work: a `LOCAL` row of `show i-sid mac-address-entry`.
+The GNS3 image cannot learn one (round 6).
 
-The verification (`--verify-migration`) reads the I-SID FDB, so a server's
-MAC on a flex-UNI port is found (`parse_isid_mac_table`, doc-derived rows).
-The MAC check (`--mac-baseline`, `migration-check diff`) does not. Its Fabric
-Engine adapter reads only `show vlan mac-address-entry`, and on a flex-UNI
-leaf every end-device MAC is in the I-SID FDB instead. Today it warns when the
-after side has ELAN endpoints (decision 0007), and every MAC comes out
-"missing" or "elsewhere".
-
-**Proposal.** `migration_check` keys a sighting by (MAC, VLAN), and a flex-UNI
-sighting has an I-SID and often no VLAN (untagged traffic). So the adapter
-turns an I-SID sighting into a VLAN sighting:
-
-* the port's own c-vid for that I-SID, from `show interfaces gigabitEthernet
-  i-sid` (already read);
-* otherwise the old VLAN that I-SID served, from a VLAN↔I-SID map the caller
-  passes in. switch-migrator has the pairs: the cabling sheet's
-  `VLAN -> I-SID` column, or the old switches' bindings.
-
-This needs a decision record (it extends 0005/0007), a parser of its own in
-`migration_check` (it imports nothing from `switch_migrator`), and the row
-format confirmed by R4-1. It should be built after R4-1, not before: the
-format guess would otherwise sit in two packages.
+Built (decision `docs/decisions/0014`): `migration-check` and `--mac-baseline`
+read the I-SID FDB through fabric-weft's `parse_isid_mac_entries` (branch
+`isid-fdb` of fabric-engine-parser) and match an untagged flex-UNI MAC to its
+old VLAN by I-SID. The pairs come from the switches' `show vlan i-sid` and the
+cabling sheet's `VLAN -> I-SID` column, or `--isid-map VLAN=ISID`. The header and
+a NON-LOCAL row are real; the LOCAL row is doc-derived. When C5 arrives: add it as
+a fabric-weft fixture and to `tests/test_mac_flex_uni.py`, and fix whatever differs.
 
 ## 2. ERS aggregation from a real config
 
@@ -47,34 +33,14 @@ Also: Avaya's ERS 5000 configuration guide says that series does not run LACP
 over SMLT. If B1 shows a 5000-series pair, an "LACP over SMLT" plan entry on
 it means the old side was static.
 
-## 3. Flex-UNI c-vids on an LACP MLT that is up
-
-**Waits on:** lab R4-2.
-
-The one generated combination not yet seen working: an LACP MLT carrying
-`c-vid … mlt N`. Each part was accepted on its own, and the lab6 build had
-LACP MLTs up as VLAN trunks. It stays `[UNVERIFIED]` in the generated header
-until R4-2 shows it up.
-
-## 4. The default VLAN of a VOSS trunk
-
-**Waits on:** lab R4-3.
-
-`voss_config._member_tagging` reads the default VLAN of an `encapsulation
-dot1q` port as BOTH (tagged out, untagged in) unless `untag-port-default-vlan
-enable` is set; that is the VOSS CLI reference, not a capture. If R4-3's first
-ping fails, the reading is wrong and flips back to UNTAGGED (one function, and
-its tests in `test_voss_config`). R4-3 also shows how the running-config prints
-`untag-port-default-vlan`, which the parser assumes.
-
-## 5. AixBOMS import
+## 3. AixBOMS import
 
 **Waits on:** C3 (an export of one switch, CSV and Excel).
 
 Designed in council D5: classify values by shape, find our side of each row,
 reconcile against LLDP, and list unplaced rows instead of dropping them.
 
-## 6. Smaller
+## 4. Smaller
 
 * **`lacp smlt-sys-id`** in `--preflight`: an LACP SMLT needs the same value on
   both peers. Waits on C4.1 (is it ZTP's?) and a config that shows how it

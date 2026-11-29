@@ -61,6 +61,7 @@ round2_transcript.md is the request file as it came back.
 ROUND 3 (same day, new nodes)
 -----------------------------
 round3_transcript.md is the request file as it came back.
+round4_transcript.md is R4-1 steps 1-2, the failed manual-fabric attempt.
 
   r3_fresh_show_interfaces_gigabitethernet_auto_sense.txt
                                     a new node: every port auto-sense Enable/DOWN
@@ -71,3 +72,25 @@ round3_transcript.md is the request file as it came back.
                                     enable although the config does not print it
   r3_node-a_show_running_config.txt that node's config: no global `lacp enable`,
                                     no `mlt 403 encapsulation dot1q` line
+round4b_transcript.md is the rest of round 4 (R4-1 try 2, R4-2, R4-3).
+r4_* (2026-11-29, 9.4.0.0, auto-sense off on every port):
+  r4_node-a_show_mlt_lacp_flex_uni_up.txt / r4_node-a_show_lacp_interface_up.txt
+      - the generated LACP flex-UNI MLT 403 with c-vid 100, up with a partner
+  r4_node-a_show_running_config.txt - that MLT, an untagged flex-UNI port 1/2,
+      trunk 1/5 with untag-port-default-vlan, access port 1/6 (no default-vlan-id line)
+  r4_node-a_show_interfaces_gigabitethernet_vlan*.txt - UNTAG DEFVLAN column, off / on
+  r4_node-a_show_interfaces_gigabitethernet_i_sid_untag.txt - C-VID 'untag'
+  r4_node-a_show_i_sid_mac_address_entry_empty.txt - no fabric, empty
+  r4_node-b_show_running_config_verbose.txt - every default of the image
+round5_transcript.md is round 5 (R5-1 fabric + MACs, R5-2 default VLAN), with the
+working manual-fabric paste.
+r5_* (2026-11-29, manual fabric up):
+  r5_node-a_show_i_sid_mac_address_entry_remote.txt - first real I-SID FDB row (NON-LOCAL)
+  r5_node-a_show_interfaces_gigabitethernet_fdb_entry.txt / r5_node-a_show_vlan_mac_address_entry.txt
+      - only fabric/own MACs (VPCS MAC not learned)
+  r5_node-a_show_isis_spbm_i_sid_all.txt - I-SID 30100 config + discover
+  r5_node-b_show_spanning_tree_mstp_port_role.txt
+  r5_node-b_show_interfaces_gigabitethernet_vlan.txt - trunk default 51, VLANs 50,51
+round6_transcript.md: R6-1, a bounced flex-UNI port that still learns nothing.
+  r6_node-a_show_interfaces_gigabitethernet_state.txt - 1/2 up, Flex UNI enable
+  r6_node-a_show_interfaces_gigabitethernet_i_sid.txt - "1 out of 2" endpoints (the MLT one not listed)

@@ -49,6 +49,9 @@ from switch_migrator.plan import MigrationPlan, Move
 # tried.
 UNVERIFIED_CVID_MLT = ("'untagged-traffic mlt <id>': not yet pasted on a switch "
                        "('c-vid <vlan> mlt <id>' was accepted by 9.4)")
+# Settled by lab round 4 (R4-2): the generated LACP MLT with 'flex-uni enable' and a
+# 'c-vid ... mlt' came up with both members (tests/fixtures/voss_94_lab3/r4_*). Kept
+# for the record, no longer emitted.
 UNVERIFIED_MLT_ENCAP = ("flex-UNI c-vids on an LACP MLT: its tagging lines match a "
                         "9.4 lab build whose LACP MLT came up tagged (a VLAN trunk); "
                         "with flex-UNI c-vids on it, one has not been seen up yet")
@@ -290,8 +293,6 @@ def _render_lag(b: _Builder, sec: _Sections, mlt_id: int, members: list[Move],
                 [x for p in old_ports if p is not None for x in p.bindings])
     target = _Target("mlt", str(mlt_id))
     tagged = b.bind(target, _dedupe(bindings), f"MLT {mlt_id}")
-    if tagged and lacp:
-        b.unverified.add(UNVERIFIED_MLT_ENCAP)
     if lacp:
         b.lacp = True
         if peer:

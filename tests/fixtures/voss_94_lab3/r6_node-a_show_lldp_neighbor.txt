@@ -1,0 +1,57 @@
+************************************************************************************
+                Command Execution Time: Sun Nov 29 15:30:33 2026 UTC
+************************************************************************************
+
+==========================================================================================
+                                      LLDP Neighbor
+==========================================================================================
+
+Port: 1/1       Index    : 3    
+                Protocol : LLDP
+                ChassisId: MAC Address        0c:22:ce:9d:00:00
+                PortId   : IfName             1/1
+                SysName  : node-b
+                SysCap   : Br / Br            
+                PortDescr: Extreme Networks 5520-24T-FabricEngine - 1000BaseTX Port 1/1
+                SysDescr : 5520-24T-FabricEngine (9.4.0.0)
+                Address  : 169.254.157.1
+           IPv6 Address  : 0:0:0:0:0:0:0:0
+
+Port: 1/3       Index    : 2    
+                Protocol : LLDP
+                ChassisId: MAC Address        0c:22:ce:9d:00:00
+                PortId   : IfName             1/3
+                SysName  : node-b
+                SysCap   : Br / Br            
+                PortDescr: Extreme Networks 5520-24T-FabricEngine - 1000BaseTX Port 1/3
+                SysDescr : 5520-24T-FabricEngine (9.4.0.0)
+                Address  : 169.254.157.1
+           IPv6 Address  : 0:0:0:0:0:0:0:0
+
+Port: 1/4       Index    : 1    
+                Protocol : LLDP
+                ChassisId: MAC Address        0c:22:ce:9d:00:00
+                PortId   : IfName             1/4
+                SysName  : node-b
+                SysCap   : Br / Br            
+                PortDescr: Extreme Networks 5520-24T-FabricEngine - 1000BaseTX Port 1/4
+                SysDescr : 5520-24T-FabricEngine (9.4.0.0)
+                Address  : 169.254.157.1
+           IPv6 Address  : 0:0:0:0:0:0:0:0
+
+Port: 1/5       Index    : 4    
+                Protocol : LLDP
+                ChassisId: MAC Address        0c:22:ce:9d:00:00
+                PortId   : IfName             1/5
+                SysName  : node-b
+                SysCap   : Br / Br            
+                PortDescr: Extreme Networks 5520-24T-FabricEngine - 1000BaseTX Port 1/5
+                SysDescr : 5520-24T-FabricEngine (9.4.0.0)
+                Address  : 169.254.157.1
+           IPv6 Address  : 0:0:0:0:0:0:0:0
+------------------------------------------------------------------------------------------
+Total Neighbors : 4
+------------------------------------------------------------------------------------------
+Capabilities Legend: (Supported/Enabled)
+B= Bridge,    D= DOCSIS,    O= Other,     R= Repeater,
+S= Station,   T= Telephone, W= WLAN,      r= Router

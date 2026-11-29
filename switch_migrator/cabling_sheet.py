@@ -70,6 +70,8 @@ class CablingRow:
     macs: list[str] = field(default_factory=list)
     port_vlans: list[int] = field(default_factory=list)
     port_isids: list[int] = field(default_factory=list)
+    # VLAN -> I-SID, from the 'VLAN -> I-SID' cell only: the one place a pair is kept
+    vlan_isids: dict[int, int] = field(default_factory=dict)
     mlt_id: int | None = None
     mlt_name: str = ""
     mlt_vlans: list[int] = field(default_factory=list)
@@ -295,6 +297,8 @@ def _set_pairs(row: CablingRow, text: str) -> None:
         return
     row.port_vlans = sorted({b.vlan for b in bindings if b.vlan is not None})
     row.port_isids = sorted({b.isid for b in bindings if b.isid is not None})
+    row.vlan_isids = {b.vlan: b.isid for b in bindings
+                      if b.vlan is not None and b.isid is not None}
     row.tagging = tagging_summary(bindings) or row.tagging
 
 

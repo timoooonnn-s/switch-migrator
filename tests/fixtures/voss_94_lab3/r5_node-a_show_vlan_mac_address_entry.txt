@@ -1,0 +1,28 @@
+************************************************************************************
+                Command Execution Time: Sun Nov 29 15:16:49 2026 UTC
+************************************************************************************
+
+=======================================================================================================
+                                               Vlan Fdb
+=======================================================================================================
+VLAN            MAC                                   SMLT                       
+ID   STATUS     ADDRESS            INTERFACE          REMOTE   TUNNEL            
+-------------------------------------------------------------------------------------------------------
+4048 learned    0c:22:ce:9d:01:00  Port-1/1           false    node-b            
+4051 self       02:00:21:ff:ff:ff  Port-cpp           false    -                 
+4051 self       02:00:22:ff:ff:ff  Port-1/1           false    -                 
+4051 self       09:00:2b:00:00:05  Port-cpp           false    -                 
+4051 self       0c:03:54:36:00:84  Port-cpp           false    -                 
+4051 self       0c:22:ce:9d:00:84  Port-1/1           false    -                 
+4052 self       02:00:21:ff:ff:ff  Port-cpp           false    -                 
+4052 self       02:00:22:ff:ff:ff  Port-1/1           false    -                 
+4052 self       09:00:2b:00:00:05  Port-cpp           false    -                 
+4052 self       0c:03:54:36:00:84  Port-cpp           false    -                 
+4052 self       0c:22:ce:9d:00:84  Port-1/1           false    -                 
+
+c: customer vid   u: untagged-traffic
+
+11 out of 11 entries in all fdb(s) displayed.
+
+Total peer MAC move count : 0
+

@@ -97,6 +97,20 @@ def port_map(sheet: Sheet | None) -> dict[tuple[str, str], tuple[str, str]]:
             for row in sheet.moved}
 
 
+def isid_map(sheet: Sheet | None) -> dict[int, int]:
+    """VLAN -> I-SID from the sheet's 'VLAN -> I-SID' cells, so a MAC that comes
+    back untagged on a flex-UNI port (an I-SID, no VLAN) is matched to its old
+    VLAN (migration-check decision 0014). A VLAN the sheet pairs with two
+    different I-SIDs is left out: guessing one would match the wrong service."""
+    if sheet is None:
+        return {}
+    seen: dict[int, set[int]] = {}
+    for row in sheet.rows:
+        for vlan, isid in row.vlan_isids.items():
+            seen.setdefault(vlan, set()).add(isid)
+    return {vlan: next(iter(isids)) for vlan, isids in seen.items() if len(isids) == 1}
+
+
 # --------------------------------------------------------------------------
 # recording a snapshot on sessions that are already open
 # --------------------------------------------------------------------------
@@ -316,15 +330,18 @@ def check(job: MacCheckJob, watch: Watching | None = None) -> MacCheck:
     """
     before = load_baselines(job.baselines)
     mapping = port_map(job.sheet)
+    services = isid_map(job.sheet)
     if watch is None:
-        outcome = _Outcome(compare(before, load(job.after), port_map=mapping), job.after)
+        outcome = _Outcome(compare(before, load(job.after), port_map=mapping,
+                                   isid_map=services), job.after)
     else:
-        outcome = _watch(job, watch, before, mapping)
+        outcome = _watch(job, watch, before, mapping, services)
     return _write_report(job, outcome)
 
 
 def _watch(job: MacCheckJob, watch: Watching, before: list[LoadedSnapshot],
-           mapping: dict[tuple[str, str], tuple[str, str]]) -> _Outcome:
+           mapping: dict[tuple[str, str], tuple[str, str]],
+           services: dict[int, int]) -> _Outcome:
     trend: list[str] = []
     done: list[Any] = []          # migration-check's watch rounds
 
@@ -343,7 +360,8 @@ def _watch(job: MacCheckJob, watch: Watching, before: list[LoadedSnapshot],
     try:
         result = run_watch(
             take_snapshot=take,
-            compare_round=lambda folder: compare(before, load(folder), port_map=mapping),
+            compare_round=lambda folder: compare(before, load(folder), port_map=mapping,
+                                                 isid_map=services),
             out=job.after.parent, interval_seconds=settings.interval_seconds,
             max_rounds=settings.max_rounds, stable_rounds=settings.stable_rounds,
             on_round=on)
@@ -353,7 +371,8 @@ def _watch(job: MacCheckJob, watch: Watching, before: list[LoadedSnapshot],
         if done:
             return _Outcome(done[-1].comparison, done[-1].path, trend,
                             f"stopped after round {done[-1].number}: interrupted")
-        return _Outcome(compare(before, load(job.after), port_map=mapping), job.after,
+        return _Outcome(compare(before, load(job.after), port_map=mapping,
+                                isid_map=services), job.after,
                         trend, "stopped in round 1: interrupted")
     return _Outcome(result.last.comparison, result.last.path, trend,
                     f"stopped after round {result.last.number}: {result.reason.value}")

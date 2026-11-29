@@ -108,12 +108,18 @@ Three ways in, all documented under
 - **Verdicts** (0005, 0010): found · other port (only with a port map) · elsewhere (same
   VLAN, but over an uplink / via another BEB: patched somewhere else) · wrong VLAN (port
   config, or NAC) · missing. `--vlan-map OLD=NEW` for VLANs renumbered on purpose.
+- **Flex-UNI new switches** (0014): MACs learned on a flex-UNI port are read from `show
+  i-sid mac-address-entry`. One sent untagged into an ELAN I-SID has no VLAN; it counts as
+  in its old VLAN when that VLAN maps to the I-SID: the switches' own `show vlan i-sid`,
+  the cabling sheet's `VLAN -> I-SID` column (from switch-migrator), or `--isid-map
+  VLAN=ISID`. An I-SID with no pair is named in the report.
 - **Lenient and loud** (0007): an unread line, a rejected command or a missing file is a
   problem printed at the top and makes the exit code 1.
 
 ## What it cannot see (printed in every report)
 
-- quiet devices (above) · MACs behind ELAN / Switched UNI endpoints on Fabric Engine ·
+- quiet devices (above) · MACs behind ELAN / Switched UNI endpoints on a Fabric Engine
+  switch whose I-SID MAC table was not read (an older snapshot) ·
   devices that fail NAC · anything that is not in a MAC table (power, link without
   traffic).
 

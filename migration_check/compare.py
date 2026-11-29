@@ -140,15 +140,22 @@ def compare(
     after: LoadedSnapshot,
     vlan_map: Mapping[int, int] | None = None,
     port_map: PortMap | None = None,
+    isid_map: Mapping[int, int] | None = None,
 ) -> Comparison:
     """Every edge MAC of the baseline (all `before` snapshots merged, the latest
     sighting wins) looked up among every sighting `after` (decision 0005). With a
     port map, a MAC found on another access port than its row says is `other-port`
-    (decision 0010)."""
+    (decision 0010). A MAC learned in an I-SID after the change counts as in its VLAN
+    when that VLAN maps to the I-SID: the switches' own `vlan i-sid` pairs, overridden
+    by `isid_map` (VLAN -> I-SID, decision 0014)."""
     vlan_map = dict(vlan_map or {})
     port_map = dict(port_map or {})
     before = _chronological(before)
     before_devices = [device for loaded in before for device in loaded.devices]
+    isids: dict[int, int] = {}
+    for device in (*before_devices, *after.devices):
+        isids.update(device.vlan_isids)
+    isids.update(isid_map or {})
 
     baseline: dict[tuple[str, int], MacSighting] = {}
     for device in before_devices:
@@ -172,6 +179,7 @@ def compare(
             sighting,
             seen_after.get(sighting.mac, []),
             vlan_map=vlan_map,
+            isid_map=isids,
             ip_by_mac=ip_by_mac,
             old_neighbors=old_neighbors,
             expected_ports=tuple(port_map[key] for key in _keys(sighting) if key in port_map),
@@ -198,7 +206,7 @@ def compare(
         vlans_gone=_vlans_gone(results, before_devices, after.devices),
         vlan_map=vlan_map,
         port_checks=_port_checks(port_map, results, before_devices, after.devices),
-        notes=_blind_spots(before, after, vlan_map, results, port_map),
+        notes=_blind_spots(before, after, vlan_map, results, port_map, isid_map=isids),
     )
 
 
@@ -211,13 +219,22 @@ def _result(
     seen: list[MacSighting],
     *,
     vlan_map: Mapping[int, int],
+    isid_map: Mapping[int, int],
     ip_by_mac: Mapping[str, str],
     old_neighbors: Mapping[PortKey, list[Neighbor]],
     expected_ports: tuple[PortKey, ...],
 ) -> MacResult:
     expected = vlan_map.get(before.vlan_id, before.vlan_id)
-    local = [s for s in seen if s.role in LOCAL_ROLES and s.vlan_id == expected]
-    same_vlan = [s for s in seen if s.vlan_id == expected]
+    # the old VLAN's I-SID, or the translated VLAN's: the service the MAC belongs in
+    services = {isid_map.get(before.vlan_id), isid_map.get(expected)} - {None}
+
+    def in_vlan(sighting: MacSighting) -> bool:
+        return sighting.vlan_id == expected or (
+            sighting.isid is not None and sighting.isid in services
+        )
+
+    local = [s for s in seen if s.role in LOCAL_ROLES and in_vlan(s)]
+    same_vlan = [s for s in seen if in_vlan(s)]
     if local and expected_ports and not any(set(_keys(s)) & set(expected_ports) for s in local):
         verdict, after = Verdict.OTHER_PORT, local
     elif local:
@@ -307,6 +324,8 @@ def _blind_spots(
     vlan_map: Mapping[int, int],
     results: Sequence[MacResult],
     port_map: PortMap,
+    *,
+    isid_map: Mapping[int, int],
 ) -> tuple[str, ...]:
     """What this comparison cannot see, printed in every report (decision 0007)."""
     notes = [
@@ -314,11 +333,25 @@ def _blind_spots(
         "it shows as missing until it does. Run the comparison again in a few minutes.",
         "NAC: a device that fails authentication may appear in another VLAN, or not at all.",
     ]
-    elan = sum(device.elan_endpoints for device in after.devices)
+    elan = sum(device.elan_endpoints for device in after.devices if not device.isid_fdb_read)
     if elan:
         notes.append(
-            f"{elan} ELAN / Switched UNI endpoint(s) after the change: MACs behind them are "
-            "not in the VLAN MAC table and may show as missing."
+            f"{elan} ELAN / Switched UNI endpoint(s) after the change on a switch whose I-SID "
+            "MAC table was not read: MACs behind them may show as missing."
+        )
+    mapped = set(isid_map.values())
+    unpaired = sorted(
+        {
+            s.isid
+            for device in after.devices
+            for s in device.macs
+            if s.isid is not None and not s.vlan_id and s.isid not in mapped
+        }
+    )
+    if unpaired:
+        notes.append(
+            f"MACs learned untagged in I-SID(s) {', '.join(map(str, unpaired))} cannot be "
+            "matched to a VLAN: no VLAN -> I-SID pair for them (--isid-map VLAN=ISID)."
         )
     if vlan_map:
         pairs = ", ".join(f"{old}->{new}" for old, new in sorted(vlan_map.items()))

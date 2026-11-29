@@ -133,11 +133,12 @@ def test_an_smlt_gets_the_same_4xx_on_both_peers_with_its_lacp_and_service():
         assert "encapsulation" not in block          # invalid input inside interface mlt
         assert "mlt 401 encapsulation dot1q" in text  # the form the switch prints
         assert "c-vid 2200 mlt 401" in _block(text, "i-sid 2502200 elan")
-        assert UNVERIFIED_MLT_ENCAP in configs[switch].unverified
+        # lab round 4 (R4-2): this exact MLT came up with both members
+        assert UNVERIFIED_MLT_ENCAP not in configs[switch].unverified
         # verified by the 9.4 lab6 build: LACP MLTs up, members from the port
         assert UNVERIFIED_LACP_MEMBERS not in configs[switch].unverified
         assert UNVERIFIED_CVID_MLT not in configs[switch].unverified   # tagged only
-        assert "# UNVERIFIED" in text
+        assert "# UNVERIFIED" not in text
 
 
 def test_an_undecided_vlan_is_commented_out_and_asked_for():

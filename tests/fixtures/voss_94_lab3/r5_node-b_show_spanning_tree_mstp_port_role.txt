@@ -1,0 +1,19 @@
+
+show spanning-tree mstp port role 1/1-1/6
+**********************************************************************
+**************
+                Command Execution Time: Sun Nov 29 15:17:33 2026 UTC
+************************************************************************************
+
+====================================================================================================
+                           CIST Port Roles and States
+====================================================================================================
+Port-Index  Port-Role    Port-State   PortSTPStatus  PortOperStatus
+-----------------------------------------------------------------------------------------------------------
+1/1         Disabled     Forwarding   Disabled       Disabled    
+1/2         Disabled     Forwarding   Disabled       Disabled    
+1/3         Designated   Forwarding   Enabled        Enabled     
+1/4         Designated   Forwarding   Enabled        Enabled     
+1/5         Root         Forwarding   Enabled        Enabled     
+1/6         Designated   Forwarding   Enabled        Enabled     
+
