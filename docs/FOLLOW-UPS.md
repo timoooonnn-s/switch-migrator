@@ -6,8 +6,8 @@ says what it waits on; the device output is listed in
 
 ## 1. The MAC check on flex-UNI new switches
 
-**Waits on:** lab R6-1 (a `LOCAL` row of `show i-sid mac-address-entry`), and
-your decision on where its parser lives (below).
+**Waits on:** C5 from work: a `LOCAL` row of `show i-sid mac-address-entry`.
+The GNS3 image cannot learn one (round 6).
 
 Round 5 confirmed the table's header against a real 9.4 capture, character for
 character, with a `NON-LOCAL` row in the expected columns. Only a MAC learned
@@ -32,15 +32,10 @@ turns an I-SID sighting into a VLAN sighting:
   `VLAN -> I-SID` column, or the old switches' bindings.
 
 This needs a decision record (it extends 0005/0007) and a parser for the
-I-SID FDB that `migration_check` can use. It imports nothing from
-`switch_migrator`, and its Fabric Engine parsers come from fabric-weft
-(decision 0006), which has none for this table. **Your call:**
-
-* **in fabric-weft** (`parse_isid_mac_entries`): fits 0006, but it is a change
-  in the other repository;
-* **in `migration_check`**, as an exception to 0006 until fabric-weft has
-  one: stays in this repository, but it's a second copy of a parser
-  switch-migrator already has.
+I-SID FDB. **Decided (2026-11-29): the parser lives in fabric-weft**
+(`parse_isid_mac_entries`, branch `isid-fdb` of fabric-engine-parser,
+following decision 0006). It reads the real round-5 capture; its `LOCAL` rows
+are from the doc-derived fixture until C5.
 
 ## 2. ERS aggregation from a real config
 

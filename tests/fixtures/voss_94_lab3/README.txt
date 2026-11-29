@@ -91,3 +91,6 @@ r5_* (2026-11-29, manual fabric up):
   r5_node-a_show_isis_spbm_i_sid_all.txt - I-SID 30100 config + discover
   r5_node-b_show_spanning_tree_mstp_port_role.txt
   r5_node-b_show_interfaces_gigabitethernet_vlan.txt - trunk default 51, VLANs 50,51
+round6_transcript.md: R6-1, a bounced flex-UNI port that still learns nothing.
+  r6_node-a_show_interfaces_gigabitethernet_state.txt - 1/2 up, Flex UNI enable
+  r6_node-a_show_interfaces_gigabitethernet_i_sid.txt - "1 out of 2" endpoints (the MLT one not listed)

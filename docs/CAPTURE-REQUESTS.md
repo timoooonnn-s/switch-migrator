@@ -128,50 +128,18 @@ Kept verbatim in `tests/fixtures/voss_94_lab3/round5_transcript.md`, and as
 | R5-2 default VLAN | **Answered.** With node-b's trunk on default VLAN 51, the ping over VLAN 50 **worked**, so node-a sent its default VLAN **tagged**. After `untag-port-default-vlan enable` it **failed** (untagged, landed in 51) | The tool's reading (D20) is confirmed: a dot1q port's default VLAN is tagged (t+u) unless `untag-port-default-vlan` is set |
 | R5-2 spanning tree | Not the R4-3 cause: node-b's 1/5 was Root/Forwarding. `no spanning-tree mstp force-port-state enable` on an ordinary port **asks y/n** ("Disabling CIST would also disable all other MST instances"), and the pasted `no shutdown` was taken as the answer. You set it by hand and bounced 1/5 and 1/6; only then the ping worked | The tool never generates that line. Lab pastes avoid it from now on |
 
-### R6-1. One MAC on this switch's own flex-UNI port
-Unblocks: the MAC check on flex-UNI new switches (FOLLOW-UPS #1) - the
-only row shape still unseen.
+### Round 6 (2026-11-29) - what it settled
 
-Nodes as you left them after round 5 (fabric up, I-SID 30100 on 1/2 of both).
-If the lab was reset: the R5-1 paste and service from `round5_transcript.md`
-first.
+Kept verbatim in `tests/fixtures/voss_94_lab3/round6_transcript.md`.
 
-On **node-a**, before anything:
+| Request | Result | What changed |
+|---|---|---|
+| R6-1 local flex-UNI MAC | Port 1/2 up, flex-UNI enabled, I-SID 30100 `untag` on it, fabric up, both VPCS addressed, ports bounced on both nodes: the ping fails both ways and VPCS-1's MAC is in **no** table on node-a, not even on its own port | **The lab stops here for this question.** This image does not learn on an untagged flex-UNI port. Your lab2 build did carry VPCS traffic over a CVLAN I-SID (fe-01 learned fe-02's VPCS MAC with TUNNEL fe-02), so the fabric itself forwards; the gap is flex-UNI. The one missing row shape, a `LOCAL` I-SID FDB entry, now comes from work: C5 |
 
-```
-show interfaces gigabitEthernet state 1/1-1/7
-show interfaces gigabitEthernet i-sid
-```
+Not the gateway: VPCS without a gateway pings inside its own subnet (R5-2 did,
+with `GATEWAY 0.0.0.0`).
 
-Then bounce the VPCS port on **both** nodes (in R5-2 the ping only worked
-after a bounce):
-
-```
-configure terminal
-interface gigabitEthernet 1/2
-shutdown
-no shutdown
-exit
-end
-```
-
-VPCS-1: `ping 10.30.100.12` (if VPCS lost its address: `ip 10.30.100.11/24`,
-VPCS-2 `ip 10.30.100.12/24`). Right after, on **node-a**:
-
-```
-show i-sid mac-address-entry
-show i-sid mac-address-entry 30100
-show interfaces gigabitEthernet fdb-entry
-```
-
-If the ping still fails: is VPCS-1 really on node-a 1/2? The `state` show
-says which ports have a link.
-
-Output:
-
-```text
-
-```
+**No lab requests are open.** Section A is done unless something new comes up.
 
 ---
 
@@ -265,3 +233,14 @@ switch as B1 if possible.
 | C4.5 | Old-switch snapshots: how many days before the window is the plan made, and is a fresh read on the night allowed? | idea 6 (changes since the plan) |
 | C4.7 | LACP towards servers: `timeout-time short` on the member ports (your lab builds use it), or the default? And does your ZTP set `lacp enable` globally? (A fresh 9.4 box has it off; `--preflight` now refuses LACP MLTs without it.) | the LACP lines of the generated config |
 | C4.6 | Still open from round 2: R6 (downstream switches), R19 (paper or tablet, language), R20 (how many real migrations so far). | prioritising |
+
+### C5. One production flex-UNI leaf's I-SID MAC table
+Unblocks: the MAC check on flex-UNI new switches (FOLLOW-UPS #1) - the
+`LOCAL` row the GNS3 image cannot produce (round 6). Any leaf with servers on
+flex-UNI ports; anonymise as usual.
+
+```
+show i-sid mac-address-entry
+show interfaces gigabitEthernet i-sid
+show mlt
+```
