@@ -95,41 +95,36 @@ and builds the fabric by hand, the way `fabric-engine-parser/tools/lab/*.cli`
 does. The generated configs keep their `no auto-sense enable` lines only as a
 safety net (silently accepted where it is off).
 
-**Before each round-4 item:** fresh nodes. Paste into the empty `text` blocks,
+**Round 5:** fresh nodes or the nodes as you left them; each paste works on both. Paste into the empty `text` blocks,
 prompts included. A y/n question takes the next pasted line as its answer, so
 where one is expected the answer (`y`) is in the paste, on the next line.
 
-### Round 4 (2026-11-29) - what it settled so far
+### Round 4 (2026-11-29) - what it settled
 
-Kept verbatim in `tests/fixtures/voss_94_lab3/round4_transcript.md`.
+Kept verbatim in `tests/fixtures/voss_94_lab3/round4_transcript.md` (first
+try) and `round4b_transcript.md` (everything else), and as `r4_*` fixtures.
 
 | Request | Result | What changed |
 |---|---|---|
-| R4-1 steps 1-2, manual fabric | `no auto-sense enable` on every port leaves auto-sense's fabric half there: IS-IS on, a **dynamic** SPBM instance 1 and **dynamic** B-VLANs 4051/4052 (`vlan create`: "already in use"). With IS-IS on, `spbm 1`, `nick-name`, `is-type` are refused ("runtime change not allowed"); `b-vid` is refused while the instance is dynamic. node-a came up on the dynamic B-VLANs; node-b's `spbm 1` (IS-IS off) made the instance manual and (most likely) dropped the dynamic B-VLANs, so `router isis enable` failed: "Vlan does not exist". `no router isis enable` + `y` pasted works; `router isis enable` asked nothing here | Steps 1-2 rewritten: IS-IS off, `spbm 1`, then the B-VLANs, then the rest - one paste |
+| R4-1 manual fabric, try 1 | `no auto-sense enable` leaves IS-IS running with a **dynamic** SPBM instance and dynamic B-VLANs; `spbm 1`, `nick-name`, `is-type` are refused while IS-IS runs | Order changed |
+| R4-1 manual fabric, try 2 | `vlan create … type spbm-bvlan` is refused **before** `spbm 1 b-vid` ("Associate VLAN to SPBM instance before create the VLAN"); `router isis enable` then fails: "Vlan does not exist". So: `b-vid` first, then the B-VLANs. `no router isis enable` + `y` in the paste works | R5-1 |
+| R4-1 MACs | No fabric, so the ping failed and every FDB was empty. Shown anyway: an untagged flex-UNI port is `untag` in the C-VID column of `show interfaces gigabitEthernet i-sid` (parsed right) | Asked again: R5-1 |
+| R4-2 LACP MLT | **Up**: the MLT exactly as generated (LACP, `flex-uni enable`, `c-vid 100 mlt 403`) formed with both members (`sync col dis`), `show mlt` ENCAP DOT1Q enable, FLEX-UNI enable. `mlt 403 encapsulation dot1q` again not printed | Its `[UNVERIFIED]` line is gone from the generated header |
+| R4-3 default VLAN | Inconclusive: both pings failed, with and without `untag-port-default-vlan`. Two faults in my test: node-b's trunk got default VLAN **50**, not 1 (after `no auto-sense enable` no port is in VLAN 1: `vlan members remove 1 1/1-1/26 portmember`), and 1/5 runs spanning tree next to 1/1 between the same two nodes, so it was most likely blocked. Shown anyway: `show interfaces gigabitEthernet vlan` has an **UNTAG DEFVLAN** column (`disable` by default, `enable` after the command), and the running-config prints `untag-port-default-vlan enable` under the port | R5-2 |
+| R4-3 running-config | An access port (no `encapsulation dot1q`) in VLAN 50 prints **no** `default-vlan-id` line | The tool now reads every port without dot1q as untagged; it read such a port as "unknown" before |
 
-Only the lab is affected: a DC switch after ZTP keeps the manual fabric ZTP
-built. Nothing in the tool changes.
+Your `show run verbose` of node-b is kept as a fixture: every default of
+this image.
 
-### R4-1. Where flex-UNI MACs are learned — **highest priority**
-Unblocks: verification and the MAC check on the new switches (idea 1).
+### R5-1. Where flex-UNI MACs are learned — **highest priority**
+Unblocks: the MAC check on flex-UNI new switches (FOLLOW-UPS #1).
 
-Topology - two fresh FE nodes, two VPCS, plus the two LACP links for R4-2:
-
-```
-node-a 1/1  <--->  node-b 1/1      (fabric link, configured by hand)
-node-a 1/2  <--->  VPCS-1
-node-b 1/2  <--->  VPCS-2
-node-a 1/3  <--->  node-b 1/3      (R4-2)
-node-a 1/4  <--->  node-b 1/4      (R4-2)
-```
-
-**Fresh nodes again** (node-a and node-b as they are now can't be repaired
-by a paste; restart both).
-
-**1+2. Like a DC switch after ZTP, fabric by hand.** One paste per node; the
-`y` after `no router isis enable` is the answer to its y/n question, so paste
-it with the rest. On node-b change two lines (`prompt node-b`,
-nick-name `0.00.22`):
+Same topology as R4-1. **One paste per node, the same whether the nodes are
+fresh or still as you left them**: on the nodes as they are, some lines are
+refused because they are already set ("already in use", "Circuit Already
+Exists", "Maximum number of areas"), which is fine; a `y` that gets no
+question is refused too, also fine. node-b: `prompt node-b` and nick-name
+`0.00.22`.
 
 ```
 enable
@@ -140,63 +135,35 @@ no auto-sense enable
 exit
 no router isis enable
 y
-router isis
-spbm 1
-exit
-show vlan basic
-vlan create 4051 name "bvlan-1" type spbm-bvlan
-vlan create 4052 name "bvlan-2" type spbm-bvlan
 spbm
 spbm ethertype 0x8100
 router isis
+spbm 1
 spbm 1 nick-name 0.00.21
 spbm 1 b-vid 4051-4052 primary 4051
 is-type l1
 manual-area 49.0001
 exit
+vlan create 4051 name "bvlan-1" type spbm-bvlan
+vlan create 4052 name "bvlan-2" type spbm-bvlan
 interface gigabitEthernet 1/1
 encapsulation dot1q
+no spanning-tree mstp force-port-state enable
 isis
 isis spbm 1
 isis enable
 no shutdown
 exit
 router isis enable
+end
 ```
 
-Why this order (from your first attempt, below): auto-sense leaves a
-*dynamic* SPBM instance and dynamic B-VLANs 4051/4052 behind, and IS-IS still
-running. While IS-IS runs, `spbm 1`, `nick-name` and `is-type` are refused.
-`spbm 1` typed with IS-IS off turns the instance manual and, by all signs,
-**drops the dynamic B-VLANs** - that is why node-b's `router isis enable` said "Vlan does
-not exist": its `vlan create` had come before and been refused as "already in
-use". So: IS-IS off, `spbm 1`, then create the B-VLANs, then the rest, and
-`router isis enable` last. The `show vlan basic` in the middle shows whether
-4051/4052 are gone at that point.
+(`no spanning-tree mstp force-port-state enable` on the fabric port is what
+your lab6 builds do too.) Wait a minute, then on node-a:
+`show isis adjacencies`.
 
-If `router isis enable` asks y/n, answer `y`. When both nodes are done, wait
-a minute; on node-a:
-
-```
-show isis adjacencies
-show isis spbm
-show isis manual-area
-```
-
-Output (both pastes and the shows):
-
-```text
-
-```
-
-**If the adjacency still doesn't come up**, don't spend time on it: the
-question here is where the MACs are learned, and that doesn't depend on how
-the fabric link was built. Fresh nodes, then on each only
-`interface gigabitEthernet 1/2-1/7` / `no auto-sense enable` / `exit` (1/1
-keeps auto-sense and its automatic fabric, as in round 3), check `show isis
-adjacencies`, and go on with step 3.
-
-**3. The service**, on **both** nodes:
+**Then the service, on both nodes** (on nodes still as you left them it is
+already there; paste it anyway):
 
 ```
 configure terminal
@@ -218,110 +185,32 @@ VPCS-1: `ip 10.30.100.11/24` · VPCS-2: `ip 10.30.100.12/24` · on VPCS-1:
 show i-sid mac-address-entry
 show interfaces gigabitEthernet fdb-entry
 show vlan mac-address-entry
-show interfaces gigabitEthernet i-sid
+show isis spbm i-sid all
 ```
 
-Output (ping and node-a):
+Output (both pastes, the adjacencies, the ping, the shows):
 
 ```text
 
 ```
 
-### R4-2. An LACP MLT that comes up
-Unblocks: whether a generated LACP MLT gets its members (the last two
-`[UNVERIFIED]` lines).
+### R5-2. Does a trunk send its default VLAN tagged?
+Unblocks: the VOSS default-VLAN reading (D20).
 
-Same nodes, after R4-1 (auto-sense is already off everywhere).
+Same cabling as R4-3 (node-a 1/5 — node-b 1/5, VPCS-3 on node-a 1/6, VPCS-4
+on node-b 1/6). This time node-b's trunk has default VLAN **51**, so an
+untagged frame from node-a lands in 51 and only a **tagged** VLAN 50 frame
+reaches VPCS-4. Spanning tree is off on 1/5. Again one paste per node, fresh
+or as left.
 
-node-a, the MLT the way the generator writes it:
-
-```
-configure terminal
-mlt 403 enable name "f13"
-mlt 403 encapsulation dot1q
-interface mlt 403
-lacp enable key 403
-flex-uni enable
-exit
-interface gigabitEthernet 1/3
-encapsulation dot1q
-lacp key 403 aggregation enable
-lacp enable
-no shutdown
-exit
-interface gigabitEthernet 1/4
-encapsulation dot1q
-lacp key 403 aggregation enable
-lacp enable
-no shutdown
-exit
-i-sid 30200 elan
-c-vid 100 mlt 403
-exit
-lacp enable
-end
-```
-
-node-b, only the LACP partner (no service, so nothing loops):
+**First, before any paste**, on node-b (to see whether spanning tree blocked
+1/5 last time):
 
 ```
-configure terminal
-mlt 403 enable name "partner"
-mlt 403 encapsulation dot1q
-interface mlt 403
-lacp enable key 403
-exit
-interface gigabitEthernet 1/3
-encapsulation dot1q
-lacp key 403 aggregation enable
-lacp enable
-no shutdown
-exit
-interface gigabitEthernet 1/4
-encapsulation dot1q
-lacp key 403 aggregation enable
-lacp enable
-no shutdown
-exit
-lacp enable
-end
+show spanning-tree mstp port role 1/1-1/6
 ```
 
-Wait about 30 seconds, then on **node-a**:
-
-```
-show mlt
-show lacp interface gigabitEthernet 1/3-1/4
-show running-config
-```
-
-Output (both config logs and node-a):
-
-```text
-
-```
-
-### R4-3. Does a trunk send its default VLAN tagged?
-Unblocks: the VOSS default-VLAN reading (D20). The tool now reads the default
-VLAN of an `encapsulation dot1q` port as tagged (BOTH), unless
-`untag-port-default-vlan enable` is set. If that is wrong, a VOSS->FE move puts
-that VLAN on `c-vid` where it belongs on `untagged-traffic`, or the reverse.
-
-Needs no fabric and nothing from R4-1/R4-2: it works on fresh nodes too. Plain
-VLAN 50, two VPCS, one trunk between the nodes:
-
-```
-node-a 1/5  <--->  node-b 1/5      (trunk)
-node-a 1/6  <--->  VPCS-3
-node-b 1/6  <--->  VPCS-4
-```
-
-The test: node-a's trunk has **default VLAN 50**, node-b's trunk has default
-VLAN 1 and VLAN 50 **tagged**. If node-a sends VLAN 50 tagged, node-b puts it
-in VLAN 50 and the ping works. If node-a sends it untagged, node-b puts it in
-VLAN 1 and the ping fails.
-
-**1.** node-a:
+node-a:
 
 ```
 enable
@@ -333,76 +222,65 @@ vlan create 50 name "test-50" type port-mstprstp 0
 interface gigabitEthernet 1/5
 encapsulation dot1q
 exit
-vlan members remove 1 1/6
 vlan members add 50 1/5-1/6
 interface gigabitEthernet 1/5
 default-vlan-id 50
+no untag-port-default-vlan enable
+no spanning-tree mstp force-port-state enable
 no shutdown
 exit
 interface gigabitEthernet 1/6
-default-vlan-id 50
 no shutdown
 exit
 end
-```
-
-node-b, the same **without** `default-vlan-id 50` on 1/5:
-
-```
-enable
-configure terminal
-interface gigabitEthernet 1/5-1/6
-no auto-sense enable
-exit
-vlan create 50 name "test-50" type port-mstprstp 0
-interface gigabitEthernet 1/5
-encapsulation dot1q
-exit
-vlan members remove 1 1/6
-vlan members add 50 1/5-1/6
-interface gigabitEthernet 1/5
-no shutdown
-exit
-interface gigabitEthernet 1/6
-default-vlan-id 50
-no shutdown
-exit
-end
-```
-
-VPCS-3: `ip 10.50.0.13/24` · VPCS-4: `ip 10.50.0.14/24` · on VPCS-3:
-`ping 10.50.0.14`. Then on **node-a** and **node-b**:
-
-```
 show interfaces gigabitEthernet vlan 1/5-1/6
-show vlan members 50
 ```
 
-**2.** Turn on untagging of the default VLAN on node-a's trunk:
+node-b:
 
 ```
+enable
 configure terminal
+interface gigabitEthernet 1/5-1/6
+no auto-sense enable
+exit
+vlan create 50 name "test-50" type port-mstprstp 0
+vlan create 51 name "test-51" type port-mstprstp 0
 interface gigabitEthernet 1/5
-untag-port-default-vlan enable
+encapsulation dot1q
+exit
+vlan members add 50 1/5-1/6
+vlan members add 51 1/5
+interface gigabitEthernet 1/5
+default-vlan-id 51
+no spanning-tree mstp force-port-state enable
+no shutdown
+exit
+interface gigabitEthernet 1/6
+no shutdown
 exit
 end
+show interfaces gigabitEthernet vlan 1/5-1/6
 ```
 
-On VPCS-3: `ping 10.50.0.14` again (expected now: fails). Then on **node-a**:
+Both should show 1/5 TAGGING `enable`, node-a DEFAULT VLANID 50 with UNTAG
+DEFVLAN `disable`, node-b DEFAULT VLANID 51.
 
-```
-show interfaces gigabitEthernet vlan 1/5
-show running-config
-```
+1. VPCS-3: `ip 10.50.0.13/24` · VPCS-4: `ip 10.50.0.14/24` · on VPCS-3:
+   `ping 10.50.0.14`. **Works** = node-a sends its default VLAN tagged (the
+   tool is right). **Fails** = it sends it untagged.
+2. node-a: `configure terminal` / `interface gigabitEthernet 1/5` /
+   `untag-port-default-vlan enable` / `exit` / `end`, then the ping again.
+   Expected: fails (untagged now, lands in VLAN 51).
 
-Output (both config logs, both pings, the shows):
+If `no untag-port-default-vlan enable` is refused, try `no
+untag-port-default-vlan` and paste both.
+
+Output (the spanning-tree show, both pastes, both pings):
 
 ```text
 
 ```
-
-If a command is refused, paste the error and carry on; the refusal is an
-answer too. (`vlan members remove 1 1/6` may say 1/6 is not in VLAN 1; fine.)
 
 ---
 

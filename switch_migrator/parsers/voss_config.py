@@ -256,17 +256,15 @@ def _member_tagging(model: VossConfigModel, port: str, vid: int) -> str:
     by default - VOSS CLI reference); the default VLAN additionally takes the
     port's untagged frames, which is BOTH. Reading the default VLAN of a trunk
     as untagged moved it to `untagged-traffic` on the new switch, where the
-    server's tagged frames no longer arrive. An access port sends its default
-    VLAN untagged. Nothing in the config: say so, do not guess."""
-    default = model.port_default_vlan.get(port)
-    dot1q = port in model.port_dot1q
-    if default == vid:
-        if not dot1q or port in model.port_untag_default:
-            return UNTAGGED
-        return BOTH
-    if default is not None or dot1q:
-        return TAGGED
-    return ""
+    server's tagged frames no longer arrive. A port without `encapsulation
+    dot1q` is an access port and sends untagged, whether or not the config
+    prints its `default-vlan-id`: 9.4 prints none for an access port whose
+    default VLAN follows its membership (lab round 4, 1/6 in VLAN 50)."""
+    if port not in model.port_dot1q:
+        return UNTAGGED
+    if model.port_default_vlan.get(port) == vid:
+        return UNTAGGED if port in model.port_untag_default else BOTH
+    return TAGGED
 
 
 def port_bindings(model: VossConfigModel) -> dict[str, list[VlanBinding]]:

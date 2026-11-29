@@ -72,3 +72,13 @@ round4_transcript.md is R4-1 steps 1-2, the failed manual-fabric attempt.
                                     enable although the config does not print it
   r3_node-a_show_running_config.txt that node's config: no global `lacp enable`,
                                     no `mlt 403 encapsulation dot1q` line
+round4b_transcript.md is the rest of round 4 (R4-1 try 2, R4-2, R4-3).
+r4_* (2026-11-29, 9.4.0.0, auto-sense off on every port):
+  r4_node-a_show_mlt_lacp_flex_uni_up.txt / r4_node-a_show_lacp_interface_up.txt
+      - the generated LACP flex-UNI MLT 403 with c-vid 100, up with a partner
+  r4_node-a_show_running_config.txt - that MLT, an untagged flex-UNI port 1/2,
+      trunk 1/5 with untag-port-default-vlan, access port 1/6 (no default-vlan-id line)
+  r4_node-a_show_interfaces_gigabitethernet_vlan*.txt - UNTAG DEFVLAN column, off / on
+  r4_node-a_show_interfaces_gigabitethernet_i_sid_untag.txt - C-VID 'untag'
+  r4_node-a_show_i_sid_mac_address_entry_empty.txt - no fabric, empty
+  r4_node-b_show_running_config_verbose.txt - every default of the image

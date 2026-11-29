@@ -134,9 +134,9 @@ exit
     # into it: t+u, not u
     assert [b.render() for b in bindings["1/2"]] == ["100->10100 (t+u)",
                                                      "200->10200 (t)"]
-    # 1/1 has no default-vlan-id and no dot1q - nothing in the config says how
-    # it egresses, so nothing is claimed
-    assert bindings["1/1"][0].tagging == ""
+    # 1/1 has no dot1q: an access port, untagged even without a
+    # default-vlan-id line (9.4 prints none for it - lab round 4)
+    assert bindings["1/1"][0].tagging == "u"
 
 
 def test_voss_untag_port_default_vlan_makes_the_default_vlan_untagged():
