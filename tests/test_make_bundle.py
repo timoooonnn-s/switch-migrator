@@ -114,7 +114,7 @@ def test_only_the_base_capture_sets_are_shipped(bundle: tuple[ModuleType, Path])
     assert sets == set(mb.BUNDLED_CAPTURES)
     assert "tests/test_make_bundle.py" in shipped        # the suite itself does ship
     assert "tests/captures.py" in shipped                # ... and what makes it skip
-    assert not [n for n in shipped if n.startswith("council/")]
+    assert not [n for n in shipped if n.startswith(("council/", "docs/lab/"))]
 
 
 def test_the_suite_and_the_bundle_name_the_same_sets() -> None:

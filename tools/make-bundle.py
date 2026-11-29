@@ -24,8 +24,8 @@ The bundle is plain ASCII (a base64-encoded tar.gz) with a SHA-256 checksum, so 
 attachment is detected before anything is written. It never contains, overwrites or removes
 the site's own files (config.yaml, switches.yaml, inventories, profiles.yaml, output/,
 snapshots, .venv), so it is also the way to update. Only files under git are packed - as
-they are on disk, uncommitted edits included (they are listed). council/ stays home, and
-of tests/fixtures/ only BUNDLED_CAPTURES: the test suite ships (running it is how an
+they are on disk, uncommitted edits included (they are listed). council/ and docs/lab/
+stay home, and of tests/fixtures/ only BUNDLED_CAPTURES: the test suite ships (running it is how an
 install is proved on a machine nobody can log into) but our archive of release shapes and
 lab captures does not, and the tests that read one of those sets skip and say so.
 
@@ -81,10 +81,12 @@ _LIBRARY = r"^(pyproject\.toml|README\.md|LICENSE|src/)"
 # which sets stayed home; test_make_bundle.py pins the two lists against each other.
 BUNDLED_CAPTURES = ("ers", "voss")
 _KEPT = "|".join(BUNDLED_CAPTURES)
-_MIGRATOR = rf"^(?!council/)(?!tests/fixtures/(?!(?:{_KEPT})/))"
+# docs/lab/: configs generated for the GNS3 paste tests - lab material, no use on site
+_MIGRATOR = rf"^(?!council/)(?!docs/lab/)(?!tests/fixtures/(?!(?:{_KEPT})/))"
 PARTS = (
     Part("switch-migrator", ROOT, "", _MIGRATOR, "switch_migrator/__init__.py",
-         f"council/, and every capture set but {', '.join(n + '/' for n in BUNDLED_CAPTURES)}"),
+         f"council/, docs/lab/, and every capture set but "
+         f"{', '.join(n + '/' for n in BUNDLED_CAPTURES)}"),
     Part("fabric-weft", WORK / "fabric-engine-parser", "vendor/fabric-weft/",
          _LIBRARY, "src/fabric_weft/__init__.py",
          "everything but pyproject.toml, README.md, LICENSE and src/"),
