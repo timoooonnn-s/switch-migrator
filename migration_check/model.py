@@ -93,6 +93,10 @@ class MacSighting:
     remote_beb: str | None = None  # Fabric Engine TUNNEL: learned through the fabric
     own: bool = False  # the switch's own MAC
     role: Role = Role.UNKNOWN  # set by `roles.assign_roles`, never by an adapter
+    # Fabric Engine I-SID FDB (decision 0014): the I-SID the MAC was learned in. Its
+    # vlan_id is then the port's c-vid, the VLAN of a CVLAN I-SID, or 0 for untagged
+    # traffic of an ELAN I-SID, which has no VLAN at all.
+    isid: int | None = None
 
     @property
     def location(self) -> str:
@@ -103,6 +107,15 @@ class MacSighting:
         if self.ports:
             return f"{self.device} port {','.join(self.ports)}"
         return f"{self.device} {self.interface}"
+
+    @property
+    def vlan_label(self) -> str:
+        """'VLAN 100', 'VLAN 100 / I-SID 30100' or 'I-SID 30100' (untagged, no VLAN)."""
+        if self.isid is None:
+            return f"VLAN {self.vlan_id}"
+        if self.vlan_id:
+            return f"VLAN {self.vlan_id} / I-SID {self.isid}"
+        return f"I-SID {self.isid}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +139,8 @@ class DeviceState:
     vlans: Mapping[int, str] = field(default_factory=dict)  # VLAN ID -> name
     ip_by_mac: Mapping[str, str] = field(default_factory=dict)  # from ARP, where read
     elan_endpoints: int = 0  # Fabric Engine ELAN / Switched UNI endpoints (decision 0007)
+    vlan_isids: Mapping[int, int] = field(default_factory=dict)  # VLAN -> I-SID, where read
+    isid_fdb_read: bool = False  # Fabric Engine: the I-SID FDB was read (decision 0014)
     problems: tuple[str, ...] = ()  # rejected commands, missing files, unread lines
 
     @property

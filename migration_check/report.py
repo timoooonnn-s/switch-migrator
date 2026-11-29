@@ -79,7 +79,7 @@ def render_text(comparison: Comparison) -> str:
     if comparison.new_macs:
         lines += _section(f"NEW EDGE MACS ({len(comparison.new_macs)}): not edge MACs before")
         lines += [
-            f"  {s.mac}  VLAN {s.vlan_id:<5} {s.location}"
+            f"  {s.mac}  {s.vlan_label:<10} {s.location}"
             for s in comparison.new_macs[:NEW_MACS_SHOWN]
         ]
         if len(comparison.new_macs) > NEW_MACS_SHOWN:
@@ -132,7 +132,8 @@ def _by_old_port(results: Sequence[MacResult]) -> list[str]:
 
 def _moved_line(result: MacResult, *, show_vlan_after: bool) -> str:
     after = "; ".join(
-        f"{s.location}" + (f" VLAN {s.vlan_id}" if show_vlan_after else "") for s in result.after
+        f"{s.location}" + (f" {s.vlan_label}" if show_vlan_after or s.isid else "")
+        for s in result.after
     )
     return (
         f"  {result.before.mac}  VLAN {result.before.vlan_id:<5} "

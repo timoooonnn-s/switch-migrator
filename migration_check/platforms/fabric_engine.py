@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any, TypeVar
 
 from fabric_weft import (
     ArpEntry,
     DeviceError,
+    IsidMacEntry,
     LldpNeighbor,
     MacEntry,
     Mlt,
@@ -16,13 +18,16 @@ from fabric_weft import (
     PortName,
     PortState,
     Vlan,
+    VlanIsid,
     parse_arp_entries,
+    parse_isid_mac_entries,
     parse_lldp_neighbors,
     parse_mac_entries,
     parse_mlts,
     parse_port_isids,
     parse_port_names,
     parse_port_states,
+    parse_vlan_isids,
     parse_vlans,
 )
 
@@ -38,8 +43,22 @@ PORT_STATES = "show interfaces gigabitEthernet state"
 PORT_NAMES = "show interfaces gigabitEthernet name"
 PORT_ISIDS = "show interfaces gigabitEthernet i-sid"
 ARP = "show ip arp"
+# Decision 0014: on a flex-UNI switch the end-device MACs are here, not in MAC_TABLE
+ISID_MAC_TABLE = "show i-sid mac-address-entry"
+VLAN_ISIDS = "show vlan i-sid"
 
-COMMANDS = (MAC_TABLE, LLDP, MLTS, VLANS, PORT_STATES, PORT_NAMES, PORT_ISIDS, ARP)
+COMMANDS = (
+    MAC_TABLE,
+    LLDP,
+    MLTS,
+    VLANS,
+    PORT_STATES,
+    PORT_NAMES,
+    PORT_ISIDS,
+    ARP,
+    ISID_MAC_TABLE,
+    VLAN_ISIDS,
+)
 REQUIRED = frozenset({MAC_TABLE, LLDP, MLTS, VLANS})
 NETMIKO_DEVICE_TYPE = "extreme_vsp"
 
@@ -79,10 +98,21 @@ def read_device(raw: RawDevice) -> DeviceState:
         # B-VLAN entries are the fabric's own backbone MACs, never an end device
         if entry.vlan_id not in backbone_vlans
     )
+    vlan_isids = {
+        row.vlan_id: row.isid
+        for row in records(VLAN_ISIDS, parse_vlan_isids, VlanIsid)
+        if row.isid is not None
+    }
+    endpoints = records(PORT_ISIDS, parse_port_isids, PortIsid)
+    isid_fdb_read = raw.output(ISID_MAC_TABLE) is not None
+    isid_macs = tuple(
+        _isid_sighting(raw.name, entry, mlts, endpoints, vlan_isids)
+        for entry in records(ISID_MAC_TABLE, parse_isid_mac_entries, IsidMacEntry)
+    )
     return DeviceState(
         name=raw.name,
         platform=Platform.FABRIC_ENGINE,
-        macs=macs,
+        macs=macs + isid_macs,
         neighbors=tuple(
             _neighbor(raw.name, lldp) for lldp in records(LLDP, parse_lldp_neighbors, LldpNeighbor)
         ),
@@ -94,10 +124,10 @@ def read_device(raw: RawDevice) -> DeviceState:
         vlans={vlan.vlan_id: vlan.name for vlan in vlans if vlan.vlan_id not in backbone_vlans},
         ip_by_mac={arp.mac: arp.ip_address for arp in records(ARP, parse_arp_entries, ArpEntry)},
         elan_endpoints=sum(
-            1
-            for endpoint in records(PORT_ISIDS, parse_port_isids, PortIsid)
-            if endpoint.isid_type.upper().startswith("ELAN")
+            1 for endpoint in endpoints if endpoint.isid_type.upper().startswith("ELAN")
         ),
+        vlan_isids=vlan_isids,
+        isid_fdb_read=isid_fdb_read,
         problems=tuple(problems),
     )
 
@@ -127,6 +157,53 @@ def _sighting(device: str, entry: MacEntry, mlts: tuple[Mlt, ...]) -> MacSightin
         remote_beb=entry.tunnel,
         own=own,
     )
+
+
+def _isid_sighting(
+    device: str,
+    entry: IsidMacEntry,
+    mlts: tuple[Mlt, ...],
+    endpoints: tuple[PortIsid, ...],
+    vlan_isids: dict[int, int],
+) -> MacSighting:
+    """One I-SID FDB entry as a sighting (decision 0014).
+
+    Its VLAN: the c-vid the learning port carries this I-SID with; else the VLAN of a
+    CVLAN I-SID on this switch; else 0 - untagged traffic of an ELAN I-SID has no
+    VLAN, and the comparison matches it by I-SID instead.
+    """
+    mlt = _mlt_of(entry.interface, mlts) if entry.port is None else None
+    ports = (entry.port,) if entry.port else (mlt.members if mlt else ())
+    cvids = {
+        endpoint.customer_vid
+        for endpoint in endpoints
+        if endpoint.isid == entry.isid
+        and endpoint.port in ports
+        and endpoint.customer_vid is not None
+    }
+    by_isid = {isid: vlan for vlan, isid in vlan_isids.items()}
+    vlan = cvids.pop() if len(cvids) == 1 else by_isid.get(entry.isid, 0)
+    remote = entry.entry_type.upper() not in ("LOCAL", "IST_PEER")
+    return MacSighting(
+        device=device,
+        mac=entry.mac,
+        vlan_id=vlan,
+        interface=entry.interface,
+        ports=ports,
+        mlt_id=mlt.mlt_id if mlt else None,
+        # a NON-LOCAL entry sits behind another BEB, like a VLAN FDB entry with a TUNNEL
+        remote_beb=(entry.dest_sysname or entry.dest_mac or "fabric") if remote else None,
+        own=entry.status.lower() == "self" or "cpp" in entry.interface.lower(),
+        isid=entry.isid,
+    )
+
+
+def _mlt_of(interface: str, mlts: tuple[Mlt, ...]) -> Mlt | None:
+    """'MLT-403' (the doc-derived form) by id, else by name as the VLAN FDB prints it."""
+    found = re.fullmatch(r"mlt-?(\d+)", interface.strip().lower())
+    if found:
+        return next((m for m in mlts if m.mlt_id == int(found[1])), None)
+    return next((m for m in mlts if m.name == interface), None)
 
 
 def _neighbor(device: str, lldp: LldpNeighbor) -> Neighbor:
