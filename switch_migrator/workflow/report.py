@@ -186,7 +186,7 @@ def build_report(audits: list[SwitchAudit], fabric: FabricState, cfg: Config,
         report.sections["sheets"] = sheets
 
     if opts.health:
-        report.health = health.check(audits, report.comparisons, cfg)
+        report.health = health.check(audits, report.comparisons)
         report.sections["health"] = [build_health_summary(report.health),
                                      build_health(report.health)]
 

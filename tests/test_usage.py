@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from captures import capture_set
 from switch_migrator import usage as U
 from switch_migrator.models import MltState, Platform, PortState, SwitchAudit
 
@@ -171,7 +172,7 @@ def test_release_and_model_from_a_voss_sys_info():
     """Which release printed the tables is part of a report's evidence: 9.x
     prints columns 8.x does not, so a six-month-old report has to be able to
     say which one it describes."""
-    text = (FIXTURES / "voss_94" / "show_sys_info.txt").read_text()
+    text = (capture_set("voss_94") / "show_sys_info.txt").read_text()
     assert U.parse_release_and_model(text) == ("9.4.0.0", "5520-24T-FabricEngine")
     assert U.parse_uptime_days(text) == 0
 

@@ -585,22 +585,50 @@ def _apply_pins(atts: list[Attachment], pins: Pins, switches: dict[str, _Switch]
                     f"{link.old_switch} {link.old_port} is pinned to {new_switch} "
                     f"{new_port}, which is not on --new-switch - add it there, or "
                     f"configure that link by hand (no config file covers it)")
-            if switch is not None and number is not None:
-                if number in switch.used:
-                    move.flags.append(f"{new_switch} {new_port} is planned twice")
-                    plan.problems.append(f"{new_switch} {new_port} is planned twice")
-                if number > layout.access_ports:
-                    move.flags.append(f"{new_port} is an uplink port on this layout")
-                elif (link.cable and not layout.takes(number, link.cable)
-                      and not _copper_module(link)):
-                    wrong = (f"{CAGE_NAMES[link.cable]} link pinned on {new_switch} "
-                             f"{new_port}, an {CAGE_NAMES[layout.media[number]]} port")
-                    move.flags.append(wrong)
-                    plan.problems.append(f"{link.old_switch} {link.old_port}: {wrong}")
-                switch.used.add(number)
-                switch.fill.pinned += 1
+            else:
+                _check_pin(move, switch, number, layout, plan)
             plan.moves.append(move)
     return remaining
+
+
+def _check_pin(move: Move, switch: _Switch, number: int | None, layout: Layout,
+               plan: MigrationPlan) -> None:
+    """What is wrong with a pin onto a switch this run does plan, if anything.
+
+    A pin is a cell a human typed, so every shape of typo arrives here: a port
+    the model does not have ('1/0', '1/99'), or one on another slot than the
+    layout's ('2/5' on a one-box 5520). Such a port is kept as written - it may
+    be a deliberate placement on hardware this run was not told about - but it
+    is named, never swallowed, and it is not booked against the pair's free
+    ports, because nobody knows whether it exists.
+    """
+    link, new_switch, new_port = move.link, move.new_switch, move.new_port
+    if number is None or not 1 <= number <= layout.ports:
+        move.flags.append(f"{new_port} is not a port of this layout "
+                          f"({layout.port(1)}-{layout.port(layout.ports)}): kept, "
+                          f"but not counted as a planned port")
+        plan.problems.append(
+            f"{link.old_switch} {link.old_port} is pinned to {new_switch} {new_port}, "
+            f"which is not "
+            f"a port of the new model ({layout.port(1)}-{layout.port(layout.ports)}) "
+            f"- correct the NEW port cell, or place that link by hand")
+        return
+    if number in switch.used:
+        move.flags.append(f"{new_switch} {new_port} is planned twice")
+        plan.problems.append(f"{new_switch} {new_port} is planned twice")
+    switch.used.add(number)
+    if number > layout.access_ports:
+        # not booked as a planned port: it is not an access port, and
+        # subtracting it from the access budget reported one free port too few
+        move.flags.append(f"{new_port} is an uplink port on this layout")
+        return
+    if (link.cable and not layout.takes(number, link.cable)
+            and not _copper_module(link)):
+        wrong = (f"{CAGE_NAMES[link.cable]} link pinned on {new_switch} "
+                 f"{new_port}, an {CAGE_NAMES[layout.media[number]]} port")
+        move.flags.append(wrong)
+        plan.problems.append(f"{link.old_switch} {link.old_port}: {wrong}")
+    switch.fill.pinned += 1
 
 
 def _place_dual(att: Attachment, switches: dict[str, _Switch], order: list[str],

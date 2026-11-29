@@ -32,6 +32,7 @@ from switch_migrator import (
     standard,
     verify,
     version_check,
+    window,
 )
 from switch_migrator import manifest as manifest_mod
 from switch_migrator import profiles as profiles_mod
@@ -56,6 +57,7 @@ from switch_migrator.plan import pins_from_sheet, uids_from_sheet
 from switch_migrator.report import console as console_report
 from switch_migrator.report.migration import new_switch_names
 from switch_migrator.report.progress import make_progress
+from switch_migrator.workflow import recheck
 from switch_migrator.workflow.collect import (
     CollectContext,
     Collected,
@@ -94,6 +96,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
                "                 --from-snapshot FILE to plan without SSH)\n"
                "  verify SHEET   after the window: check every moved link\n"
                "                 (= --verify-migration SHEET)\n"
+               "and one that only looks at what they already wrote:\n"
+               "  status         which of those steps this output folder holds,\n"
+               "                 and what is left (= --status; reads no device)\n"
                "No arguments at all opens the interactive menu.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -256,6 +261,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "number stops falling (config mac_check: "
                              "interval / rounds / stable; default 120 s, 15 "
                              "rounds, 3)")
+    parser.add_argument("--verify-watch", action="store_true",
+                        help="with --verify-migration: verify again every "
+                             "interval until every moved link passes or the "
+                             "number not passing stops falling. A host that "
+                             "has not sent a frame since the cutover has no "
+                             "MAC on its new port yet, so the first "
+                             "verification always over-reports (config "
+                             "verify_watch: interval / rounds / stable; "
+                             "default 60 s, 10 rounds, 2). Ctrl-C ends the "
+                             "watch, not the run.")
     parser.add_argument("--sheet-name", metavar="NAME", default="",
                         help="worksheet to read from the .xlsx given to "
                              "--verify-migration / --generate-mlt (default: "
@@ -290,6 +305,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "inventory and the profiles come from, where the "
                              "reports go, and every place that was searched - "
                              "then exit. Reads nothing else.")
+    parser.add_argument("--status", action="store_true",
+                        help="print which steps of this migration window the "
+                             "output folder already holds - the snapshot, the "
+                             "sheets and configs, the preflight, the config "
+                             "check, the verification, the handover - how far "
+                             "the Done column got, and what is left to run. "
+                             "Reads files only: no device, no credentials.")
     parser.add_argument("--version", action="version", version=__version__)
     return parser
 
@@ -374,6 +396,15 @@ def _print_where(args: argparse.Namespace, console: Console) -> int:
     return 0
 
 
+def _print_status(output_dir: Path, console: Console) -> int:
+    """--status: which steps of this window the output folder holds, and what
+    is left. Reads no config and contacts nothing, so it answers 'where are we'
+    while something else is still running."""
+    console.print(f"[bold]switch-migrator {__version__}[/bold]")
+    window.render(window.read(output_dir), console)
+    return 0
+
+
 # --------------------------------------------------------------------------
 # checks before the run
 # --------------------------------------------------------------------------
@@ -437,6 +468,17 @@ def _check_mac_args(args: argparse.Namespace, from_snapshot: Path | None,
             f"migration-check cannot read - their MACs are left out of the "
             f"comparison: {', '.join(unreadable)}. Take VOSS baselines with "
             f"--mac-snapshot.")
+
+
+def _check_verify_args(args: argparse.Namespace) -> None:
+    """--verify-watch: wrong before any switch is read."""
+    if not args.verify_watch:
+        return
+    if not args.verify_migration:
+        raise ConfigError("--verify-watch goes with --verify-migration")
+    if args.from_snapshot:
+        raise ConfigError("--verify-watch reads the new switches again; it cannot "
+                          "run from a saved snapshot")
 
 
 def _check_plan_args(args: argparse.Namespace, cfg: Config) -> PlanSetup:
@@ -699,6 +741,7 @@ def _prepare(args: argparse.Namespace, console: Console) -> _Run:
     inputs = _after_inputs(args, targets, console)
     targets = inputs.targets
     _check_mac_args(args, from_snapshot, console)
+    _check_verify_args(args)
     if args.save_snapshot:          # an explicit file name, not the '' sentinel
         try:
             snapshot_mod.check_target(Path(args.save_snapshot))
@@ -853,6 +896,40 @@ def _print_findings(report: Report, console: Console) -> None:
         print_preflight(report.preflight, console)
 
 
+def _watch_verification(args: argparse.Namespace, run: _Run, collected: Collected,
+                        report: Report, console: Console
+                        ) -> tuple[list[SwitchAudit], Report]:
+    """--verify-watch: verify again every interval until it settles.
+
+    The round the reports, the exit code and the snapshot come from is the LAST
+    one - anything else would hand a change record the picture from before the
+    waiting. Rounds 2..N read only the new switches, with no raw capture and no
+    DvR round-trip: the fabric does not change while a cable is being plugged
+    in, and a round must not overwrite the run's own capture.
+    """
+    sheet = run.verify_sheet
+    if sheet is None or report.verify is None:
+        return collected.audits, report
+    rounds = replace(_collect_options(args), raw_dir=None, fabric=False)
+    settings = run.cfg.verify_watch
+
+    def read() -> list[SwitchAudit]:
+        with make_progress(console, len(run.targets), 0) as progress:
+            return collect(run.targets, run.creds, run.dvr_creds,
+                           CollectContext(run.cfg, rounds, progress)).audits
+
+    result = recheck.run(recheck.Round(1, report.verify, collected.audits),
+                         recheck.Watching(settings, read, sheet), console)
+    if len(result.rounds) == 1:
+        return collected.audits, report
+    audits = result.last.audits
+    final = build_report(audits, collected.fabric, run.cfg,
+                         _report_options(args, run.cfg, run), console)
+    if final.verify is not None:
+        _print_verification(final.verify, console)
+    return audits, final
+
+
 def _run(args: argparse.Namespace, run: _Run, console: Console) -> int:
     started = datetime.now()
     stamp = started.strftime("%Y%m%d-%H%M%S")
@@ -873,6 +950,8 @@ def _run(args: argparse.Namespace, run: _Run, console: Console) -> int:
                           console)
     console_report.render(report.tables, Console(), verbose=args.verbose)
     _print_findings(report, console)
+    if args.verify_watch:
+        audits, report = _watch_verification(args, run, collected, report, console)
 
     written: list[Path] = []
     mac_check_failed = False
@@ -980,6 +1059,7 @@ VERBS = {
     "collect": ["--save-snapshot", "--migration-sheets"],
     "plan": ["--plan"],
     "verify": ["--verify-migration"],      # takes the sheet as its argument
+    "status": ["--status"],
 }
 
 
@@ -1023,6 +1103,10 @@ def main(argv: list[str] | None = None) -> int:
     _resolve_paths(args)
     if args.where:
         return _print_where(args, console)
+    if args.status:
+        if args.output_dir is None:
+            args.output_dir = paths.output_root()
+        return _print_status(args.output_dir, console)
 
     # The profile can set output_dir, and the log file lives inside it - so it
     # has to be applied BEFORE logging is set up, or the reports go to the

@@ -24,7 +24,10 @@ The bundle is plain ASCII (a base64-encoded tar.gz) with a SHA-256 checksum, so 
 attachment is detected before anything is written. It never contains, overwrites or removes
 the site's own files (config.yaml, switches.yaml, inventories, profiles.yaml, output/,
 snapshots, .venv), so it is also the way to update. Only files under git are packed - as
-they are on disk, uncommitted edits included (they are listed) - and council/ stays home.
+they are on disk, uncommitted edits included (they are listed). council/ stays home, and
+of tests/fixtures/ only BUNDLED_CAPTURES: the test suite ships (running it is how an
+install is proved on a machine nobody can log into) but our archive of release shapes and
+lab captures does not, and the tests that read one of those sets skip and say so.
 
 Building needs git and both checkouts. Unpacking needs Python 3.8+ and nothing else.
 Then the bundle prints two pip steps, in the order they must run: the third-party packages
@@ -59,6 +62,7 @@ class Part:
     prefix: str          # where its files land inside the bundle; "" = the top level
     ship: str            # regex: which of its tracked files are shipped
     version_file: str    # holds its __version__
+    leaves_home: str     # what `ship` keeps out, for the one line that says so
 
 
 # --- what this bundle is (the only part that differs between the projects) ----------------
@@ -69,10 +73,21 @@ WORK = ROOT.parent                      # the sibling checkout of the one librar
 # one below ships it, its tests, its fixtures and its decision records like any other
 # tracked file - commit a new one before building.
 _LIBRARY = r"^(pyproject\.toml|README\.md|LICENSE|src/)"
+# The capture sets the suite is shipped with. `tests/` goes in - the suite run from the
+# unpacked copy is how an install is proved on a machine we cannot see - but of
+# `tests/fixtures/` only these: the rest is our archive of release shapes and lab runs,
+# evidence we need and the site does not (and captures do not leave the building twice).
+# `tests/captures.py` skips on exactly this list, so the shipped suite PASSES, saying
+# which sets stayed home; test_make_bundle.py pins the two lists against each other.
+BUNDLED_CAPTURES = ("ers", "voss")
+_KEPT = "|".join(BUNDLED_CAPTURES)
+_MIGRATOR = rf"^(?!council/)(?!tests/fixtures/(?!(?:{_KEPT})/))"
 PARTS = (
-    Part("switch-migrator", ROOT, "", r"^(?!council/)", "switch_migrator/__init__.py"),
+    Part("switch-migrator", ROOT, "", _MIGRATOR, "switch_migrator/__init__.py",
+         f"council/, and every capture set but {', '.join(n + '/' for n in BUNDLED_CAPTURES)}"),
     Part("fabric-weft", WORK / "fabric-engine-parser", "vendor/fabric-weft/",
-         _LIBRARY, "src/fabric_weft/__init__.py"),
+         _LIBRARY, "src/fabric_weft/__init__.py",
+         "everything but pyproject.toml, README.md, LICENSE and src/"),
 )
 # the site's own files: never packed, never overwritten, never removed by an update
 SITE_FILES = (
@@ -130,13 +145,19 @@ def part_files(part: Part) -> list[str]:
     for name in _git(part.root, "ls-files", "--modified"):
         print(f"  packed with UNCOMMITTED changes ({part.label}): {name}")
     names = []
+    left_home = 0
     for name in _git(part.root, "ls-files", "--cached"):
-        if not ship.search(name) or not (part.root / name).is_file():
+        if not (part.root / name).is_file():
+            continue
+        if not ship.search(name):
+            left_home += 1
             continue
         if site.search(name):
             print(f"  not included ({part.label}, a site file even though tracked): {name}")
             continue
         names.append(name)
+    if left_home:
+        print(f"  not included ({part.label}, {part.leaves_home}): {left_home} files")
     return sorted(names)
 
 

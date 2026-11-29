@@ -594,3 +594,36 @@ def test_without_modules_the_pack_list_says_so():
 def test_port_ids_are_written_as_ranges():
     assert id_ranges(["P0003", "P0001", "P0002", "P0007", "P0009", "P0010"]) == \
         "P0001-P0003, P0007, P0009-P0010"
+
+
+def test_a_pin_to_a_port_the_model_does_not_have_is_named_not_a_crash():
+    """The NEW port cell is typed by hand, so '1/0' and '1/99' arrive here. On a
+    mixed-media layout '1/0' used to raise KeyError and lose the whole plan; on
+    a plain one it was booked as a planned port that does not exist."""
+    audit = _voss(_port("1/1", neighbor="srv", media="10GbSR"))
+    for layout in (LAYOUT, MIXED):
+        for bad in ("1/0", "1/99", "2/5"):
+            plan = _plan([audit], layout=layout, pins={("sw", "1/1"): ("leaf-a", bad, None, "")})
+            move = plan.move_for("sw", "1/1")
+            assert move is not None
+            assert move.new_port == bad                  # kept as written
+            assert any("not a port of the new model" in p for p in plan.problems), (layout, bad)
+            assert "not a port of this layout" in move.note
+            # not booked against the pair: nobody knows whether that port exists
+            assert [f.pinned for f in plan.fill] == [0, 0]
+
+
+def test_a_pin_onto_an_uplink_port_is_not_booked_as_an_access_port():
+    """The last N ports are the fabric uplinks. A pin onto one is flagged, and
+    it must not be subtracted from the access-port budget: Free was one low."""
+    audit = _voss(_port("1/1", neighbor="srv"))
+    plan = _plan([audit], pins={("sw", "1/1"): ("leaf-a", "1/26", None, "")})
+    leaf_a = next(f for f in plan.fill if f.name == "leaf-a")
+    assert "uplink port" in plan.move_for("sw", "1/1").note
+    assert leaf_a.pinned == 0
+    assert leaf_a.free == ACCESS_PORTS
+    # the port is still taken: a second pin onto it is caught
+    again = _plan([audit, _voss(_port("1/1", neighbor="srv2"), name="sw2")],
+                  pins={("sw", "1/1"): ("leaf-a", "1/26", None, ""),
+                        ("sw2", "1/1"): ("leaf-a", "1/26", None, "")})
+    assert any("planned twice" in p for p in again.problems)

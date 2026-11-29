@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from captures import needs
 from mac_check_samples import BOSS_MAC_SAMPLE, FE_LAB2, FE_LAB6
 from migration_check.capture import (
     Target,
@@ -65,6 +66,7 @@ def test_a_snapshot_is_never_overwritten(tmp_path: Path) -> None:
         SnapshotWriter(tmp_path / "pre")
 
 
+@needs("mac-check")
 def test_a_foreign_folder_needs_platform_only_when_files_do_not_tell(tmp_path: Path) -> None:
     (tmp_path / "sw").mkdir()
     (tmp_path / "sw" / "show_sys_info.txt").write_text("")
@@ -74,11 +76,13 @@ def test_a_foreign_folder_needs_platform_only_when_files_do_not_tell(tmp_path: P
     assert read_snapshot(FE_LAB2, Platform.BOSS).devices[0].platform is Platform.FABRIC_ENGINE
 
 
+@needs("mac-check")
 def test_diff_of_a_snapshot_with_itself_is_clean(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["diff", "--before", str(FE_LAB2), "--after", str(FE_LAB2)]) == 0
     assert "all 5 edge MACs seen after the change" in capsys.readouterr().out
 
 
+@needs("mac-check")
 def test_diff_lab2_to_lab6_real_rebuild(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     # After the lab6 rebuild the end devices had not sent traffic yet: every edge MAC
     # of lab2 is missing. Real captures, and the ageing blind spot in action.
@@ -96,6 +100,7 @@ def test_diff_lab2_to_lab6_real_rebuild(tmp_path: Path, capsys: pytest.CaptureFi
     assert result["summary"]["clean"] is False
 
 
+@needs("mac-check")
 def test_bad_options_exit_2(capsys: pytest.CaptureFixture[str]) -> None:
     code = main(["diff", "--before", str(FE_LAB2), "--after", str(FE_LAB2), "--vlan-map", "10:20"])
     assert code == 2

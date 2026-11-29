@@ -117,6 +117,21 @@ class MacCheckSettings:
     stable_rounds: int = 3
 
 
+@dataclass
+class VerifyWatchSettings:
+    """How --verify-watch re-reads the new switches (`verify_watch:`).
+
+    The first verification after a cutover always over-reports: a host that has
+    not sent a frame yet has no MAC on its new port, and LLDP needs a cycle, so
+    verify.py reports those as warns that turn into passes on their own. The
+    pacing is its own, not the MAC check's: a link and its neighbour come back
+    in under a minute, while a MAC table ages out over five.
+    """
+    interval_seconds: float = 60.0
+    max_rounds: int = 10
+    stable_rounds: int = 2
+
+
 # closing lines of every new flex-UNI access port: the production access port's set
 DEFAULT_PORT_LINES = ("slpp-guard enable timeout 0", "spanning-tree mstp edge-port true")
 
@@ -184,6 +199,9 @@ class Config:
         default_factory=ConsoleServerSettings)
     # --mac-watch pacing (the MAC check by migration-check)
     mac_check: MacCheckSettings = field(default_factory=MacCheckSettings)
+    # --verify-watch pacing (re-verifying the moved links)
+    verify_watch: VerifyWatchSettings = field(
+        default_factory=VerifyWatchSettings)
     # the new switches a --plan fills
     plan: PlanSettings = field(default_factory=PlanSettings)
     # Management switches (globs on the switch name). The company standard
@@ -239,6 +257,7 @@ def load_config(path: Path, require_fabric: bool = True) -> Config:
         command_overrides=_command_overrides(data, path),
         console_server=_console_server(data, path),
         mac_check=_mac_check(data, path),
+        verify_watch=_verify_watch(data, path),
         plan=_plan(data, path),
         management_switches=_patterns(data, "management_switches", path),
         source=path,
@@ -412,6 +431,24 @@ def _mac_check(data: dict[str, Any], path: Path) -> MacCheckSettings:
     if (settings.interval_seconds < 0 or settings.max_rounds < 1
             or settings.stable_rounds < 1):
         raise ConfigError(f"{path}: mac_check needs interval >= 0, rounds >= 1 "
+                          f"and stable >= 1")
+    return settings
+
+
+def _verify_watch(data: dict[str, Any], path: Path) -> VerifyWatchSettings:
+    raw = _section(data, "verify_watch", path, "'interval', 'rounds' and/or 'stable'")
+    try:
+        settings = VerifyWatchSettings(
+            interval_seconds=float(raw.get("interval", 60)),
+            max_rounds=int(raw.get("rounds", 10)),
+            stable_rounds=int(raw.get("stable", 2)),
+        )
+    except (TypeError, ValueError):
+        raise ConfigError(f"{path}: verify_watch interval/rounds/stable must be "
+                          f"numbers") from None
+    if (settings.interval_seconds < 0 or settings.max_rounds < 1
+            or settings.stable_rounds < 1):
+        raise ConfigError(f"{path}: verify_watch needs interval >= 0, rounds >= 1 "
                           f"and stable >= 1")
     return settings
 

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from captures import capture_set
 from switch_migrator import cli
 from switch_migrator.anonymize import Anonymizer, anonymize_tree
 from switch_migrator.collectors.switch import Reads, collect_switch
@@ -23,8 +24,10 @@ def _cfg() -> Config:
 
 
 def _raw(tmp_path: Path, fixture: str, device: str) -> Path:
+    head, _, inner = fixture.partition("/")      # e.g. "voss_prod/gx-11-s72-p1"
+    source = capture_set(head)
     raw = tmp_path / "raw"
-    shutil.copytree(FIXTURES / fixture, raw / device)
+    shutil.copytree(source / inner if inner else source, raw / device)
     return raw
 
 
@@ -68,6 +71,19 @@ def test_the_same_name_maps_the_same_everywhere(tmp_path: Path) -> None:
     assert full.startswith(anon.text("dc1-servers-prod"))
     assert len(full) == len("dc1-servers-production-backend")
     assert anon.text("vist-peer").startswith("vist-")
+
+
+def test_a_letter_outside_ascii_is_replaced_too() -> None:
+    """An 'ü' left standing is a distinguishing mark of the real name, which is
+    the one thing this is for. One character for one, so the widths hold."""
+    anon = Anonymizer(KEY)
+    for name in ("Buero-Switch-Koeln", "B\u00fcro-Switch-K\u00f6ln", "srv-m\u00fcnchen-01"):
+        out = anon.text(name)
+        assert len(out) == len(name)
+        assert out.isascii()
+        assert out != name
+    # the name only has to survive as a name: same shape, same separators
+    assert anon.text("srv-m\u00fcnchen-01").count("-") == 2
 
 
 def test_a_mac_keeps_its_vendor_and_an_address_its_subnet() -> None:

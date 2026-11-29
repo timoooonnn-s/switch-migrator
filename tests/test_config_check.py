@@ -4,6 +4,7 @@
 import shutil
 from pathlib import Path
 
+from captures import capture_set
 from switch_migrator import cli
 from switch_migrator import config_check as C
 
@@ -115,7 +116,7 @@ def test_a_real_paste_is_checked_line_for_line() -> None:
     running-config afterwards: MISSING is exactly the seven lines the paste log
     shows refused - and nothing the switch simply does not print (the admin-down
     port's `shutdown`) is reported."""
-    lab = FIXTURES / "voss_94_lab3"
+    lab = capture_set("voss_94_lab3")
     result = C.check("lab-a", (lab / "paste_test_lab_a_v1.cfg").read_text(),
                      (lab / "after_paste_show_running_config.txt").read_text())
     assert sorted((f.context, f.statement) for f in result.missing) == [

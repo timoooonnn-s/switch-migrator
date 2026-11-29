@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
+from captures import capture_set
 from switch_migrator.collectors.switch import Reads, collect_switch
 from switch_migrator.config import Config, SshSettings, SwitchTarget
 from switch_migrator.connection import OfflineRunner
@@ -194,7 +195,7 @@ def test_commands_reference_new_switch_and_expected_macs():
 
 def test_collector_attributes_macs_and_lacp_from_real_capture(tmp_path):
     dev = tmp_path / "gx-11-s72-p1"
-    shutil.copytree(FIXTURES / "voss_prod" / "gx-11-s72-p1-priv", dev)
+    shutil.copytree(capture_set("voss_prod") / "gx-11-s72-p1-priv", dev)
     (dev / "show_interfaces_gigabitethernet_fdb_entry.txt").write_text(VOSS_MACS)
 
     cfg = Config(dvr_controllers=[], core_switch_patterns=["gx-11-s74-*"],
@@ -218,7 +219,7 @@ def test_macs_not_collected_unless_requested(tmp_path):
     # a plain audit must not send 'show mac-address-table' (it can be a large
     # output on a busy switch) - the MLT/VLAN/LACP derivations still happen
     dev = tmp_path / "gx-11-s72-p1"
-    shutil.copytree(FIXTURES / "voss_prod" / "gx-11-s72-p1-priv", dev)
+    shutil.copytree(capture_set("voss_prod") / "gx-11-s72-p1-priv", dev)
     (dev / "show_interfaces_gigabitethernet_fdb_entry.txt").write_text(VOSS_MACS)
 
     cfg = Config(dvr_controllers=[], core_switch_patterns=[], isid_offsets=[],
@@ -237,7 +238,7 @@ def test_fdb_per_port_fallback_when_bare_form_rejected(tmp_path):
     # some releases insist on a port argument. The bare command then fails and
     # the collector must fall back to asking each UP port individually.
     dev = tmp_path / "sw"
-    shutil.copytree(FIXTURES / "voss_prod" / "gx-11-s72-p1-priv", dev)
+    shutil.copytree(capture_set("voss_prod") / "gx-11-s72-p1-priv", dev)
     invalid = "                     ^\n% Invalid input detected at '^' marker.\n"
     (dev / "show_interfaces_gigabitethernet_fdb_entry.txt").write_text(invalid)
     # per-port captures for two of the up ports (1/7 and 1/10)
@@ -271,7 +272,7 @@ def test_mlt_vlans_parsed_from_show_mlt_incl_continuation(fixture):
 
 def test_cabling_sheet_carries_mlt_and_port_vlans(tmp_path):
     dev = tmp_path / "sw"
-    shutil.copytree(FIXTURES / "voss_prod" / "gx-11-s72-p1-priv", dev)
+    shutil.copytree(capture_set("voss_prod") / "gx-11-s72-p1-priv", dev)
     (dev / "show_interfaces_gigabitethernet_fdb_entry.txt").write_text(VOSS_MACS)
     cfg = Config(dvr_controllers=[], core_switch_patterns=[], isid_offsets=[],
                  isid_explicit={}, excluded_vlans=set(), ssh=SshSettings())
@@ -298,7 +299,7 @@ def test_real_optics_columns_drop_the_ddm_flag():
     # the TRUE/FALSE DDM flag must not end up in the transceiver text
     tmp = Path(tempfile.mkdtemp())
     dev = tmp / "sw"
-    shutil.copytree(FIXTURES / "voss_prod" / "gx-11-s72-p1-priv", dev)
+    shutil.copytree(capture_set("voss_prod") / "gx-11-s72-p1-priv", dev)
     (dev / "show_pluggable_optical_modules_basic.txt").write_text(
         "PORT                  DDM\n"
         "NUM    TYPE           SUPPORTED          VENDOR NAME        PART NUMBER\n"
@@ -317,7 +318,7 @@ def test_fdb_mlt_name_fans_out_to_member_ports(tmp_path):
     # real VOSS fdb prints the MLT's NAME in the INTERFACE column; it must be
     # resolved against the known MLTs, not filed under a bogus port
     dev = tmp_path / "sw"
-    shutil.copytree(FIXTURES / "voss_prod" / "gx-11-s72-p1-priv", dev)
+    shutil.copytree(capture_set("voss_prod") / "gx-11-s72-p1-priv", dev)
     (dev / "show_interfaces_gigabitethernet_fdb_entry.txt").write_text(VOSS_MACS)
     cfg = Config(dvr_controllers=[], core_switch_patterns=[], isid_offsets=[],
                  isid_explicit={}, excluded_vlans=set(), ssh=SshSettings())

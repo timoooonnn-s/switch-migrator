@@ -23,7 +23,9 @@ change board.
 | | `--health-check` | h | Is anything already broken that this would make worse? |
 | After the paste | `--check-config` | k | Did every line of the pasted config take? |
 | After the re-patch | `--verify-migration SHEET` | v | Did every link come back where it should? |
+| | `--verify-migration SHEET --verify-watch` | v | …and again every minute until it settles, without retyping it |
 | Handover | `--handover` | b | One folder, with an index, for a reviewer or the change record |
+| At any point | `switch-migrator status` | w | Which of these has already run here, and what is left? |
 
 **[docs/MIGRATION-NIGHT.md](docs/MIGRATION-NIGHT.md)** walks through one window
 in that order, with what to do when a step says no. Each step has its own
@@ -38,6 +40,7 @@ flags that do them (every flag still works on its own):
 | `switch-migrator collect …` | `--migration-sheets --save-snapshot …` |
 | `switch-migrator plan …` | `--plan …` |
 | `switch-migrator verify SHEET …` | `--verify-migration SHEET …` |
+| `switch-migrator status` | `--status` |
 
 On start the tool also says when this checkout is behind its upstream branch
 (as of the last `git fetch`; it never fetches itself), so a stale copy on a
@@ -161,10 +164,20 @@ needs no network at all. On an update the steps are printed again only when
   before anything is written.
 * **What goes in:** every file git tracks, as it is on disk (uncommitted edits
   are listed while building; untracked files are listed and left out), minus
-  `council/`; of the two libraries only `pyproject.toml`, `README.md`, `LICENSE`
-  and `src/`. `migration_check/`, its tests, its fixtures and its decision
-  records are switch-migrator's own files and go in with the rest. Commit first
-  to ship a new file.
+  `council/`; of fabric-weft only `pyproject.toml`, `README.md`, `LICENSE` and
+  `src/`. `migration_check/` and its decision records are switch-migrator's own
+  files and go in with the rest. Commit first to ship a new file.
+* **What stays home: the capture archive.** `tests/` ships — running the suite
+  in the unpacked copy is how an install is proved on a machine nobody can log
+  into — but of `tests/fixtures/` only the base sets `ers/` and `voss/`
+  (`BUNDLED_CAPTURES` in `tools/make-bundle.py`). The other sets are release
+  shapes and lab rounds: evidence this parser package is built on, and dead
+  weight for the site that gets the tool by mail — captures also should not
+  leave the building twice. The tests that read one of them **skip and say
+  which set is missing** (`tests/captures.py`), so the shipped suite passes:
+  586 of 698 tests run from an unpacked bundle, the other 112 report what they
+  could not prove. `tests/test_make_bundle.py` pins all three facts, the
+  unpacked run included.
 * **One name, one content.** The name carries both `__version__`s, each of
   which must match its `pyproject.toml`. Building the same contents again is a
   no-op; different contents under an existing name are refused until you bump
@@ -1003,6 +1016,27 @@ since the cutover has no entry anywhere, so *"no MAC yet"* is a **warn with
 that explanation**, never a failure — re-run a few minutes later and most warns
 turn into passes on their own. A `FAIL` sets exit code 1.
 
+**`--verify-watch` does the re-running.** It verifies the same sheet again
+every interval, reading only the new switches, and stops as soon as waiting
+longer is not the answer:
+
+* **every moved link passed** — the window is done;
+* **the number not passing stopped falling** for `stable` rounds — a `FAIL`
+  does not heal by itself, so a round of nothing but failures lands here and
+  leaves you the list to act on;
+* **the round limit** was reached.
+
+Rounds 2..N send no `--save-raw` capture and read no DvR controller (the fabric
+does not change while a cable is being plugged in), and the **last** round is
+what the reports, the snapshot and the exit code come from — anything else
+would hand a change record the picture from before the waiting. Ctrl-C ends the
+watch, not the run. Paced by `verify_watch:` in the config (default 60 s, 10
+rounds, 2 stable); the menu's `v` offers it whenever something is still not
+passing. With `--mac-watch` as well, the two loops run one after the other and
+the MAC check's *after* snapshot stays the one taken on the first read.
+`--manifest` records the commands of the first read only — a later round sends
+the same `show` commands again, to the same switches.
+
 The summary sheet also lists **ports that are up on a new switch but appear in
 no sheet row** — the other direction: a link somebody patched without writing
 it down.
@@ -1115,6 +1149,43 @@ restricts it to one site.
 Three things that have nothing to do with switches and everything to do with
 running this on a real network: keeping the collected state, proving what the
 tool sends, and recording what a run did.
+
+### Where are we? (`status` / `--status`)
+
+A window runs over hours or days, step by step, often with a different person
+awake for each one. `switch-migrator status` answers the question a prompt
+cannot: **which steps have already run in this output folder, and what is
+left.**
+
+```bash
+switch-migrator status                 # menu: w
+switch-migrator status -o output/dc3
+```
+
+```
+  collect    2026-11-28 19:04  snapshot of the old switches (2 switch(es): gx-11, gx-12)
+  plan       2026-11-28 19:12  cabling sheet (96 row(s), 71 planned, 48 ticked Done)
+             2026-11-28 19:12  generated config per new switch (2: leaf-a, leaf-b)
+  preflight  2026-11-28 22:40  'Preflight' in the workbook
+  paste      2026-11-29 01:15  'Config Check' in the workbook
+  window     -
+  verify     -
+  handover   -
+```
+
+Everything there is read from what the tool itself wrote, not guessed from file
+names: a snapshot carries its own meta, a workbook carries the hidden stamp
+sheet and, in its **tab names**, exactly which sections that run produced (a
+run with a Preflight tab preflighted), and the Cabling tab's **Done** column is
+how far the re-patching actually got. A `--csv --no-excel` export reads the
+same way. Somebody's own spreadsheet in the folder has no stamp sheet and is
+left alone.
+
+It sends no command, needs no credentials and reads no config, so it is safe to
+run while something else is in flight — which is when it gets asked. It reports
+what it finds and never what it concludes about work done elsewhere: a step
+somebody did by hand, or whose output went to another folder, leaves nothing
+here, and the summary says so instead of calling the step outstanding.
 
 ### Snapshots (`--save-snapshot` / `--from-snapshot`)
 
@@ -1461,7 +1532,11 @@ All three must pass before a change goes in:
 
 The test suite runs entirely offline against captured CLI fixtures in
 `tests/fixtures/` — including a full end-to-end pipeline test through
-collectors, comparison and report writers.
+collectors, comparison and report writers. A test reads a set other than
+`ers/` or `voss/` through `captures.capture_set()` (or carries
+`captures.needs()`), which turns a set this copy does not have into a skip with
+the reason: a bundle ships the base sets only, and the shipped suite has to
+pass. In a checkout nothing skips.
 
 Fixtures come in two kinds, and every folder's README says which:
 
@@ -1488,6 +1563,7 @@ switch_migrator/        # the migrator; `switch-migrator` on the command line
 │   ├── collect.py      # runners, per-switch collection, fabric, dry run
 │   ├── report.py       # compare, sheets, plan, health, verification -> tables
 │   ├── outputs.py      # workbook, CSV, configs, commands
+│   ├── recheck.py      # verify again until it settles (--verify-watch)
 │   └── macs.py         # the MAC check steps (migration_check)
 ├── menu.py             # interactive toolkit menu (session: collect once, reuse)
 ├── config.py           # YAML config/inventory loading, credential resolution
@@ -1510,6 +1586,7 @@ switch_migrator/        # the migrator; `switch-migrator` on the command line
 ├── snapshot.py         # save/load the whole collected state as JSON
 ├── manifest.py         # per-run audit trail: commands, outcomes, files
 ├── handover.py         # one folder + index.html to hand the run over
+├── window.py           # what this output folder already holds (status)
 ├── collectors/
 │   ├── switch.py       # legacy switch collection (VOSS + ERS)
 │   └── dvr.py          # DvR fabric-state collection + merge

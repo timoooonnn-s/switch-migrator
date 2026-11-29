@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from captures import capture_set
 from switch_migrator.collectors import switch as switch_mod
 from switch_migrator.collectors.dvr import collect_dvr
 from switch_migrator.collectors.switch import Reads, collect_switch
@@ -289,7 +290,7 @@ def test_ers_modules_come_from_gbic_info(tmp_path, cfg):
     only once the output could be read at all."""
     d = tmp_path / "ers1"
     shutil.copytree(FIXTURES / "ers", d)
-    shutil.copy(FIXTURES / "ers_doc_gbic" / "show_interfaces_gbic_info.txt", d)
+    shutil.copy(capture_set("ers_doc_gbic") / "show_interfaces_gbic_info.txt", d)
     audit = collect_switch(SwitchTarget("ers1", "ers1", Platform.ERS),
                            OfflineRunner("ers1", tmp_path), cfg, Reads(macs=True))
     ports = {p.port: p for p in audit.ports}
