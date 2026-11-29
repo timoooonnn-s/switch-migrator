@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from captures import capture_set
 from switch_migrator import paths
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -30,5 +31,5 @@ def tool_home(tmp_path_factory):
 @pytest.fixture
 def fixture():
     def _load(platform: str, name: str) -> str:
-        return (FIXTURES / platform / name).read_text()
+        return (capture_set(platform) / name).read_text()
     return _load

@@ -6,6 +6,7 @@ parsers had answered from 8.x behaviour or from documentation."""
 import shutil
 from pathlib import Path
 
+from captures import capture_set, needs
 from switch_migrator import cabling_sheet, config_check, preflight, verify
 from switch_migrator.collectors.switch import Reads, collect_switch, full_vlan_name
 from switch_migrator.config import Config, SshSettings, SwitchTarget
@@ -15,6 +16,7 @@ from switch_migrator.parsers import voss_parsers
 from switch_migrator.workflow.report import ReportOptions, build_report
 
 LAB = Path(__file__).parent / "fixtures" / "voss_94_lab3"
+pytestmark = needs("voss_94_lab3")
 
 
 def _read(name: str) -> str:
@@ -192,15 +194,12 @@ def test_every_port_of_a_fresh_node_starts_in_auto_sense() -> None:
 
 # --- the I-SID FDB (flex-UNI MACs) --------------------------------------------
 
-DOC = Path(__file__).parent / "fixtures" / "voss_94_doc"
-
-
 def test_the_isid_fdb_keeps_only_macs_learned_on_this_switchs_ports() -> None:
     """LOCAL rows on a port or an MLT; NON-LOCAL (learned over the fabric),
     IST_PEER (the vIST peer's leg) and the switch's own 'self' MACs are not
     on a port of this switch."""
     table = voss_parsers.parse_isid_mac_table(
-        (DOC / "show_i_sid_mac_address_entry.txt").read_text())
+        (capture_set("voss_94_doc") / "show_i_sid_mac_address_entry.txt").read_text())
     assert table == {"1/2": [("00:50:79:66:68:01", None)],
                      "mlt:403": [("00:50:79:66:68:03", None)]}
     assert voss_parsers.parse_isid_mac_table(_read("show_i_sid_mac_address_entry.txt")) == {}
@@ -211,8 +210,8 @@ def test_a_flex_uni_mac_reaches_the_port_and_passes_verification(tmp_path: Path)
     in the VLAN FDB. Read from the I-SID FDB, the server's MAC is on its new
     port and the link verifies - without it, every row was 'no MAC yet'."""
     raw = tmp_path / "raw"
-    shutil.copytree(Path(__file__).parent / "fixtures" / "voss_94", raw / "leaf-a")
-    shutil.copy(DOC / "show_i_sid_mac_address_entry.txt",
+    shutil.copytree(capture_set("voss_94"), raw / "leaf-a")
+    shutil.copy(capture_set("voss_94_doc") / "show_i_sid_mac_address_entry.txt",
                 raw / "leaf-a" / "show_i_sid_mac_address_entry.txt")
     cfg = Config(dvr_controllers=[], core_switch_patterns=[], isid_offsets=[],
                  isid_explicit={}, excluded_vlans=set(), ssh=SshSettings())
@@ -234,7 +233,7 @@ def test_mlt_services_come_from_show_i_sid() -> None:
     the per-port table does not list them at all."""
     endpoints = voss_parsers.parse_isid_mlt_endpoints(_read("after_paste_show_i_sid.txt"))
     assert endpoints == {401: {2502200}, 402: {2502200}}
-    eight = (Path(__file__).parent / "fixtures" / "voss" / "show_i_sid.txt").read_text()
+    eight = (capture_set("voss") / "show_i_sid.txt").read_text()
     assert voss_parsers.parse_isid_mlt_endpoints(eight) == {2: {10100, 10200}}
 
 
@@ -243,7 +242,7 @@ def test_an_mlt_member_port_verifies_by_its_mlts_isid(tmp_path: Path) -> None:
     services are the MLT's. Read from `show i-sid`, they count - and survive
     the report step that rebuilds I-SIDs from bindings."""
     raw = tmp_path / "raw"
-    shutil.copytree(Path(__file__).parent / "fixtures" / "voss_94", raw / "leaf-a")
+    shutil.copytree(capture_set("voss_94"), raw / "leaf-a")
     shutil.copy(LAB / "after_paste_show_i_sid.txt", raw / "leaf-a" / "show_i_sid.txt")
     (raw / "leaf-a" / "show_mlt.txt").write_text(
         (raw / "leaf-a" / "show_mlt.txt").read_text().replace(

@@ -27,7 +27,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from switch_migrator import usage
-from switch_migrator.config import Config
 from switch_migrator.models import CompStatus, SwitchAudit, VlanComparison
 
 # how many items a finding names before it says '(+N more)'
@@ -249,8 +248,7 @@ _CHECKS = (_check_data_completeness, _check_ist, _check_mlts, _check_uplinks,
 
 
 def check(audits: list[SwitchAudit],
-          comparisons: dict[str, list[VlanComparison]] | None = None,
-          cfg: Config | None = None) -> HealthReport:
+          comparisons: dict[str, list[VlanComparison]] | None = None) -> HealthReport:
     """Run every check against already-collected state. Sends no commands."""
     comparisons = comparisons or {}
     report = HealthReport()

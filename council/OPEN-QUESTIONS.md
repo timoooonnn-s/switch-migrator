@@ -127,11 +127,17 @@ mirror. A mirror could serve `fabric-weft` and close D13's dependency-confusion
 gap - one name rather than three since D14 merged migration-check in, and
 switch-migrator itself is installed from the checkout either way.
 
-**R19 (was Q15). The paper.** Printed or tablet, who fills it in, English or
-German on the sheet?
+**R19 (was Q15). The paper.** *Answered 2026-11-29:* **English** on the Cabling
+tab. No second language, and no language setting - D21/D22's ten columns and
+their pre-filled notes stay as they are.
 
 **R20 (was Q9). How many real migrations has the tool carried**, and which
-outputs were used on the night? Decides what gets frozen.
+outputs were used on the night? *Answered 2026-11-29:* **one, as a test and not
+the main focus of that window**, and not used since - because of small things
+the user was not happy with, which are mostly fixed. Real migrations are coming
+up and will be run against it. *Consequence:* nothing is frozen on the strength
+of field use yet (D8's freeze stands on scope, not on evidence), and the bar
+for the next weeks is the next window rather than a backlog (D25).
 
 ---
 

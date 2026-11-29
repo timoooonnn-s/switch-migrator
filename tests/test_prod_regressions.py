@@ -16,6 +16,7 @@ The bugs these guard against:
 import shutil
 from pathlib import Path
 
+from captures import needs
 from switch_migrator.collectors.switch import collect_switch
 from switch_migrator.compare import compare_switch
 from switch_migrator.config import Config, SshSettings, SwitchTarget
@@ -24,6 +25,7 @@ from switch_migrator.models import CompStatus, FabricState, Platform
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PROD = FIXTURES / "voss_prod"
+pytestmark = needs("voss_prod")
 DEVICE = "gx-11-s72-p1"
 
 

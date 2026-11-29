@@ -3,6 +3,7 @@
 
 from pathlib import Path
 
+from captures import needs
 from switch_migrator.collectors.switch import (
     LACP_KEY_MLT_BASE,
     SLT_MLT_BASE,
@@ -15,6 +16,7 @@ from switch_migrator.models import Platform, SwitchAudit
 from switch_migrator.plan import DUAL, SINGLE, Layout, attachments, make_plan
 
 PAIR = Path(__file__).parent / "fixtures" / "ers_doc_pair"
+pytestmark = needs("ers_doc_pair")
 HOSTS = {"ers-a": "10.1.2.1", "ers-b": "10.1.2.2"}
 
 

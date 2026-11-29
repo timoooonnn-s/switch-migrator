@@ -11,6 +11,7 @@ box already parses correctly.
 
 from pathlib import Path
 
+from captures import capture_set
 from switch_migrator.parsers import common, ers_parsers, voss_parsers
 from switch_migrator.parsers.common import expand_port_list
 
@@ -57,7 +58,7 @@ def test_flat_and_same_parent_ranges_are_unaffected():
 def test_voss_9x_vlan_members_with_channelized_and_wrapped_lists():
     """Both 9.x shapes at once: a wrapped PORT MEMBER list whose continuation
     also carries a channelized range."""
-    out = (FIXTURES / "voss_9x" / "show_vlan_members.txt").read_text()
+    out = (capture_set("voss_9x") / "show_vlan_members.txt").read_text()
     members = voss_parsers.parse_vlan_members(out)
 
     # VLAN 100 is a plain channelized range
@@ -79,7 +80,7 @@ def test_voss_9x_vlan_members_with_channelized_and_wrapped_lists():
 def test_an_unknown_vlan_type_does_not_drop_the_vlan():
     """The type keyword anchored the name column, so a release adding a type
     made the whole VLAN vanish from the report - silently."""
-    out = (FIXTURES / "ers_boss8x" / "show_vlan.txt").read_text()
+    out = (capture_set("ers_boss8x") / "show_vlan.txt").read_text()
     vlans = {v.vlan_id: v for v in ers_parsers.parse_vlans(out)}
 
     assert set(vlans) == {1, 100, 735}
@@ -132,11 +133,8 @@ def test_an_open_range_on_its_own_reads_as_its_start():
 # is written to avoid.
 # --------------------------------------------------------------------------- #
 
-VOSS_94 = FIXTURES / "voss_94"
-
-
 def _capture(name: str) -> str:
-    return (VOSS_94 / name).read_text()
+    return (capture_set("voss_94") / name).read_text()
 
 
 def test_9x_vlan_isid_keeps_the_vlan_name_out_of_the_isid_name():

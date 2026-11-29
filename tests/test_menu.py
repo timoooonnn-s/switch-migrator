@@ -10,6 +10,7 @@ import pytest
 from rich.console import Console
 
 import switch_migrator.menu as menu_mod
+from captures import capture_set, needs
 from mac_check_samples import FE_LAB2, FE_LAB6
 from switch_migrator import connection as C
 from switch_migrator import menu as M
@@ -44,7 +45,7 @@ def env(tmp_path):
     """A config + inventory + offline capture dir the menu can work on."""
     raw = tmp_path / "raw"
     raw.mkdir()
-    shutil.copytree(FIXTURES / "voss_prod" / "gx-11-s72-p1-priv", raw / "sw-voss")
+    shutil.copytree(capture_set("voss_prod") / "gx-11-s72-p1-priv", raw / "sw-voss")
     shutil.copytree(FIXTURES / "ers", raw / "sw-ers")
     (raw / "sw-voss" / "show_mac_address_table.txt").write_text(
         "VLAN  STATUS   MAC-ADDRESS       INTERFACE\n"
@@ -342,6 +343,7 @@ def test_verify_action_collects_the_switches_the_sheet_names(env):
     assert list((tmp / "out").glob("verification-*.xlsx"))
 
 
+@needs("mac-check")
 def test_mac_compare_action_compares_two_folders_without_ssh(env):
     """Option `c`: the MAC comparison on folders that already exist (D14). The
     session is empty and no credential function is passed - it must not need
@@ -356,6 +358,7 @@ def test_mac_compare_action_compares_two_folders_without_ssh(env):
     assert "edge MACs" in console.file.getvalue()
 
 
+@needs("mac-check")
 def test_mac_compare_action_takes_the_sheet_as_the_port_map(env):
     tmp, _cfg_path, _inv, _raw = env
     sheet = tmp / "cabling.csv"
@@ -370,6 +373,7 @@ def test_mac_compare_action_takes_the_sheet_as_the_port_map(env):
     assert list((tmp / "out").glob("mac-check-*.txt"))
 
 
+@needs("mac-check")
 def test_mac_compare_action_names_a_folder_that_is_not_there(env):
     tmp, _cfg_path, _inv, _raw = env
     console = ScriptedConsole([str(tmp / "nope"), str(FE_LAB6), ""])

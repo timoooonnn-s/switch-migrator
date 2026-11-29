@@ -840,3 +840,107 @@ modules?
   Colons, the empty-cage line and stack numbering are guesses; request B3.
   If the real output has another shape, it reads as nothing - unknown, as
   before - rather than as something wrong.
+
+## D25 — Review round 5: the night's two unanswered questions (2026-11-29)
+
+A whole-tool audit against the four goals in `ROSTER.md`, with the user's
+answers to R19 and R20 in hand: **English on the Cabling tab** (R19 — closed,
+no second language), and the tool has carried **one migration, as a test and
+not the main focus of it**, and has not been used since because of small things
+now mostly fixed, with real migrations coming up (R20). So nothing is frozen on
+the strength of field use yet, and what matters is the next window.
+
+The audit found little: D11/D12/D22 had already taken the code to the bar, and
+`pytest && ruff check . && mypy` were clean before it started. Four real
+findings, each with a test that fails on the code before it:
+
+* **A typo'd NEW port crashed the planner.** `_apply_pins` never bounded the
+  pinned port number. On a `plan.media` layout a hand-typed `1/0` raised
+  `KeyError: 0` and lost the whole plan; on a plain layout it was *silently*
+  booked as a planned port, and a pin on another slot (`2/5` on a one-box
+  5520) was accepted with no flag and no accounting at all. Same class as the
+  pin bug D16 found and D20 fixed: a cell a human typed, swallowed instead of
+  named. `_check_pin` now keeps it as written - it may be a deliberate
+  placement on hardware this run was not told about - flags the row, lists it
+  in Plan notes, and does **not** book it against the pair's free ports.
+* **A pin onto an uplink port reported one free port too few.** It was counted
+  in `fill.pinned`, which is subtracted from the access-port budget it is not
+  part of. The port is still marked used, so a second pin onto it is still
+  caught as planned twice.
+* **`anonymize` left a letter outside ASCII standing.** `ch.isalpha() and
+  ch.isascii()` fell through to the branch that keeps the character, so
+  `Büro-Switch-Köln` came out with its umlauts - a distinguishing mark of the
+  real name, in the one tool whose whole job is removing them. A non-ASCII
+  letter now becomes an ASCII one, still one character for one, so a
+  column-aligned table keeps its widths.
+* `health.check` carried a `cfg` parameter it never used. Gone.
+
+Also: `asd` in the repository root (*user:* a copy-paste file of his) deleted,
+the stale test count in `ROSTER.md` corrected, and the menu's option 5 hint now
+says what it actually produces - it listed the two sheets and the commands file
+but not the plan or the new-switch configs, which are its largest outputs.
+
+### Built: the two questions a night asks that the tool could not answer
+
+Both are **critical product gaps that need no capture**, which is why they were
+built now; the two that outrank them (the AixBOMS importer and a real ERS
+capture) are blocked on files from the user's side and were left alone - a
+doc-derived AixBOMS importer would be built on a verbal description of its
+columns, which is weaker evidence than the vendor KBs D24's parsers rest on.
+
+* **`--verify-watch` (menu `v`)** — "run it again in a few minutes" was in
+  `verify.py`'s own docstring and in the night guide, and it was the engineer's
+  job to remember. The verification now re-runs itself every interval, reading
+  only the new switches, and stops on *every link passed*, *the number not
+  passing stopped falling* (`stable` rounds - a FAIL does not heal by itself,
+  so a round of nothing but failures lands here and leaves the list to act on)
+  or the round limit. Rounds 2..N take no `--save-raw` capture and read no DvR
+  controller, and the **last** round is what the reports, the snapshot and the
+  exit code come from. Ctrl-C ends the watch, not the run, as `--mac-watch`
+  does. Paced by its own `verify_watch:` section (60 s / 10 / 2): a link and
+  its LLDP neighbour come back in under a minute, a MAC table ages out over
+  five, so sharing `mac_check:` would have been wrong for both.
+  The loop is `workflow/recheck.py` and is **not** `migration_check.watch`
+  generalised: that one is typed to a `Comparison` and carries its own decision
+  record (0011), and widening it for one caller would rewrite moved code -
+  D14's reason for leaving `migration_check`'s own ruff ignores alone.
+  *Known limit, said in the README:* `--manifest` records the first read's
+  commands only. A later round sends the same `show` commands to the same
+  switches, so the manifest is still a true list of WHAT was sent, not of how
+  many times.
+* **`switch-migrator status` / `--status` (menu `w`)** — a window runs over
+  hours or days with a different person awake for each step, and "which of
+  these has already run here?" had no answer but `ls`. `window.py` reads what
+  the tool itself wrote: a snapshot's own meta, a workbook's hidden stamp sheet
+  and its **tab names** (a run with a Preflight tab preflighted - the names are
+  the tool's, not a guess), the Cabling tab's **Done** column (how far the
+  re-patching got), `config/new/*.cfg`, the mac-check folders, the handover
+  bundles. A `--csv --no-excel` export reads the same way, through the slug
+  `write_csv` gives each tab. No device, no credentials, no config - it is
+  asked exactly when something else is broken.
+
+*Critic:* D8 froze new features and D17 was already told the tool is big enough
+- two more flags and a menu key. **Accepted as the trade:** neither adds a
+report anybody fills in, and both only re-read or re-read-back what the tool
+already produces. `status` in particular adds no state and no file format: it
+is the output folder, read.
+*Critic, second:* `status` reports absence as "nothing here from this step",
+which is not the same as "this step did not run". **Accepted and said on the
+page**: the summary names the limit in its own header line, because a status
+that claimed a hand-run step was outstanding would be worse than none.
+*Field Engineer:* `--verify-watch` is the flag he would have asked for; `status`
+is the one he would not have thought to.
+
+**Open, and the user's to close:** an **AixBOMS export of one switch** (C5/R13)
+is still the single most valuable thing missing - goal 4 of the four in
+`ROSTER.md` ("hosts the switch cannot see") is the only one not delivered, and
+it is designed and waiting. A **production ERS capture** (C3) is the other:
+PLAN.md's own "done when" for phase 1 is unmet, ERS is the main source
+platform, and `ers_config` and the `gbic-info` parser are both doc-derived.
+
+**Checks:** 720 tests pass, `ruff check .` and `mypy` clean. One failure is
+expected until the two new modules are committed: `test_make_bundle.py`'s
+shipped-suite test packs only git-tracked files, so an untracked
+`workflow/recheck.py` and `window.py` make the unpacked copy fail to import -
+which is the test doing its job (`make-bundle.py`: "commit a new one before
+building").

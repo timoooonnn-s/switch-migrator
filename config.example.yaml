@@ -206,6 +206,17 @@ ssh:
 #   rounds: 15
 #   stable: 3
 
+# --- Verification watch (--verify-watch) ---------------------------------------
+# Pacing of --verify-watch: the moved links are verified again every `interval`
+# seconds until every one passes, the number not passing has not fallen for
+# `stable` rounds, or `rounds` is reached. Its own pacing, not the MAC check's:
+# a link and its LLDP neighbour come back in under a minute, a MAC table ages
+# out over five.
+# verify_watch:
+#   interval: 60
+#   rounds: 10
+#   stable: 2
+
 # --- Management switches ------------------------------------------------------
 # The company standard names no ports on a normal switch (only its uplinks and
 # vIST, which ZTP sets up). On a management switch ports ARE named after the

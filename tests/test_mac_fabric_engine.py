@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from captures import needs
 from mac_check_samples import FE_LAB2
 from migration_check.compare import load
 from migration_check.model import Platform, Role
+
+pytestmark = needs("mac-check")
 
 
 def test_lab2_reads_without_problems() -> None:

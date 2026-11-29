@@ -15,8 +15,9 @@ the other switch's own sysname):
 
 * names - switch names (sys-info, LLDP, SPBM HOST_NAME, the folder names),
   port names, VLAN and I-SID names, the domain name: each character becomes
-  another of its class (letter, digit), separators stay. The mapping is
-  prefix-preserving, so a name a table cut short still matches the full one.
+  another of its class (letter, digit), separators stay, and a letter outside
+  ASCII becomes an ASCII one. The mapping is prefix-preserving, so a name a
+  table cut short still matches the full one.
 * IPv4 addresses - octet by octet with the same number of digits, prefix-
   preserving (hosts of one subnet stay in one subnet). Masks and software
   versions ('(9.4.0.0)', 'SW:v7.6.9.012') are left alone.
@@ -143,7 +144,11 @@ class Anonymizer:
             n = self._digest(kind, value[:i + 1].lower())
             if ch.isdigit():
                 out.append(str(n % 10))
-            elif ch.isalpha() and ch.isascii():
+            elif ch.isalpha():
+                # a non-ASCII letter is replaced too, and by an ASCII one: an
+                # 'ü' left standing is a distinguishing mark of the real name,
+                # which is the one thing this is for. One character for one,
+                # so a column-aligned table keeps its widths.
                 letter = chr(ord("a") + n % 26)
                 out.append(letter.upper() if ch.isupper() else letter)
             else:

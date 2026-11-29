@@ -5,6 +5,11 @@ for each step and what to do when a step says no. Every step only reads from
 the switches; the one thing that changes a switch is the paste in step 5, done
 by a person.
 
+Lost the thread - who ran what, how far the re-patching got? `switch-migrator
+status` (menu `w`) reads the output folder and says which of the steps below it
+already holds and what is left. It contacts nothing, so it is safe at any point
+in the window, including while a collection is running.
+
 Names below: old switches in `old.yaml`, new pair `leaf-a,leaf-b`, 52-port
 model with 4 fabric uplinks. Put the layout in `config.yaml`
 (`plan: {ports: 52, uplinks: 4}`) and the flags `--new-ports/--new-uplinks`
@@ -102,18 +107,25 @@ ask for: a leftover or a default. Take a look; it isn't an error.
 Technicians move the cables and tick **Done** in the cabling sheet.
 
 ```bash
-switch-migrator verify cabling.xlsx --mac-baseline output/mac-pre --mac-watch --handover
+switch-migrator verify cabling.xlsx --verify-watch \
+    --mac-baseline output/mac-pre --mac-watch --handover
 ```
 
-Menu: `v`, with the baseline offered.
+Menu: `v`, with the baseline and the watch offered.
 
 * **PASS**: link up, and a MAC the old port learned is back on this port (or
   the LLDP neighbour matches).
-* **WARN**: link up, but not confirmed yet. Quiet hosts haven't spoken; run it
-  again in a few minutes. `--mac-watch` keeps reading until the count stops
-  falling.
-* **FAIL**: link down, port missing, or the switch can't be read.
+* **WARN**: link up, but not confirmed yet. Quiet hosts haven't spoken.
+  `--verify-watch` keeps verifying until every link passes or the number not
+  passing stops falling, so you don't retype the command every few minutes;
+  `--mac-watch` does the same for the MAC comparison.
+* **FAIL**: link down, port missing, or the switch can't be read. A failure
+  does not heal by itself - the watch settles rather than waiting on it, and
+  the list it leaves you is where to walk.
 * **PENDING**: not ticked Done yet.
+
+Both watches are optional and both stop on Ctrl-C without ending the run. With
+both given they run one after the other, verification first.
 
 The summary sheet also lists ports that are up on a new switch but in no sheet
 row: a cable somebody moved without writing it down.

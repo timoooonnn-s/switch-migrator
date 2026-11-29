@@ -43,6 +43,7 @@ from switch_migrator import location as location_mod
 from switch_migrator import manifest as manifest_mod
 from switch_migrator import profiles as profiles_mod
 from switch_migrator import snapshot as snapshot_mod
+from switch_migrator import window as window_mod
 from switch_migrator.collectors.switch import Reads
 from switch_migrator.config import (
     Config,
@@ -64,6 +65,7 @@ from switch_migrator.report.excel import write_excel
 from switch_migrator.report.migration import new_switch_names
 from switch_migrator.report.progress import make_progress
 from switch_migrator.report.tables import Table
+from switch_migrator.workflow import recheck
 from switch_migrator.workflow.collect import (
     CollectContext,
     CollectOptions,
@@ -76,6 +78,7 @@ from switch_migrator.workflow.macs import after_recorder, run_mac_check
 from switch_migrator.workflow.outputs import OutputOptions, write_outputs
 from switch_migrator.workflow.report import (
     PlanSetup,
+    Report,
     ReportOptions,
     build_report,
     print_changes,
@@ -311,11 +314,14 @@ _ENTRIES = [
     ("2", "Collect from devices", "connect once; all outputs below reuse this data"),
     ("3", "Audit vs fabric", "compare every VLAN against the DvR fabric state"),
     ("4", "Inventory report", "port/MLT/VLAN state only, no fabric comparison"),
-    ("5", "Migration sheets", "cabling + engineering sheets + MAC-check commands"),
+    ("5", "Migration sheets", "plan the new ports, write both sheets, the new "
+                              "switch configs and the MAC-check commands"),
     ("6", "Config extract", "neutralized VOSS config / generated ERS->VOSS draft"),
     ("7", "Everything", "run 3-6 in one go with the collected data"),
     ("8", "Snapshot", "save this session's data, or load an earlier one"),
     ("9", "Dry run", "list every command a collection would send - connects to nothing"),
+    ("w", "Window status", "which steps this output folder already holds, and "
+                           "what is left"),
     ("d", "Changes since plan", "old switches now vs the snapshot the plan was made from"),
     ("h", "Health check", "go/no-go before the window: what is already broken?"),
     ("k", "Check new-switch config", "before the paste: does it fit? after: did it take?"),
@@ -806,6 +812,12 @@ def action_snapshot(s: Session, console: Console) -> None:
     console.print(f"[green]Loaded:[/green] {snapshot_mod.describe(meta, audits)}")
 
 
+def action_window(s: Session, console: Console) -> None:
+    """Which steps of this migration window the output folder already holds.
+    Reads files only - safe while something else is in flight."""
+    window_mod.render(window_mod.read(s.output_dir), console)
+
+
 def action_dry_run(s: Session, console: Console) -> None:
     if not s.selected:
         console.print("[yellow]No switches selected - use option 1 first.[/yellow]")
@@ -913,6 +925,11 @@ def action_verify(s: Session, console: Console, creds_fn: CredsFn) -> None:
     built = build_report(audits, FabricState(), s.cfg, ReportOptions(verify_sheet=sheet))
     report, tables = built.verify, built.sections["verify"]
     assert report is not None          # asked for with verify_sheet
+    if _wants_verify_watch(s, report, console):
+        audits, built = _verify_again(
+            s, console, _Again(sheet, targets, creds, audits, report))
+        report, tables = built.verify, built.sections["verify"]
+        assert report is not None
     console_report.render(tables, console, verbose=False)
     counts = report.counts()
     color = "bold red" if counts[verify.FAIL] else (
@@ -938,6 +955,47 @@ def action_verify(s: Session, console: Console, creds_fn: CredsFn) -> None:
             run_mac_check(job, watch, console)
         except Exception as exc:  # broad on purpose: the verification is already written
             console.print(f"[red]MAC check could not run: {exc}[/red]")
+
+
+def _wants_verify_watch(s: Session, report: verify.VerifyReport,
+                        console: Console) -> bool:
+    """Offered only while something could still change on its own: with every
+    moved link already passing there is nothing to wait for."""
+    counts = report.counts()
+    if not counts[verify.WARN] + counts[verify.FAIL]:
+        return False
+    settings = s.cfg.verify_watch
+    return _yes(console, f"Verify again until it settles? (every "
+                         f"{settings.interval_seconds:g} s, at most "
+                         f"{settings.max_rounds} rounds)", False)
+
+
+@dataclass(frozen=True)
+class _Again:
+    """What a menu verification needs to run again (a round of its own)."""
+    sheet: cabling_sheet.Sheet
+    targets: list[SwitchTarget]
+    creds: Credentials
+    audits: list[SwitchAudit]          # what round 1 read
+    first: verify.VerifyReport         # and what it made of it
+
+
+def _verify_again(s: Session, console: Console,
+                  again: _Again) -> tuple[list[SwitchAudit], Report]:
+    """The menu's verification watch: the LAST round is what gets written."""
+    opts = s.collect_options(verify=True)
+
+    def read() -> list[SwitchAudit]:
+        with make_progress(console, len(again.targets)) as prog:
+            return collect(again.targets, again.creds, again.creds,
+                           CollectContext(s.cfg, opts, prog)).audits
+
+    result = recheck.run(recheck.Round(1, again.first, again.audits),
+                         recheck.Watching(s.cfg.verify_watch, read, again.sheet),
+                         console)
+    last = result.last.audits
+    return last, build_report(last, FabricState(), s.cfg,
+                              ReportOptions(verify_sheet=again.sheet))
 
 
 def _targets_named(s: Session, names: list[str]) -> list[SwitchTarget]:
@@ -1460,6 +1518,7 @@ def _menu_actions(s: Session, console: Console,
         "7": lambda: action_everything(s, console),
         "8": lambda: action_snapshot(s, console),
         "9": lambda: action_dry_run(s, console),
+        "w": lambda: action_window(s, console),
         "h": lambda: action_health(s, console),
         "m": lambda: action_generate_mlt(s, console),
         "v": lambda: action_verify(s, console, creds_fn),

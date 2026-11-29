@@ -38,7 +38,7 @@ either a precondition for them or scope creep.
   and snapshots, and never stores credentials. Worn as a hat by the Critic.
   Promote to a seat the moment the tool scrapes the cabling web tool with a
   login, or writes to a device.
-* **Tester** — the suite (407 tests, ~1 s, offline) is in good shape. Worn as
+* **Tester** — the suite (700+ tests, a few seconds, offline) is in good shape. Worn as
   a hat by the Software Engineer until the plan changes the data model.
 
 ## Log
@@ -48,6 +48,10 @@ either a precondition for them or scope creep.
 * 2026-11-19 — Round 2 after the user's answers: `DECISIONS.md` (D1–D8) and
   `PLAN.md` (phases 0–4) written. All seats kept: the Fabric Architect drove
   D3, the Documentation Steward D5, the Rack Technician D6, the Critic D8.
+* 2026-11-29 — Round 5: a whole-tool audit with R19 and R20 answered.
+  Four real findings, all fixed (the planner's crash on a typo'd NEW port the
+  worst of them), and the two questions a night asks that the tool could not
+  answer: `--verify-watch` and `status`. `DECISIONS.md` D25.
 * 2026-11-23 — migration-check integrated (D9) and Phase 0 done. The Critic
   caught the read-back trap (a rack sheet with an 'Old port' column would be
   read as a second cabling sheet); the Rack Technician's faceplate order and
