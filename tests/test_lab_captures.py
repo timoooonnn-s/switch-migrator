@@ -302,3 +302,28 @@ def test_an_untagged_flex_uni_port_has_no_vlan_in_the_port_isid_table() -> None:
 def test_an_empty_isid_fdb_reads_as_empty() -> None:
     assert voss_parsers.parse_isid_mac_table(
         _read("r4_node-a_show_i_sid_mac_address_entry_empty.txt")) == {}
+
+
+# ---- round 5 (2026-11-29) ----
+
+def test_the_real_isid_fdb_header_is_the_one_the_parser_was_built_on() -> None:
+    """R5-1: the first real `show i-sid mac-address-entry` with a row. Its
+    header is the doc-derived fixture's, character for character; the row is
+    a MAC behind the fabric (NON-LOCAL), so it is not this switch's port."""
+    real = _read("r5_node-a_show_i_sid_mac_address_entry_remote.txt")
+    doc = (LAB.parent / "voss_94_doc" / "show_i_sid_mac_address_entry.txt").read_text()
+
+    def header(text: str) -> str:
+        return next(line for line in text.splitlines() if line.startswith("I-SID"))
+
+    assert header(real) == header(doc)
+    assert "NON-LOCAL" in real
+    assert voss_parsers.parse_isid_mac_table(real) == {}
+
+
+def test_a_trunk_reports_its_default_vlan_and_its_other_vlans() -> None:
+    """R5-2: node-b 1/5, default VLAN 51, member of 50 and 51, tagged."""
+    out = _read("r5_node-b_show_interfaces_gigabitethernet_vlan.txt")
+    row = next(line.split() for line in out.splitlines() if line.startswith("1/5"))
+    assert row[:6] == ["1/5", "enable", "false", "false", "51", "50,51"]
+    assert row[7] == "disable"          # UNTAG DEFVLAN: off by default

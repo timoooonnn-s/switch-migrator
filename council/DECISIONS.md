@@ -674,9 +674,9 @@ the VOSS default-VLAN reading (from the VOSS CLI reference; no capture shows
 `untag-port-default-vlan` either way).
 
 Confirmed 2026-11-28: the ERS unknown-age rule (user: "is okay"). The VOSS
-default-VLAN reading stays provisional until lab R5-2 (CAPTURE-REQUESTS)
-shows whether a dot1q trunk sends its default VLAN tagged (R4-3 was
-inconclusive).
+default-VLAN reading was confirmed by lab R5-2 (2026-11-29): a dot1q trunk
+sent its default VLAN tagged, and untagged only after
+`untag-port-default-vlan enable`.
 
 Lab round 4 (2026-11-29): the generated LACP flex-UNI MLT with a c-vid came up
 (its [UNVERIFIED] header line is gone). A port without `encapsulation dot1q`

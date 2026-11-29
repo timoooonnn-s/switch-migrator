@@ -6,7 +6,12 @@ says what it waits on; the device output is listed in
 
 ## 1. The MAC check on flex-UNI new switches
 
-**Waits on:** lab R5-1 (a learned row of `show i-sid mac-address-entry`; R4-1 got no fabric up).
+**Waits on:** lab R6-1 (a `LOCAL` row of `show i-sid mac-address-entry`), and
+your decision on where its parser lives (below).
+
+Round 5 confirmed the table's header against a real 9.4 capture, character for
+character, with a `NON-LOCAL` row in the expected columns. Only a MAC learned
+on the switch's own port has not been seen.
 
 The verification (`--verify-migration`) reads the I-SID FDB, so a server's
 MAC on a flex-UNI port is found (`parse_isid_mac_table`, doc-derived rows).
@@ -26,10 +31,16 @@ turns an I-SID sighting into a VLAN sighting:
   passes in. switch-migrator has the pairs: the cabling sheet's
   `VLAN -> I-SID` column, or the old switches' bindings.
 
-This needs a decision record (it extends 0005/0007), a parser of its own in
-`migration_check` (it imports nothing from `switch_migrator`), and the row
-format confirmed by R5-1. It should be built after R5-1, not before: the
-format guess would otherwise sit in two packages.
+This needs a decision record (it extends 0005/0007) and a parser for the
+I-SID FDB that `migration_check` can use. It imports nothing from
+`switch_migrator`, and its Fabric Engine parsers come from fabric-weft
+(decision 0006), which has none for this table. **Your call:**
+
+* **in fabric-weft** (`parse_isid_mac_entries`): fits 0006, but it is a change
+  in the other repository;
+* **in `migration_check`**, as an exception to 0006 until fabric-weft has
+  one: stays in this repository, but it's a second copy of a parser
+  switch-migrator already has.
 
 ## 2. ERS aggregation from a real config
 
@@ -47,25 +58,14 @@ Also: Avaya's ERS 5000 configuration guide says that series does not run LACP
 over SMLT. If B1 shows a 5000-series pair, an "LACP over SMLT" plan entry on
 it means the old side was static.
 
-## 3. The default VLAN of a VOSS trunk
-
-**Waits on:** lab R5-2 (R4-3 was inconclusive: spanning tree, and node-b's trunk had default VLAN 50).
-
-`voss_config._member_tagging` reads the default VLAN of an `encapsulation
-dot1q` port as BOTH (tagged out, untagged in) unless `untag-port-default-vlan
-enable` is set; that is the VOSS CLI reference, not a capture. If R5-2's first
-ping fails, the reading is wrong and flips back to UNTAGGED (one function, and
-its tests in `test_bindings`). R4-3 already showed the running-config prints `untag-port-default-vlan enable`
-under the port, as the parser reads it.
-
-## 4. AixBOMS import
+## 3. AixBOMS import
 
 **Waits on:** C3 (an export of one switch, CSV and Excel).
 
 Designed in council D5: classify values by shape, find our side of each row,
 reconcile against LLDP, and list unplaced rows instead of dropping them.
 
-## 5. Smaller
+## 4. Smaller
 
 * **`lacp smlt-sys-id`** in `--preflight`: an LACP SMLT needs the same value on
   both peers. Waits on C4.1 (is it ZTP's?) and a config that shows how it

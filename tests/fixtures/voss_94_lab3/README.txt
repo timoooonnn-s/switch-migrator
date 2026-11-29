@@ -82,3 +82,12 @@ r4_* (2026-11-29, 9.4.0.0, auto-sense off on every port):
   r4_node-a_show_interfaces_gigabitethernet_i_sid_untag.txt - C-VID 'untag'
   r4_node-a_show_i_sid_mac_address_entry_empty.txt - no fabric, empty
   r4_node-b_show_running_config_verbose.txt - every default of the image
+round5_transcript.md is round 5 (R5-1 fabric + MACs, R5-2 default VLAN), with the
+working manual-fabric paste.
+r5_* (2026-11-29, manual fabric up):
+  r5_node-a_show_i_sid_mac_address_entry_remote.txt - first real I-SID FDB row (NON-LOCAL)
+  r5_node-a_show_interfaces_gigabitethernet_fdb_entry.txt / r5_node-a_show_vlan_mac_address_entry.txt
+      - only fabric/own MACs (VPCS MAC not learned)
+  r5_node-a_show_isis_spbm_i_sid_all.txt - I-SID 30100 config + discover
+  r5_node-b_show_spanning_tree_mstp_port_role.txt
+  r5_node-b_show_interfaces_gigabitethernet_vlan.txt - trunk default 51, VLANs 50,51
