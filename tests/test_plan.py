@@ -12,9 +12,15 @@ from rich.console import Console
 from switch_migrator import cabling_sheet, cli, menu, standard, verify
 from switch_migrator import plan as P
 from switch_migrator.config import Credentials, SwitchTarget, load_config
-from switch_migrator.models import IstState, MltState, Platform, PortState, SwitchAudit
+from switch_migrator.models import IstState, MltState, Platform, PortState, SwitchAudit, VlanBinding
 from switch_migrator.report.excel import write_excel
-from switch_migrator.report.migration import assign_port_uids, build_cabling, build_plan_tables
+from switch_migrator.report.migration import (
+    assign_port_uids,
+    build_cabling,
+    build_engineering,
+    build_plan_tables,
+    id_ranges,
+)
 from switch_migrator.report.migration_tables import build_verification
 
 LAYOUT = P.Layout(ports=28, uplinks=4)          # 24 access ports, 25-28 uplinks
@@ -71,11 +77,58 @@ def test_dual_homed_from_the_bottom_single_homed_from_the_top():
     assert where[("ers-1", "1/7")] == ("leaf-a", "1/3", 402)
     assert where[("ers-1", "2/6")] == ("leaf-b", "1/2", 402)
     assert where[("ers-1", "2/7")] == ("leaf-b", "1/3", 402)
-    # single-homed from the last access port down, balanced over the pair (R4)
+    # single-homed from the last access port down, balanced over the pair (R4);
+    # srv-a is on unit 1 and unit 2 (teamed?), so it keeps one leg per new peer
     singles = [where[("ers-1", p)] for p in ("1/1", "1/2", "1/3", "1/8", "2/1")]
     assert singles == [("leaf-a", "1/24", None), ("leaf-b", "1/24", None),
                        ("leaf-a", "1/23", None), ("leaf-b", "1/23", None),
-                       ("leaf-a", "1/22", None)]
+                       ("leaf-b", "1/22", None)]
+
+
+def _old_pair(*ports_a, peer_ports=()):
+    """An old vIST pair, vsp-a and vsp-b, with single-homed devices."""
+    def audit(name, host, peer, ports):
+        return SwitchAudit(name, host, Platform.VOSS, reachable=True,
+                           ports=[_port(p, neighbor=n) for p, n in ports],
+                           ist=IstState(True, peer, 4093, True))
+    return [audit("vsp-a", "10.0.0.1", "10.0.0.2", ports_a),
+            audit("vsp-b", "10.0.0.2", "10.0.0.1", peer_ports)]
+
+
+def test_an_ha_pair_split_across_the_old_pair_stays_split():
+    """Council finding (2026-11-28): both firewalls of an HA pair, one on each
+    old vIST switch, were planned onto the same new switch - balancing by count
+    ignored which side they came from."""
+    audits = _old_pair(("1/13", "fw-01"), ("1/14", "srv-x"), ("1/15", "dc-02"),
+                       peer_ports=[("1/13", "fw-02"), ("1/14", "srv-x")])
+    where = _where(_plan(audits))
+    assert where[("vsp-a", "1/13")][0] == "leaf-a"
+    assert where[("vsp-b", "1/13")][0] == "leaf-b"
+    assert {where[("vsp-a", "1/14")][0], where[("vsp-b", "1/14")][0]} == {"leaf-a", "leaf-b"}
+    # everything from the old A side is on the new A side
+    assert where[("vsp-a", "1/15")][0] == "leaf-a"
+
+
+def test_a_full_side_spills_over_and_says_so():
+    audits = _old_pair(*[(f"1/{n}", f"dev-{n}") for n in range(1, 4)])
+    plan = _plan(audits, layout=P.Layout(ports=4, uplinks=2))      # 2 access ports
+    spilled = [m for m in plan.moves if m.new_switch == "leaf-b"]
+    assert len(spilled) == 1
+    assert "belongs on leaf-a (its old side), which is full" in spilled[0].flags[0]
+
+
+def test_a_teaming_hint_needs_both_sides_and_the_same_vlans():
+    """A firewall's data port on the server switch and its management port on
+    the OOB stack share a name - that is not a teamed server."""
+    data = _port("1/13", neighbor="fw-01")
+    data.bindings = [VlanBinding(110, 10110, "t")]
+    mgmt = _port("1/11", neighbor="fw-01")
+    mgmt.bindings = [VlanBinding(900, 10900, "u")]
+    audits = [SwitchAudit("vsp-a", "a", Platform.VOSS, reachable=True, ports=[data]),
+              SwitchAudit("oob-1", "o", Platform.ERS, reachable=True, ports=[mgmt])]
+    assert _plan(audits).hints == []
+    teamed = _old_pair(("1/14", "srv-x"), peer_ports=[("1/14", "srv-x")])
+    assert len(_plan(teamed).hints) == 1
 
 
 def test_the_mlt_name_follows_the_template():
@@ -176,14 +229,14 @@ def test_conventions_copied_from_port_preparer():
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-def _run(tmp_path, *extra):
+def _run(tmp_path, *extra, plan="{ports: 52, uplinks: 4}"):
     raw = tmp_path / "raw"
     if not raw.exists():
         shutil.copytree(FIXTURES / "ers", raw / "old-ers")
         shutil.copytree(FIXTURES / "voss", raw / "old-voss")
     config = tmp_path / "config.yaml"
     config.write_text("core_switch_patterns: ['dvr-*', 'core-*']\n"
-                      "plan: {ports: 52, uplinks: 4}\n")
+                      f"plan: {plan}\n")
     out = tmp_path / f"out{len(list(tmp_path.glob('out*')))}"
     code = cli.main(["-c", str(config), "-s", "old-ers:ers", "-s", "old-voss:voss",
                      "--no-fabric", "--offline", str(raw), "--csv", "--no-excel",
@@ -199,7 +252,7 @@ def _rows(folder, name="cabling.csv"):
 def test_plan_prefills_the_cabling_sheet(tmp_path):
     code, csvs = _run(tmp_path)
     assert code in (0, 1)
-    rows = {(r["Old switch"], r["Old port"]): r for r in _rows(csvs)}
+    rows = {(r["Old switch"], r["Old port"]): r for r in _rows(csvs, "engineering.csv")}
     srv = rows[("old-voss", "2/1/1")]            # MLT 10, one link: a plain port
     # single-homed: from the top of the 48 access ports, never the 4 uplinks
     assert srv["NEW switch"] in ("leaf-a", "leaf-b")
@@ -214,7 +267,9 @@ def test_plan_prefills_the_cabling_sheet(tmp_path):
     assert uplink["NEW port"] == ""
     assert uplink["Plan note"].startswith("not planned: uplink")
     assert {r["New switch"] for r in _rows(csvs, "plan.csv")} == {"leaf-a", "leaf-b"}
-    assert _rows(csvs, "not_moved.csv")
+    # what does not move is on the sheet itself, with the reason
+    assert uplink["Notes"].startswith("stays")
+    assert not (csvs / "not_moved.csv").exists()
 
 
 def test_a_changed_port_is_kept_when_planning_again(tmp_path):
@@ -229,7 +284,7 @@ def test_a_changed_port_is_kept_when_planning_again(tmp_path):
         writer.writeheader()
         writer.writerows(rows)
     _, again = _run(tmp_path, "--pins", str(edited))
-    moved = {(r["Old switch"], r["Old port"]): r for r in _rows(again)}
+    moved = {(r["Old switch"], r["Old port"]): r for r in _rows(again, "engineering.csv")}
     assert (moved[("old-voss", "2/1/1")]["NEW switch"],
             moved[("old-voss", "2/1/1")]["NEW port"]) == ("leaf-b", "1/30")
     assert "pinned" in moved[("old-voss", "2/1/1")]["Plan note"]
@@ -289,7 +344,8 @@ def test_the_menu_plans_with_the_layout_it_asks_for(tmp_path):
     # new switches, plan? yes, 28 ports, 4 uplinks, no pins
     menu.action_sheets(s, Scripted(["leaf-a,leaf-b", "y", "28", "4", ""]))
     wb = load_workbook(next((tmp_path / "out").glob("migration-sheets-*.xlsx")))
-    assert {"Plan", "Not moved", "Plan notes"} <= set(wb.sheetnames)
+    assert {"Cabling", "Engineering", "Plan", "Plan notes"} <= set(wb.sheetnames)
+    assert not {"Port Info", "Not moved"} & set(wb.sheetnames)
     sheet = wb["Cabling"]
     header = [c.value for c in sheet[1]]
     ports = {r[header.index("NEW port")] for r in sheet.iter_rows(min_row=2, values_only=True)}
@@ -305,12 +361,14 @@ def test_a_planned_workbook_reads_back_only_its_cabling_rows(tmp_path):
     plan = _plan([audit])
     path = tmp_path / "planned.xlsx"
     write_excel([build_cabling([audit], ["leaf-a", "leaf-b"], plan),
+                 build_engineering([audit], plan),
                  *build_plan_tables(plan),
                  build_verification(verify.VerifyReport())], path)
     sheet = cabling_sheet.load(path)
     keys = [(r.old_switch, r.old_port) for r in sheet.rows]
     assert len(keys) == len(set(keys))
-    assert sheet.sheets_read == ["Cabling"]
+    assert sheet.sheets_read == ["Cabling", "Engineering"]
+    assert sheet.planned                       # the plan notes came from Engineering
 
 
 def test_port_ids_from_the_pinned_sheet_survive_a_new_switch():
@@ -340,3 +398,199 @@ def test_a_pin_to_a_switch_outside_the_run_is_said_not_swallowed():
     assert move is not None
     assert move.new_switch == "leaf-z"                 # kept as written
     assert any("leaf-z" in p and "no config file" in p for p in plan.problems)
+
+
+def test_the_plan_says_which_modules_each_new_switch_needs():
+    """The installer has to bring an optic for every fibre link that moves;
+    copper needs nothing."""
+    fibre = [_port(f"1/{n}", neighbor=f"srv-{n}", media="10GbSR",
+                   transceiver="10GBASE-SR SFP+") for n in (1, 2, 3)]
+    copper = _port("1/4", neighbor="ilo-1", media="100/1000BaseT")
+    audit = SwitchAudit("sw", "sw", Platform.VOSS, reachable=True, ports=[*fibre, copper])
+    fill, _notes = build_plan_tables(_plan([audit]))
+    modules = {r[0]: r[fill.headers.index("Modules for its new ports")] for r in fill.rows}
+    assert sorted(modules.values()) == ["1x 10GBASE-SR SFP+", "2x 10GBASE-SR SFP+"]
+    assign_port_uids([audit])
+    cab = build_cabling([audit], ["leaf-a", "leaf-b"], _plan([audit]))
+    notes = {r[cab.headers.index("Old port")]: r[cab.headers.index("Notes")] for r in cab.rows}
+    assert notes["1/1"] == "new port needs 10GBASE-SR SFP+"
+    assert notes["1/4"] == ""
+
+
+# a 28-port model: RJ45 1-16, SFP 17-24, uplinks 25-28
+MIXED = P.Layout(ports=28, uplinks=4,
+                 media={**dict.fromkeys(range(1, 17), "rj45"),
+                        **dict.fromkeys(range(17, 29), "sfp")})
+
+
+def _voss(*ports, name="sw"):
+    return SwitchAudit(name, name, Platform.VOSS, reachable=True, ports=list(ports))
+
+
+def test_the_cable_a_port_needs_is_read_from_its_media():
+    assert PortState("1/1", media="1000BaseTX").cable == "rj45"
+    assert PortState("1/1", media="10GbTX").cable == "rj45"
+    assert PortState("1/1", media="100/1000BaseT").cable == "rj45"
+    assert PortState("1/1", media="RJ45 (no module)").cable == "rj45"   # ERS gbic-info
+    assert PortState("1/1", media="10GbSR").cable == "sfp"
+    assert PortState("1/1", media="10GbTwinax").cable == "sfp"          # a DAC
+    # a copper SFP module: the module goes with the end device, so an SFP port
+    assert PortState("1/1", media="Gbic1000BaseT").cable == "sfp"
+    assert PortState("1/1", media="Gbic1000BaseT").plug == "Gbic1000BaseT"
+    assert PortState("1/1", transceiver="1000BASE-T").cable == "sfp"
+    assert PortState("1/1", media="40GbNone").cable == ""               # empty cage
+    assert PortState("1/1").cable == ""                                 # ERS: not read
+    assert PortState("1/1", media="1000BaseTX").plug == ""
+
+
+def test_a_mixed_model_puts_each_link_on_a_port_that_takes_its_cable():
+    fibre = [_port(f"1/{n}", neighbor=f"srv-{n}", media="10GbSR",
+                   transceiver="10GBASE-SR SFP+") for n in (1, 2)]
+    copper = [_port(f"1/{n}", neighbor=f"pc-{n}", media="1000BaseTX") for n in (3, 4)]
+    lag = [_port(f"1/{n}", mlt=5, media="10GbSR") for n in (5, 6)]
+    audit = _voss(*fibre, *copper, *lag)
+    audit.mlts = [MltState(5, "esx", members=["1/5", "1/6"])]
+    plan = _plan([audit], layout=MIXED)
+    where = _where(plan)
+    # single-homed fibre from the top of the SFP ports, copper from the top of RJ45
+    assert {where[("sw", "1/1")][1], where[("sw", "1/2")][1]} == {"1/24"}
+    assert {where[("sw", "1/3")][1], where[("sw", "1/4")][1]} == {"1/16"}
+    # a fibre MLT from the bottom of the SFP ports, the MLT id of that port
+    assert where[("sw", "1/5")] == ("leaf-a", "1/17", 417)
+    assert where[("sw", "1/6")] == ("leaf-b", "1/17", 417)
+    assert not plan.hints
+    assert not plan.problems
+
+
+def test_a_copper_sfp_keeps_its_module_unless_pinned_on_rj45():
+    """The module is bound to the end device: a copper SFP gets an SFP port and
+    the same module. Pinned by hand onto an RJ45 port it needs none."""
+    audit = _voss(_port("1/1", neighbor="ilo", media="Gbic1000BaseT"),
+                  _port("1/2", neighbor="kvm", media="Gbic1000BaseT"))
+    plan = _plan([audit], layout=MIXED, pins={("sw", "1/2"): ("leaf-b", "1/5", None, "")})
+    moves = {m.link.old_port: m for m in plan.moves}
+    assert moves["1/1"].new_port == "1/24"
+    assert plan.module_for(moves["1/1"]) == "Gbic1000BaseT"
+    assert plan.module_for(moves["1/2"]) == ""
+    assert not plan.problems           # a copper module's device on RJ45 is fine
+    fill, _ = build_plan_tables(plan)
+    assert fill.headers[fill.headers.index("Free") + 1] == "Free by media"
+    by_media = {r[0]: r[fill.headers.index("Free by media")] for r in fill.rows}
+    assert by_media == {"leaf-a": "RJ45 16, SFP 7", "leaf-b": "RJ45 15, SFP 8"}
+
+
+def test_full_sfp_ports_are_no_room_not_a_copper_port():
+    fibre = [_port(f"1/{n}", neighbor=f"srv-{n}", media="10GbSR") for n in range(1, 18)]
+    plan = _plan([_voss(*fibre)], layout=MIXED)
+    assert len(plan.moves) == 16                         # 8 SFP ports on each peer
+    assert all(MIXED.media[int(m.new_port.split("/")[1])] == "sfp" for m in plan.moves)
+    [over] = plan.overflow
+    assert over.reason == "no room: single-homed, no free SFP port"
+
+
+def test_full_rj45_ports_say_a_copper_module_would_do():
+    copper = [_port(f"1/{n}", neighbor=f"pc-{n}", media="1000BaseTX") for n in range(1, 34)]
+    plan = _plan([_voss(*copper)], layout=MIXED)
+    [over] = plan.overflow
+    assert "no free RJ45 port" in over.reason
+    assert "1000BASE-T module" in over.reason
+
+
+def test_unknown_media_is_planned_as_copper_and_said_once():
+    plan = _plan([_ers_stack()], layout=MIXED)
+    assert all(MIXED.media[int(m.new_port.split("/")[1])] == "rj45" for m in plan.moves)
+    [hint] = [h for h in plan.hints if "media" in h]
+    assert hint.startswith(f"{len(plan.moves)} link(s) from ers-1")
+    # without plan.media nothing is said: the model takes any cable
+    assert not [h for h in _plan([_ers_stack()]).hints if "media" in h]
+
+
+def test_a_fibre_link_pinned_on_a_copper_port_is_a_problem():
+    audit = _voss(_port("1/1", neighbor="srv", media="10GbSR"))
+    plan = _plan([audit], layout=MIXED, pins={("sw", "1/1"): ("leaf-a", "1/3", None, "")})
+    assert plan.moves[0].new_port == "1/3"                       # kept as written
+    assert plan.problems == ["sw 1/1: SFP link pinned on leaf-a 1/3, an RJ45 port"]
+
+
+def test_a_mixed_layout_must_cover_every_access_port():
+    with pytest.raises(ValueError, match=r"port\(s\) 17-24 take"):
+        P.Layout(ports=28, uplinks=4, media=dict.fromkeys(range(1, 17), "rj45"))
+    with pytest.raises(ValueError, match="names port 29"):
+        P.Layout(ports=28, uplinks=4, media=dict.fromkeys(range(1, 31), "rj45"))
+
+
+def test_plan_media_from_the_config_reaches_the_sheet(tmp_path):
+    """The fixtures' live links are copper or report no media (ERS; the
+    channelized VOSS 2/1/1): on a model with RJ45 1-24 and SFP 25-48 they all
+    land on 1-24, and the plan notes say once which are assumed copper."""
+    code, csvs = _run(tmp_path, plan="{ports: 52, uplinks: 4, "
+                                     "media: {rj45: 1-24, sfp: 25-52}}")
+    assert code in (0, 1)
+    planned = [r for r in _rows(csvs, "engineering.csv") if r["NEW port"]]
+    assert planned
+    assert all(int(r["NEW port"].split("/")[1]) <= 24 for r in planned)
+    notes = [r["Note"] for r in _rows(csvs, "plan_notes.csv")]
+    assert any(n.endswith("move those rows in the sheet") and "from old-ers" in n
+               for n in notes)
+    assert "Free by media" in _rows(csvs, "plan.csv")[0]
+
+
+def test_plan_media_must_fit_the_layout_given_on_the_command_line(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("plan: {media: {rj45: 1-48, sfp: 49-52}}\n")
+    assert cli.main(["-c", str(config), "-s", "x:ers", "--no-fabric", "--plan",
+                     "--new-switch", "a,b", "--new-ports", "28", "--new-uplinks", "4",
+                     "-o", str(tmp_path / "out")]) == CONFIG_ERROR
+
+
+def _pack_list(ws):
+    """The rows under 'Modules to bring' as {header: value} dicts."""
+    rows = [list(r) for r in ws.iter_rows(values_only=True)]
+    start = next(i for i, r in enumerate(rows) if r[0] == "Modules to bring")
+    header = rows[start + 1]
+    cols = [i for i, h in enumerate(header) if h]
+    return [{header[i]: r[i] for i in cols} for r in rows[start + 2:] if any(r)]
+
+
+def test_the_cabling_tab_ends_with_the_modules_to_bring(tmp_path):
+    """The installer packs from paper: which module, how many, for which new
+    switch, and for which rows. Links nobody read the media of are counted
+    too, so the list is never quietly short."""
+    fibre = [_port(f"1/{n}", neighbor=f"srv-{n}", media="10GbSR",
+                   transceiver="10GBASE-SR SFP+") for n in (1, 2, 3)]
+    dac = _port("1/4", neighbor="nas", media="10GbTwinax")
+    copper = _port("1/5", neighbor="ilo-1", media="1000BaseTX")
+    unused = _port("1/6", usage="UNUSED", media="10GbSR", transceiver="10GBASE-LR SFP+")
+    voss = _voss(*fibre, dac, copper, unused)
+    ers = SwitchAudit("ers", "ers", Platform.ERS, reachable=True,
+                      ports=[_port("1/1", neighbor="pdu")])
+    assign_port_uids([voss, ers])
+    plan = _plan([voss, ers], layout=MIXED)
+    cab = build_cabling([voss, ers], ["leaf-a", "leaf-b"], plan)
+    path = tmp_path / "sheet.xlsx"
+    write_excel([cab, build_engineering([voss, ers], plan)], path)
+    ws = load_workbook(path)["Cabling"]
+    pack = _pack_list(ws)
+    assert [(r["Count"], r["Module"], r["NEW switch"], r["Port IDs"]) for r in pack] == [
+        (1, "10GBASE-SR SFP+", "leaf-a", "P0003"),
+        (2, "10GBASE-SR SFP+", "leaf-b", "P0002, P0004"),
+        (3, "10GBASE-SR SFP+ - in all", None, None),
+        (1, "10GbTwinax", "leaf-a", "P0005"),
+        (1, "unknown - the old switch did not report the port media: look at the cable",
+         "leaf-a", "P0001"),
+    ]
+    # the block prints on a page of its own and is not read back as links
+    assert ws.row_breaks.brk[-1].id == len(cab.rows) + 1
+    assert len(cabling_sheet.load(path).rows) == len(cab.rows)
+
+
+def test_without_modules_the_pack_list_says_so():
+    audit = _voss(_port("1/1", neighbor="pc", media="1000BaseTX"))
+    cab = build_cabling([audit], ["leaf-a", "leaf-b"], _plan([audit], layout=MIXED))
+    assert cab.summary == [[0, "none - every link that moves is on a fixed copper port",
+                            "", "", ""]]
+
+
+def test_port_ids_are_written_as_ranges():
+    assert id_ranges(["P0003", "P0001", "P0002", "P0007", "P0009", "P0010"]) == \
+        "P0001-P0003, P0007, P0009-P0010"

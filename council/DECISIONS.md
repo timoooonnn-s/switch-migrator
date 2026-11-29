@@ -676,3 +676,167 @@ the VOSS default-VLAN reading (from the VOSS CLI reference; no capture shows
 Confirmed 2026-11-28: the ERS unknown-age rule (user: "is okay"). The VOSS
 default-VLAN reading stays provisional until lab R4-3 (CAPTURE-REQUESTS)
 shows whether a dot1q trunk sends its default VLAN tagged.
+
+## D21 — Two tabs: Cabling for the installer, Engineering for the engineer (2026-11-28)
+
+Carries out D6's two sheets inside the workbook.
+
+The user, after seeing a realistic example: the Cabling tab carried 31 columns,
+but it is the paper the installer takes to the rack. *(user)* The installer
+needs the ID, the end device, rack / switch / port old and new, and a note;
+everything else is the engineer's. The engineer's table must look as much like
+the installer's as possible, so both talk about the same row.
+
+* **Cabling** (sheet schema 5): Port ID, End device, Rack (old), Old switch,
+  Old port, Rack (new), NEW switch, NEW port, Done, Notes. Done stays *(user)*:
+  a mid-window verification needs it. Notes is pre-filled where the installer
+  must know something (stays / looks unused / check the cable).
+* **Engineering**: the same rows, same order, same Port IDs, starting with the
+  same ten columns - then usage, neighbour, port name, NEW MLT ID / name /
+  VLAN, plan note, VLAN → I-SID, MLT, LACP, MACs, media, transceiver, evidence.
+* **One place to write.** In Excel, Engineering's ten installer columns are
+  `INDEX/MATCH` lookups into Cabling by Port ID, not copies: they cannot drift,
+  and sorting either tab keeps rows together. The read-back joins the tabs by
+  Port ID and takes the installer's fields from Cabling only; a CSV export
+  pairs `cabling*.csv` with `engineering*.csv`. Older one-tab sheets still read.
+* **Faceplate order**, not in-use first: the installer walks the switch. Ports
+  that stay (uplink, vIST) or look unused keep their place, shaded, with a note.
+* A VLAN without a resolved I-SID shades its Engineering row (a decision to
+  make before the window).
+
+**Naming** *(user, company standard)*: ports are not named, except uplinks and
+(v)ISTs - which ZTP sets up, so the generated configs name no port - and except
+on a **management switch** (`management_switches:` name globs in config.yaml),
+where ports carry the device's name. MLTs are named by `plan.mlt_name`, never
+after the device: `--generate-mlt` and the new-switch configs no longer carry
+the old MLT's name over.
+
+*Critic:* the formulas are only computed when Excel (or LibreOffice) opens the
+file; a workbook nobody opened shows them uncomputed to a script. **Accepted:**
+the read-back never needs them - it takes those fields from Cabling.
+*Field Engineer:* the rack sheet (D6) now overlaps the Cabling tab.
+**Open:** keep it as the print view, or drop it - the user's call.
+
+## D22 — The workbook cut to what a migration uses; the plan keeps A/B sides (2026-11-28)
+
+*(user)* The Cabling tab is the paper the installer carries: it must print on
+A4 landscape with every column. And: are all the Engineering columns needed?
+Decide, be honest about what a migration needs.
+
+**Printing.** Cabling prints on A4 landscape at full size: the ten columns have
+fixed widths that add up to 274 mm of the 277 mm a page with 1 cm margins
+holds (`excel.printed_width_mm`; a test fails if a column added later pushes it
+over). Header row on every page, one page per old switch, rows at least 24 pt
+(room for a handwritten rack or port), file / tab / date / page x of y on every
+page. The workbook opens on Cabling.
+
+**Engineering: 34 columns -> 21.** Kept: what verification, `--generate-mlt`,
+`--pins` and a human deciding something read. Cut:
+* Untagged VLAN, Tagging, Port VLANs, Port I-SIDs, MLT VLANs, MLT I-SIDs, MLT
+  VLAN → I-SID - one fact said seven times. **VLAN → I-SID** stays and carries
+  VLAN, I-SID and tagging (`695->2500695 (u)`); it shows what the new config
+  gives the link (an MLT member: the MLT's services), and the reader parses it
+  back.
+* **NEW VLAN** - only verification read it; the config generator ignored it.
+  Changing it gave a config and a verification that disagreed. A VLAN change
+  is an I-SID decision (`isid_conventions.explicit`), not a cell.
+* NEW MLT name, old MLT name - the standard names MLTs by port (D21).
+* Port name - it is in End device. VLAN source - an empty cell says
+  "(nothing read)" itself. Transceiver - merged into Media.
+
+**Tabs cut.** *Port Info* - every port is on Engineering now (usage runs with
+the MAC tables, which the sheets need). *Not moved* - those rows are on Cabling,
+shaded, with the reason; a link that did not fit is an error line in *Plan
+notes*. The audit tabs stay: they are the audit, not the sheet.
+
+**Rack sheet removed** (`--rack-sheet`, menu `r`). The printable Cabling tab
+is the rack paper, and two print versions of one link are two places to write
+it down. Supersedes the rack-sheet half of D6.
+
+**Planner** (findings of the realistic example, 2026-11-28):
+* Single-homed links keep their **side**: from the first switch of an old vIST
+  pair to the first new peer, the second to the second. Both firewalls of an HA
+  pair had been planned onto one new switch, because single-homed links were
+  balanced by count. A stack has no A/B side; there only a device whose name is
+  on two units keeps one (odd units first), the rest is balanced. A full side
+  spills over, flagged.
+* The **teaming hint** needs both sides of the old pair (or two units) and the
+  same VLANs: a firewall's data port and its management port on the OOB stack
+  had been offered as one teamed server.
+* **Modules**: a fibre or DAC link that moves says on Cabling what its new port
+  needs (the module the old port held); the *Plan* tab totals them per new
+  switch - the list to pack. Copper says nothing.
+
+*Critic:* the plan still does not know which new ports are SFP+ and which RJ45.
+**Open, for the user:** do the new switches mix media? If yes, `plan:` needs the
+port ranges per media, and placement has to respect them. *Answered yes: D23.*
+
+## D23 — The plan knows which new ports are RJ45 and which SFP (2026-11-29)
+
+The user: the new switches mix media, so the tool has to tell them apart.
+
+* **`plan.media`** maps port ranges to a cage: `{rj45: 1-24, sfp: 25-52}`.
+  Two kinds only. An SFP cage of any speed (SFP, SFP+, SFP28) is `sfp`: what
+  the planner has to get right is whether the cable goes in, not the speed.
+  When it is given, **every access port must be listed** - no default, for the
+  same reason `ports`/`uplinks` have none. Left out: every port takes anything,
+  as before.
+* **The cable a link needs** is read from the old port: the optic the switch
+  read, else the media type. Copper (`1000BaseTX`, `10GbTX`, a 1000BASE-T SFP
+  module) → RJ45; fibre and DAC → SFP; an empty cage (`40GbNone`) or nothing
+  → unknown.
+* **Placement** only uses ports that take the cable: dual-homed from the
+  lowest matching port up, single-homed from the highest matching port down -
+  the same rules inside each media block. An MLT needs the right cage at
+  every member's position on both peers.
+* **Unknown is planned as copper**, and said **once** in Plan notes, not on
+  every row: ERS reports no media at all, so on an ERS run it is every link.
+  Most access links are copper; a fibre one is plain to see at the rack.
+  *Critic:* this is a guess. Refusing to plan unknown links would make
+  `--plan` useless on ERS; a per-row warning would be noise on every row.
+* **No automatic copper-into-SFP fallback.** When RJ45 runs out the link is
+  *no room*, and the reason says a free SFP port with a 1000BASE-T module
+  would take it - a pin in the sheet. It costs a module and caps the link at
+  1G; that is the engineer's choice, not the planner's.
+* A **pin** onto the wrong cage is kept as written and reported as a problem.
+* **Modules** follow the new port: a link on a new RJ45 port needs none (the
+  old copper SFP stays behind). The Plan tab gets **Free by media** per switch.
+
+*Not done:* the old ERS port's media. Which ERS command lists its SFP modules
+was not checked, no capture of one is in the fixtures, and commands are only
+added from real output. A capture from a lab ERS would close the guess.
+*Superseded in part by D24* (copper SFPs, ERS modules).
+
+## D24 — The module belongs to the end device; a pack list; ERS gbic-info (2026-11-29)
+
+The user: "the module is bound to the end device. If the end device was SFP+
+(10 gig fibre) before, it's 10 gig fibre again after. Maybe some manual
+changes." The installer needs "which and how many SFPs" on the cabling sheet.
+And: is there no ERS command for the pluggables - and do old ERS not take
+modules?
+
+* **The module goes with the device.** A link that sat in a module gets an SFP
+  port and the same module - a copper SFP included (D23 had sent those to
+  RJ45). A fixed copper port goes to RJ45. VOSS: the optic it read, else a
+  media type that is a module (`10GbSR`, `Gbic1000BaseT`, `10GbTwinax`). The
+  manual changes stay manual: a copper SFP's device pinned onto RJ45 is not a
+  problem, and needs no module there.
+* **Modules to bring** under the Cabling rows, on a page of its own: count,
+  module, new switch, Packed, Port IDs (as ranges), a total per module. The
+  installer packs from the same paper they patch from. Unknown media is a
+  line of its own, never left out. *Critic:* the module names are what the
+  switches print, so one optic can show as two lines (`10GBASE-SR SFP+
+  (Extreme 10301)` and `10GbSR` where the optic was not read) - the part
+  number is what is bought, and only the read one has it.
+* **ERS: `show interfaces gbic-info`** (documented: `show interfaces
+  [<portlist>] gbic-info`, "display GBIC details"). Old ERS take modules:
+  the 5952GTS of the fixtures has four SFP+ cages, 4850GTS shared SFP ports,
+  5632FD is all SFP+. A port it lists with a module is a module; once the
+  output named any port, every port it does not list is fixed copper
+  (`RJ45 (no module)`). If nothing could be read, nothing is guessed: the
+  links stay unknown and the plan says so (D23).
+  *Critic:* the parser is **doc-derived** - field labels from an Avaya KB
+  example of an ES 470, values made up (`tests/fixtures/ers_doc_gbic`).
+  Colons, the empty-cage line and stack numbering are guesses; request B3.
+  If the real output has another shape, it reads as nothing - unknown, as
+  before - rather than as something wrong.

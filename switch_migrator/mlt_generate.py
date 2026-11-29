@@ -1,8 +1,9 @@
 """Generate the VOSS MLT configuration blocks for the new switches.
 
 Input is the filled-in cabling sheet: the technicians record which NEW switch
-and NEW port each old link lands on, and the planner may fill in a NEW MLT ID /
-NEW MLT name. From that this works out which new ports belong together in one
+and NEW port each old link lands on, and the planner may fill in a NEW MLT ID
+(the name follows the standard's template). From that this works out which new
+ports belong together in one
 aggregation and emits the config to create it.
 
 Two things it deliberately does NOT do:
@@ -139,19 +140,23 @@ def _sorted_ports(ports: list[str]) -> list[str]:
     return sorted(set(ports), key=port_sort_key)
 
 
-def _pick_name(rows: list[CablingRow], mlt_id: int) -> tuple[str, str]:
-    """(name, where it came from). Sheet first, old name as the fallback."""
+def _pick_name(rows: list[CablingRow], mlt_id: int, template: str) -> tuple[str, str]:
+    """(name, where it came from): the sheet's NEW MLT name, else the standard's
+    template on the first new port. Never the old MLT's name - old names often
+    name the device, and the standard names MLTs by port."""
     for row in rows:
         if row.new_mlt_name:
             return row.new_mlt_name, "sheet"
-    for row in rows:
-        if row.mlt_name:
-            return row.mlt_name, f"carried over from {row.old_switch}"
-    return f"MLT{mlt_id:03d}", "generated"
+    first = min((r.new_port for r in rows), key=port_sort_key)
+    try:
+        return standard.mlt_name_for_new_lag(first, template), "standard name"
+    except standard.ConventionError:
+        return f"MLT{mlt_id:03d}", "generated"
 
 
 def plan(sheet: Sheet, smlt: bool = True, lacp: bool | None = None,
-         flex_uni: bool = True) -> MltGenerateResult:
+         flex_uni: bool = True,
+         name_template: str = standard.DEFAULT_MLT_NAME) -> MltGenerateResult:
     """Work out the MLTs to create from a filled-in cabling sheet.
 
     smlt/flex_uni describe the target design (SMLT pairs on flex-UNI leaves).
@@ -172,7 +177,7 @@ def plan(sheet: Sheet, smlt: bool = True, lacp: bool | None = None,
         switch, mlt_id = key.switch, key.mlt_id
         first = members[0]
         id_source = "sheet" if key.from_sheet else f"carried over from {first.old_switch}"
-        name, name_source = _pick_name(members, mlt_id)
+        name, name_source = _pick_name(members, mlt_id, name_template)
 
         old_mlts = sorted({f"{r.old_switch} MLT {r.mlt_id}" for r in members
                            if r.mlt_id is not None})
@@ -181,7 +186,7 @@ def plan(sheet: Sheet, smlt: bool = True, lacp: bool | None = None,
             members=_sorted_ports([r.new_port for r in members]),
             smlt=smlt, flex_uni=flex_uni,
             lacp=lacp if lacp is not None else _lacp_from_sheet(members),
-            id_source=id_source if id_source == "sheet" else name_source,
+            id_source=id_source if id_source == "sheet" else f"{id_source}, name: {name_source}",
             old_mlt=", ".join(old_mlts),
             neighbors=sorted({r.neighbor for r in members if r.neighbor}),
             vlans=sorted({v for r in members for v in r.expected_vlans}),

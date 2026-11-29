@@ -281,3 +281,27 @@ def test_a_crash_part_way_keeps_what_was_read_and_drops_the_config(tmp_path: Pat
     assert audit.ports                                   # read before the crash
     assert any("stopped part-way" in e for e in audit.errors)
     assert audit.running_config == ""
+
+
+def test_ers_modules_come_from_gbic_info(tmp_path, cfg):
+    """ERS has no media column: a port gbic-info lists with a module is a
+    module (SFP on the new switch), every other port is fixed copper - but
+    only once the output could be read at all."""
+    d = tmp_path / "ers1"
+    shutil.copytree(FIXTURES / "ers", d)
+    shutil.copy(FIXTURES / "ers_doc_gbic" / "show_interfaces_gbic_info.txt", d)
+    audit = collect_switch(SwitchTarget("ers1", "ers1", Platform.ERS),
+                           OfflineRunner("ers1", tmp_path), cfg, Reads(macs=True))
+    ports = {p.port: p for p in audit.ports}
+    assert ports["49"].transceiver == "10GBASE-SR AVAYA AA1403015-E6"
+    assert ports["49"].cable == "sfp"
+    assert ports["1"].media == "RJ45 (no module)"
+    assert ports["1"].cable == "rj45"
+    assert ports["1"].plug == ""
+
+    # unreadable output: nothing is guessed
+    (d / "show_interfaces_gbic_info.txt").write_text("something else entirely\n")
+    audit = collect_switch(SwitchTarget("ers1", "ers1", Platform.ERS),
+                           OfflineRunner("ers1", tmp_path), cfg, Reads(macs=True))
+    assert all(p.cable == "" for p in audit.ports)
+    assert not [w for w in audit.warnings if "gbic" in w]

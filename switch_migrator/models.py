@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TypedDict
@@ -87,6 +88,22 @@ def tagging_summary(bindings: list[VlanBinding]) -> str:
     return "mixed"
 
 
+# media type of a fixed copper port: '1000BaseTX', '10GbTX', '100/1000BaseT', or
+# what the ERS collection writes for a port gbic-info lists no module on. Not
+# '10GbTwinax' - a DAC needs a cage.
+_COPPER = re.compile(r"(base-?tx?|gbtx?|rj45)(?![a-z])")
+
+# what a cable needs on the new switch (see PortState.cable)
+RJ45 = "rj45"
+SFP = "sfp"
+# media of an ERS port that gbic-info shows without a module
+ERS_NO_MODULE = "RJ45 (no module)"
+
+
+def is_copper(text: str) -> bool:
+    return bool(_COPPER.search(text.lower()))
+
+
 @dataclass
 class SourceStatus:
     """Whether one collected source answered, for the coverage report.
@@ -141,6 +158,32 @@ class PortState:
         """Which sources the VLAN/I-SID cell was built from (provenance)."""
         return ",".join(sorted({part for b in self.bindings
                                 for part in b.source.split(",") if part}))
+
+    @property
+    def plug(self) -> str:
+        """The module the old port held - the end device keeps it: what was
+        10G SR fibre is 10G SR fibre on the new switch. '' for a fixed copper
+        port. The module the switch read, else the media type ('10GbSR',
+        'Gbic1000BaseT')."""
+        if self.transceiver:
+            return self.transceiver
+        return self.media.strip() if self.cable == SFP else ""
+
+    @property
+    def cable(self) -> str:
+        """The port the link needs on the new switch: SFP for anything that
+        sat in a module (fibre, DAC, and a copper SFP too - the module goes
+        with the end device), RJ45 for a fixed copper port, '' when the old
+        switch did not say (an ERS without gbic-info; an empty cage reads
+        '40GbNone')."""
+        if self.transceiver.strip():
+            return SFP
+        media = self.media.strip().lower()
+        if not media or "none" in media:
+            return ""
+        if media.startswith("gbic") or not is_copper(media):
+            return SFP
+        return RJ45
 
 
 @dataclass

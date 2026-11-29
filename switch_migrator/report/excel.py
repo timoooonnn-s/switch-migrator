@@ -27,6 +27,7 @@ one produced by an older build.
 from __future__ import annotations
 
 import csv
+import math
 import re
 from datetime import datetime
 from pathlib import Path
@@ -56,13 +57,16 @@ INLINE_LIST_MAX = 255
 
 # Bumped whenever the cabling sheet's columns change in a way that a read-back
 # should know about. Recorded in the hidden stamp sheet.
-SHEET_SCHEMA = 4
+SHEET_SCHEMA = 5
 STAMP_SHEET = "_migrator"
 
 _FILLS = {
     "ok": PatternFill("solid", start_color="C6EFCE"),
     "warn": PatternFill("solid", start_color="FFEB9C"),
     "error": PatternFill("solid", start_color="FFC7CE"),
+    # a row nobody re-patches (uplink, vIST, a dead port): there to be looked
+    # at, not worked on
+    "muted": PatternFill("solid", start_color="EDEDED"),
 }
 _HEADER_FILL = PatternFill("solid", start_color="1F3864")
 _HEADER_FONT = Font(bold=True, color="FFFFFF", size=11)
@@ -120,7 +124,8 @@ def _write_header(ws: Worksheet, table: Table) -> None:
     ws.append(table.headers)
     for index, header in enumerate(table.headers, start=1):
         cell = ws.cell(row=1, column=index)
-        cell.fill = (_MANUAL_HEADER_FILL if header in table.manual_columns
+        cell.fill = (_MANUAL_HEADER_FILL
+                     if header in table.manual_columns or header in table.linked_columns
                      else _HEADER_FILL)
         cell.font = _HEADER_FONT
         cell.alignment = Alignment(vertical="center", horizontal="center",
@@ -177,14 +182,59 @@ def _add_page_breaks(ws: Worksheet, table: Table) -> None:
         previous = value
 
 
+# A4 landscape, 1 cm side margins: what a printed sheet has to fit into
+PAGE_WIDTH_MM = 297.0
+SIDE_MARGIN_IN = 0.4
+_MM_PER_INCH = 25.4
+# Calibri 11: a column of width w is about 7*w+5 pixels at 96 dpi
+_PX_PER_CHAR, _PX_PER_COLUMN, _DPI = 7, 5, 96
+# one wrapped line of Calibri 11, in points, and the padding around a cell's text
+_LINE_PT, _CELL_PAD_PT = 14.5, 6.0
+
+
+def printed_width_mm(widths: list[float]) -> float:
+    """How wide these columns print at 100 %."""
+    px = sum(w * _PX_PER_CHAR + _PX_PER_COLUMN for w in widths)
+    return px / _DPI * _MM_PER_INCH
+
+
+def printable_width_mm() -> float:
+    return PAGE_WIDTH_MM - 2 * SIDE_MARGIN_IN * _MM_PER_INCH
+
+
 def _setup_printing(ws: Worksheet, table: Table) -> None:
+    """A4 landscape, every column on the page, the header row on every page, one
+    page per group (old switch), and on each page which tab, when and which
+    page - a printout that comes back from the floor still says what it is."""
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.orientation = "landscape"
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0
     ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    ws.page_margins.left = ws.page_margins.right = SIDE_MARGIN_IN
+    ws.page_margins.top = ws.page_margins.bottom = 0.6
+    ws.page_margins.header = ws.page_margins.footer = 0.25
+    ws.oddHeader.left.text = "&F"
+    ws.oddHeader.center.text = "&A"
+    ws.oddHeader.right.text = "printed &D &T"
+    ws.oddFooter.center.text = "page &P of &N"
     ws.print_title_rows = "1:1"
     ws.print_options.horizontalCentered = True
     _add_page_breaks(ws, table)
+
+
+def _row_heights(ws: Worksheet, table: Table) -> None:
+    """Room to write in, and wrapped text never cut off on paper (Excel does
+    not grow a row for wrapped text it did not lay out itself)."""
+    if not table.min_row_height:
+        return
+    wrapped = [(i, table.column_widths.get(h, _WRAP_WIDTH))
+               for i, h in enumerate(table.headers) if h in table.wrap_columns]
+    for offset, row in enumerate(table.rows):
+        lines = max([math.ceil(len(str(row[i])) / max(width - 1, 1)) for i, width in wrapped]
+                    + [1])
+        ws.row_dimensions[FIRST_DATA_ROW + offset].height = max(
+            table.min_row_height, lines * _LINE_PT + _CELL_PAD_PT)
 
 
 def _freeze(ws: Worksheet, table: Table) -> None:
@@ -193,9 +243,60 @@ def _freeze(ws: Worksheet, table: Table) -> None:
     ws.freeze_panes = f"{get_column_letter(columns + 1)}2" if columns else "A2"
 
 
-def _write_table(wb: Workbook, table: Table, used_titles: set[str]) -> None:
-    ws = wb.create_sheet(title=_sheet_title(table.title, used_titles))
+# the column both linked tabs find a row by
+LINK_KEY = "Port ID"
+
+
+def _quoted(title: str) -> str:
+    return "'" + title.replace("'", "''") + "'"
+
+
+def _link_formulas(table: Table, source: Table | None,
+                   source_title: str) -> dict[int, str]:
+    """{column index: formula template with {row}} for the linked columns.
+
+    Looked up by Port ID rather than by row number, so sorting or filtering
+    either tab never shows one link's cell on another link's row. ""& makes an
+    empty source cell show empty instead of 0.
+    """
+    if source is None or LINK_KEY not in table.headers or LINK_KEY not in source.headers:
+        return {}
+    key = get_column_letter(table.headers.index(LINK_KEY) + 1)
+    src_key = get_column_letter(source.headers.index(LINK_KEY) + 1)
+    sheet = _quoted(source_title)
+    out = {}
+    for header in table.linked_columns:
+        if header not in table.headers or header not in source.headers:
+            continue
+        col = get_column_letter(source.headers.index(header) + 1)
+        out[table.headers.index(header)] = (
+            f'=IFERROR(""&INDEX({sheet}!${col}:${col},MATCH(${key}{{row}},'
+            f'{sheet}!${src_key}:${src_key},0)),"")')
+    return out
+
+
+def _add_link_prompts(ws: Worksheet, table: Table, linked: dict[int, str],
+                      last_row: int) -> None:
+    """Say where to write instead, on the cells that only show another tab."""
+    if not linked or last_row < FIRST_DATA_ROW:
+        return
+    dv = DataValidation(showInputMessage=True, allow_blank=True)
+    dv.promptTitle = "Shown from the Cabling tab"
+    dv.prompt = f"Write this on '{table.linked_table}'; this cell follows it."
+    ws.add_data_validation(dv)
+    for index in linked:
+        letter = get_column_letter(index + 1)
+        dv.add(f"{letter}2:{letter}{last_row}")
+
+
+def _write_table(wb: Workbook, table: Table, used_titles: set[str],
+                 written: dict[str, tuple[Table, str]]) -> None:
+    title = _sheet_title(table.title, used_titles)
+    written[table.title] = (table, title)
+    ws = wb.create_sheet(title=title)
     _write_header(ws, table)
+    source, source_title = written.get(table.linked_table, (None, ""))
+    linked = _link_formulas(table, source, source_title)
 
     manual = {i for i, h in enumerate(table.headers)
               if h in table.manual_columns}
@@ -210,7 +311,10 @@ def _write_table(wb: Workbook, table: Table, used_titles: set[str]) -> None:
         for index in range(len(table.headers)):
             cell = ws.cell(row=excel_row, column=index + 1)
             cell.border = _GRID
-            if index in manual:
+            if index in linked:
+                cell.value = linked[index].format(row=excel_row)
+                cell.fill = _MANUAL_FILL    # the same look as where it is written
+            elif index in manual:
                 # the technician's columns keep their own shading even on a
                 # coloured row - that is where the eye has to land
                 cell.fill = _MANUAL_FILL
@@ -227,12 +331,17 @@ def _write_table(wb: Workbook, table: Table, used_titles: set[str]) -> None:
                 cell.alignment = Alignment(vertical="top")
 
     _freeze(ws, table)
-    ws.auto_filter.ref = ws.dimensions
+    last_row = ws.max_row
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(table.headers))}{last_row}"
     for index, header in enumerate(table.headers, start=1):
         ws.column_dimensions[get_column_letter(index)].width = \
-            _column_width(table, index - 1, header)
-    _add_validations(ws, table, ws.max_row)
+            table.column_widths.get(header) or _column_width(table, index - 1, header)
+    _row_heights(ws, table)
+    _add_validations(ws, table, last_row)
+    _add_link_prompts(ws, table, linked, last_row)
     _setup_printing(ws, table)
+    if table.summary_title:
+        _write_summary(ws, table, last_row, protect)
     if protect:
         # a guard rail against overwriting collected data by accident, not a
         # lock: no password, and every fill-in column is left editable
@@ -241,6 +350,44 @@ def _write_table(wb: Workbook, table: Table, used_titles: set[str]) -> None:
         ws.protection.selectLockedCells = False
         ws.protection.autoFilter = False
         ws.protection.sort = False
+
+
+def _write_summary(ws: Worksheet, table: Table, last_row: int, protect: bool) -> None:
+    """The block under the rows (the pack list), on a page of its own: a title
+    row, a header row and its rows, each value merged over the table columns
+    its summary column spans."""
+    ws.row_breaks.append(Break(id=last_row))
+    title_row = last_row + 2
+    ws.cell(row=title_row, column=1, value=table.summary_title).font = Font(bold=True, size=14)
+    ws.row_dimensions[title_row].height = 24
+    starts, column = [], 1
+    for _header, span in table.summary_columns:
+        starts.append((column, column + span - 1))
+        column += span
+    widths = [sum(ws.column_dimensions[get_column_letter(c)].width or _WRAP_WIDTH
+                  for c in range(a, b + 1)) for a, b in starts]
+    manual = {i for i, (h, _) in enumerate(table.summary_columns) if h in table.summary_manual}
+    rows: list[list[object]] = [[h for h, _ in table.summary_columns], *table.summary]
+    for offset, values in enumerate(rows):
+        r = title_row + 1 + offset
+        lines = 1
+        for i, ((a, b), value) in enumerate(zip(starts, values, strict=True)):
+            text = value if isinstance(value, (int, float)) else str(value)
+            if b > a:
+                ws.merge_cells(start_row=r, start_column=a, end_row=r, end_column=b)
+            for c in range(a, b + 1):
+                ws.cell(row=r, column=c).border = _GRID
+            cell = ws.cell(row=r, column=a, value=text)
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+            if offset == 0:
+                cell.fill = _MANUAL_HEADER_FILL if i in manual else _HEADER_FILL
+                cell.font = _HEADER_FONT
+            elif i in manual:
+                cell.fill = _MANUAL_FILL
+                if protect:
+                    cell.protection = Protection(locked=False)
+            lines = max(lines, math.ceil(len(str(text)) / max(widths[i] - 1, 1)))
+        ws.row_dimensions[r].height = max(table.min_row_height, lines * _LINE_PT + _CELL_PAD_PT)
 
 
 def _write_stamp(wb: Workbook, tables: list[Table], meta: dict[str, str] | None) -> None:
@@ -266,9 +413,20 @@ def write_excel(tables: list[Table], path: Path, meta: dict[str, str] | None = N
     wb = Workbook()
     wb.remove(wb.active)
     used_titles: set[str] = set()
+    # a linked table looks its source up by the source's sheet title, which may
+    # have been shortened or numbered - so tables are written in order and
+    # every title is remembered
+    written: dict[str, tuple[Table, str]] = {}
     for table in tables:
-        _write_table(wb, table, used_titles)
+        _write_table(wb, table, used_titles, written)
     _write_stamp(wb, tables, meta)
+    # a workbook with a cabling sheet opens on it: it is what gets printed
+    first = next((i for i, ws in enumerate(wb.worksheets)
+                  if ws.title.lower().startswith("cabling")), None)
+    if first is not None:
+        wb.active = first
+        for ws in wb.worksheets:
+            ws.sheet_view.tabSelected = ws is wb.worksheets[first]
     path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(path)
 

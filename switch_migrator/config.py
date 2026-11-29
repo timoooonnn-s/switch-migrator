@@ -7,6 +7,7 @@ from an interactive prompt.
 
 from __future__ import annotations
 
+import fnmatch
 import getpass
 import os
 import sys
@@ -130,11 +131,15 @@ class PlanSettings:
     `mlt_name` names new MLTs: {slot}, {port} (the first member) and {id}.
     `port_lines` close every new flex-UNI access port - the hygiene set seen on
     the production access port.
+    `media` is for a model that mixes RJ45 and SFP ports: port number -> 'rj45'
+    or 'sfp', so a fibre link is never planned onto a copper port. Empty: every
+    access port takes any cable.
     """
     ports: int | None = None
     uplinks: int | None = None
     mlt_name: str = "f{slot}{port}"
     port_lines: list[str] = field(default_factory=lambda: list(DEFAULT_PORT_LINES))
+    media: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -181,6 +186,14 @@ class Config:
     mac_check: MacCheckSettings = field(default_factory=MacCheckSettings)
     # the new switches a --plan fills
     plan: PlanSettings = field(default_factory=PlanSettings)
+    # Management switches (globs on the switch name). The company standard
+    # names no ports on a normal switch - only on a management switch do the
+    # generated configs carry the port's name (the device on it).
+    management_switches: list[str] = field(default_factory=list)
+
+    def is_management_switch(self, name: str) -> bool:
+        lowered = name.lower()
+        return any(fnmatch.fnmatch(lowered, p.lower()) for p in self.management_switches)
 
 
 def _require(data: dict[str, Any], key: str, path: Path) -> Any:
@@ -227,8 +240,19 @@ def load_config(path: Path, require_fabric: bool = True) -> Config:
         console_server=_console_server(data, path),
         mac_check=_mac_check(data, path),
         plan=_plan(data, path),
+        management_switches=_patterns(data, "management_switches", path),
         source=path,
     )
+
+
+def _patterns(data: dict[str, Any], key: str, path: Path) -> list[str]:
+    raw = data.get(key) or []
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        raise ConfigError(f"{path}: '{key}' must be a list of name patterns, "
+                          f"e.g. ['*-mgmt-*']")
+    return [str(p) for p in raw]
 
 
 def _section(data: dict[str, Any], key: str, path: Path, shape: str) -> dict[str, Any]:
@@ -395,7 +419,7 @@ def _mac_check(data: dict[str, Any], path: Path) -> MacCheckSettings:
 def _plan(data: dict[str, Any], path: Path) -> PlanSettings:
     raw = _section(data, "plan", path, "'ports', 'uplinks' and/or 'mlt_name'")
     try:
-        return PlanSettings(
+        settings = PlanSettings(
             ports=int(raw["ports"]) if raw.get("ports") is not None else None,
             uplinks=int(raw["uplinks"]) if raw.get("uplinks") is not None else None,
             mlt_name=str(raw.get("mlt_name") or "f{slot}{port}"),
@@ -405,6 +429,52 @@ def _plan(data: dict[str, Any], path: Path) -> PlanSettings:
         )
     except (TypeError, ValueError):
         raise ConfigError(f"{path}: plan ports/uplinks must be numbers") from None
+    settings.media = _plan_media(raw.get("media"), path)
+    return settings
+
+
+# the cages a new port can have (plan.media); kept in step with models.RJ45/SFP
+PLAN_MEDIA = ("rj45", "sfp")
+
+
+def _plan_media(raw: Any, path: Path) -> dict[int, str]:
+    """plan.media: {rj45: '1-24', sfp: '25-48'} -> {1: 'rj45', ..., 48: 'sfp'}.
+    A range is '1-24', '1-12, 37-48', a number or a list of those."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: plan.media must map rj45/sfp to port ranges, "
+                          f"e.g. {{rj45: '1-24', sfp: '25-48'}}")
+    out: dict[int, str] = {}
+    for name, ranges in raw.items():
+        kind = str(name).strip().lower()
+        if kind not in PLAN_MEDIA:
+            raise ConfigError(f"{path}: plan.media '{kind}' - only "
+                              f"{' and '.join(PLAN_MEDIA)} (an SFP cage of any speed is 'sfp')")
+        for number in _port_numbers(ranges, path, kind):
+            if out.get(number, kind) != kind:
+                raise ConfigError(f"{path}: plan.media lists port {number} as "
+                                  f"both {out[number]} and {kind}")
+            out[number] = kind
+    return out
+
+
+def _port_numbers(raw: Any, path: Path, kind: str) -> list[int]:
+    items = raw if isinstance(raw, list) else [raw]
+    numbers: list[int] = []
+    for item in items:
+        for piece in str(item).split(","):
+            part = piece.strip()
+            low, _, high = part.partition("-")
+            try:
+                a, b = int(low), int(high or low)
+            except ValueError:
+                raise ConfigError(f"{path}: plan.media {kind}: '{part}' is not a "
+                                  f"port number or range like 1-24") from None
+            if a < 1 or b < a:
+                raise ConfigError(f"{path}: plan.media {kind}: bad range '{part}'")
+            numbers += range(a, b + 1)
+    return numbers
 
 
 def load_inventory(path: Path) -> list[SwitchTarget]:

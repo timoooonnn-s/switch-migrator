@@ -25,7 +25,7 @@ from switch_migrator.report.migration import (
     assign_port_uids,
     build_cabling,
     build_commands,
-    build_port_info,
+    build_engineering,
 )
 from switch_migrator.report.tables import Table
 
@@ -127,38 +127,37 @@ def test_uids_are_sequential_and_stable():
     assert [p.uid for p in a.ports] == ["P0004", "P0005", "P0006"]
 
 
-def test_port_info_lists_every_port_with_migration_columns():
+def test_the_engineering_tab_carries_what_the_link_needs():
     a = _audit_with_ports()
     assign_port_uids([a])
-    t = build_port_info([a])
-    assert len(t.rows) == len(a.ports)            # ALL ports, incl. the down one
+    t = build_engineering([a])
     hdr = t.headers
     row = t.rows[0]
     assert row[hdr.index("Port ID")] == "P0001"
-    assert row[hdr.index("Device on port")] == "srv-a"
+    assert row[hdr.index("End device")] == "srv-a"
+    assert row[hdr.index("Neighbor (LLDP)")] == "srv-a"
     assert row[hdr.index("MAC addresses")] == "00:11:22:00:00:01"
-    assert row[hdr.index("VLAN IDs")] == "695"
-    assert row[hdr.index("I-SIDs")] == "2500695"
+    # one cell for VLANs, I-SIDs and tagging - nothing said twice
     assert row[hdr.index("VLAN -> I-SID")] == "695->2500695 (u)"
-    assert row[hdr.index("VLAN source")] == "running-config"
     assert row[hdr.index("Media")] == "10GbSR"
-    uplink = t.rows[2]
+    for gone in ("Untagged VLAN", "Tagging", "Port VLANs", "NEW VLAN", "NEW MLT name",
+                 "Port name", "VLAN source", "Transceiver"):
+        assert gone not in hdr, gone
+    uplink = t.rows[1]
     assert uplink[hdr.index("LACP")] == "yes"
-    assert uplink[hdr.index("MLT ID")] == 1
+    assert uplink[hdr.index("Old MLT ID")] == 1
 
 
 def test_cabling_sheet_only_connected_ports_with_blank_new_columns():
     a = _audit_with_ports()
     assign_port_uids([a])
-    t = build_cabling([a])
+    t = build_engineering([a])
     # 1/2 is down with no neighbor/MAC -> not something to re-patch
     assert len(t.rows) == len(a.ports) - 1
+    assert len(build_cabling([a]).rows) == len(t.rows)     # the same rows
     hdr = t.headers
     first = t.rows[0]
-    # the leading column is the port's UNTAGGED VLAN, not whichever VLAN
-    # happened to sort first - on a trunk that number meant nothing
-    assert first[hdr.index("Untagged VLAN")] == ACCESS_VLAN
-    assert first[hdr.index("VLAN -> I-SID")] == "695->2500695 (u)"
+    assert first[hdr.index("VLAN -> I-SID")] == f"{ACCESS_VLAN}->2500695 (u)"
     assert first[hdr.index("Rack (old)")] == ""        # filled in by hand
     assert first[hdr.index("Type")] == "access"
     assert first[hdr.index("Port ID")] == "P0001"
@@ -175,8 +174,8 @@ def test_mac_cap_shows_overflow_count():
     a.ports[0].macs = [f"00:11:22:00:00:{i:02x}" for i in range(10)]
     a.ports[0].mac_total = 37
     assign_port_uids([a])
-    cell = build_port_info([a]).rows[0][build_port_info([a]).headers
-                                        .index("MAC addresses")]
+    cell = build_engineering([a]).rows[0][build_engineering([a]).headers
+                                          .index("MAC addresses")]
     assert cell.endswith("(+27 more)")
 
 
@@ -279,22 +278,18 @@ def test_cabling_sheet_carries_mlt_and_port_vlans(tmp_path):
     audit = collect_switch(SwitchTarget("sw", "sw", Platform.VOSS),
                            OfflineRunner("sw", tmp_path), cfg, Reads(macs=True))
     assign_port_uids([audit])
-    t = build_cabling([audit])
+    t = build_engineering([audit])
     hdr = t.headers
-    for col in ("MLT ID", "MLT name", "MLT VLANs", "MLT I-SIDs",
-                "Port VLANs", "Port I-SIDs"):
-        assert col in hdr, col
-    # 1/1 is a member of MLT 35, which carries 34 VLANs on this box
+    # 1/1 is a member of MLT 35, which carries 34 VLANs on this box: the row
+    # shows the MLT's services - what the new MLT gets in its config
     row = next(r for r in t.rows if r[hdr.index("Old port")] == "1/1")
-    assert row[hdr.index("MLT ID")] == FIXTURE_MLT_ID
-    assert row[hdr.index("MLT name")] == "MLT035.s.1/2/23/24"
-    mlt_vlans = row[hdr.index("MLT VLANs")].split(",")
-    assert "174" in mlt_vlans
-    assert len(mlt_vlans) == MLT_35_VLANS
-    assert row[hdr.index("MLT I-SIDs")]          # mapped through the VLAN table
-    # a row with no MLT leaves those cells blank rather than inventing data
-    non_mlt = [r for r in t.rows if r[hdr.index("MLT ID")] == ""]
-    assert all(r[hdr.index("MLT VLANs")] == "" for r in non_mlt)
+    assert row[hdr.index("Old MLT ID")] == FIXTURE_MLT_ID
+    pairs = row[hdr.index("VLAN -> I-SID")].split(", ")
+    assert any(p.startswith("174->") for p in pairs)
+    assert len(pairs) == MLT_35_VLANS
+    # a row with no MLT leaves the MLT cell blank rather than inventing data
+    non_mlt = [r for r in t.rows if r[hdr.index("Old MLT ID")] == ""]
+    assert all(r[hdr.index("LACP")] == "" for r in non_mlt)
 
 
 def test_real_optics_columns_drop_the_ddm_flag():
@@ -340,11 +335,12 @@ def test_fdb_mlt_name_fans_out_to_member_ports(tmp_path):
 def test_cabling_sheet_has_new_mlt_placeholders():
     a = _audit_with_ports()
     assign_port_uids([a])
-    t = build_cabling([a])
-    hdr = t.headers
-    for col in ("NEW switch", "NEW port", "NEW MLT ID", "NEW MLT name", "NEW VLAN"):
-        assert col in hdr, col
-        assert all(r[hdr.index(col)] == "" for r in t.rows), f"{col} must be blank"
+    for t, columns in ((build_cabling([a]), ("NEW switch", "NEW port")),
+                       (build_engineering([a]), ("NEW MLT ID",))):
+        hdr = t.headers
+        for col in columns:
+            assert col in hdr, col
+            assert all(r[hdr.index(col)] == "" for r in t.rows), f"{col} must be blank"
 
 
 def test_per_location_cabling_sheets_stay_out_of_the_console():
@@ -375,8 +371,8 @@ def test_ports_are_in_faceplate_order_not_text_order():
     assign_port_uids([audit])
     assert {p.port: p.uid for p in ports} == {"1/1": "P0001", "1/2": "P0002",
                                               "1/10": "P0003"}
-    for table in (build_cabling([audit]), build_port_info([audit])):
-        column = table.headers.index("Old port" if "Old port" in table.headers else "Port")
+    for table in (build_cabling([audit]), build_engineering([audit])):
+        column = table.headers.index("Old port")
         assert [row[column] for row in table.rows] == ["1/1", "1/2", "1/10"]
 
 
@@ -399,10 +395,62 @@ def test_the_configured_port_name_reaches_the_sheets(tmp_path, platform, fixture
     audit = collect_switch(SwitchTarget("sw", "sw", platform),
                            OfflineRunner("sw", tmp_path), cfg, Reads(config=True))
     assert {p.port: p.name for p in audit.ports}.get(port) == name
-    info = build_port_info([audit])
-    row = next(r for r in info.rows if r[info.headers.index("Port")] == port)
-    assert row[info.headers.index("Port name")] == name
     cabling = build_cabling([audit])
-    names = [r[cabling.headers.index("Port name")] for r in cabling.rows]
-    assert name in names or not any(
-        r[cabling.headers.index("Old port")] == port for r in cabling.rows)
+    row = next(r for r in cabling.rows if r[cabling.headers.index("Old port")] == port)
+    # the installer's End device carries the name someone gave the port
+    assert name in row[cabling.headers.index("End device")]
+
+
+# --- the installer's tab and the engineer's -----------------------------------
+
+def _rack_walk() -> SwitchAudit:
+    """One old switch as the installer meets it: a live server, a dead port, a
+    degraded LAG leg, the uplink - not in that order on the faceplate."""
+    a = SwitchAudit(name="old-01", host="old-01", platform=Platform.VOSS, reachable=True)
+    a.ports = [
+        PortState(port="1/3", oper_up=False, usage="IN USE - degraded", mlt_id=5),
+        PortState(port="1/48", oper_up=True, is_uplink=True, usage="IN USE"),
+        PortState(port="1/1", oper_up=True, lldp_neighbor="srv-a", name="srv-a nic1",
+                  usage="IN USE",
+                  bindings=[VlanBinding(vlan=250, isid=None, tagging=UNTAGGED,
+                                        isid_note="unresolved")]),
+        PortState(port="1/2", oper_up=False, usage="LIKELY UNUSED"),
+    ]
+    assign_port_uids([a])
+    return a
+
+
+def test_the_installer_walks_the_faceplate():
+    """Rows in port order, dead and uplink ports in their place with a note -
+    at the rack every port is looked at, in order."""
+    t = build_cabling([_rack_walk()])
+    col = t.headers.index
+    assert [r[col("Old port")] for r in t.rows] == ["1/1", "1/2", "1/3", "1/48"]
+    notes = {r[col("Old port")]: r[col("Notes")] for r in t.rows}
+    assert notes["1/1"] == ""
+    assert "check nothing is plugged in" in notes["1/2"]
+    assert "check the cable" in notes["1/3"]
+    assert notes["1/48"].startswith("stays")
+    assert t.severities == [None, "muted", "warn", "muted"]
+    # the device as the switch saw it, and the name someone gave the port
+    assert t.rows[0][col("End device")] == 'srv-a "srv-a nic1"'
+
+
+def test_the_engineering_tab_flags_an_unresolved_isid():
+    eng = build_engineering([_rack_walk()])
+    assert eng.severities[0] == "warn"                 # 250 -> ? on 1/1
+    assert eng.rows[0][eng.headers.index("VLAN -> I-SID")] == "250->? (u)"
+    # the same rows, the same IDs, the same leading cells as the installer's tab
+    cab = build_cabling([_rack_walk()])
+    width = len(cab.headers)
+    assert [r[:width] for r in eng.rows] == cab.rows
+
+
+def test_a_run_without_the_fabric_does_not_flag_every_row():
+    """'(no fabric)' is the run's choice, not a decision left open."""
+    a = _rack_walk()
+    a.ports[2].bindings = [VlanBinding(vlan=110, isid=None, tagging=UNTAGGED,
+                                       isid_note="no-fabric")]
+    eng = build_engineering([a])
+    row = next(i for i, r in enumerate(eng.rows) if r[eng.headers.index("Old port")] == "1/1")
+    assert eng.severities[row] is None

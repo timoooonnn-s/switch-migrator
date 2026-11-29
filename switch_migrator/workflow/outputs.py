@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 from rich.console import Console
 
-from switch_migrator.cabling_sheet import Sheet
 from switch_migrator.config import Config
 from switch_migrator.config_extract import extract_voss_config
 from switch_migrator.config_generate import generate_voss_from_ers
@@ -19,7 +17,6 @@ from switch_migrator.parsers.ers_config import parse_ers_config
 from switch_migrator.plan import MigrationPlan
 from switch_migrator.report.excel import write_csv, write_excel
 from switch_migrator.report.migration import build_commands
-from switch_migrator.report.rack_sheet import build_rack_sheets
 from switch_migrator.workflow.report import Report
 
 
@@ -127,9 +124,4 @@ def write_config_extracts(audits: list[SwitchAudit], output_dir: Path,
     return written
 
 
-def write_rack_sheet(sheet: Sheet, output_dir: Path) -> Path:
-    """The rack sheet workbook, next to the other reports."""
 
-    path = output_dir / f"rack-sheet-{datetime.now():%Y%m%d-%H%M%S}.xlsx"
-    write_excel(build_rack_sheets(sheet), path)
-    return path

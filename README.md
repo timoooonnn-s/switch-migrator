@@ -236,7 +236,8 @@ Key settings in `config.yaml` (see the example file for full comments):
 | `inventory` | Default inventory file, so a plain `switch-migrator` needs no `-i`. Relative to the config file; a `switches.yaml` beside the config is picked up even without this key. |
 | `commands` | Per-command spelling overrides (e.g. `'show mlt': 'show mlt all'`), applied at the runner so dry-run, raw capture and offline replay all see the same spelling. A replacement must be ONE read-only command: it has to start with `show`, `terminal`/`term` or `enable`, and may not contain a newline or `;` — only the first command would be checked, and the rest would be sent unchecked. |
 | `console_server` | Terminal server for switches without a management IP: SSH to the console server, land on the switch's serial console, continue there (see below). |
-| `plan` | The new switch model for `--plan`: `ports` (all of them) and `uplinks` (how many of the last ones are fabric uplinks), `mlt_name` (template for new MLT names: `{slot}`, `{port}`, `{id}`; default `f{slot}{port}`) and `port_lines` (closing lines of every new access port; default `slpp-guard enable timeout 0`, `spanning-tree mstp edge-port true`). |
+| `plan` | The new switch model for `--plan`: `ports` (all of them) and `uplinks` (how many of the last ones are fabric uplinks), `mlt_name` (template for new MLT names: `{slot}`, `{port}`, `{id}`; default `f{slot}{port}`), `media` (for a model that mixes RJ45 and SFP ports: `{rj45: 1-24, sfp: 25-52}`, every access port listed) and `port_lines` (closing lines of every new access port; default `slpp-guard enable timeout 0`, `spanning-tree mstp edge-port true`). |
+| `management_switches` | Name globs of management switches, e.g. `['*-oob-*']`. The company standard names no ports on a normal switch: only on a new switch that matches does the generated config carry the port's `name` (the device on it). MLTs are always named by `plan.mlt_name`, never after the device. |
 | `mac_check` | Pacing of `--mac-watch`: `interval` seconds between rounds, at most `rounds`, stop after `stable` rounds without progress (defaults 120 / 15 / 3). |
 
 ### Console server (terminal server)
@@ -367,7 +368,7 @@ directory you started it in (`--where` prints which).
   2  Collect from devices  connect once; all outputs below reuse this data
   3  Audit vs fabric       compare every VLAN against the DvR fabric state
   4  Inventory report      port/MLT/VLAN state only, no fabric comparison
-  5  Migration sheets      port info + DC cabling sheet (+ the plan) + MAC-check commands
+  5  Migration sheets      cabling + engineering sheets (+ the plan) + MAC-check commands
   6  Config extract        neutralized VOSS config / generated ERS->VOSS draft
   7  Everything            run 3-6 in one go with the collected data
   8  Snapshot              save this session's data, or load an earlier one
@@ -376,7 +377,6 @@ directory you started it in (`--where` prints which).
   h  Health check          go/no-go before the window: what is already broken?
   k  Check new-switch config  before the paste: does it fit? after: did it take?
   m  Generate MLT blocks   new switches' MLT config from a filled-in cabling sheet
-  r  Rack sheet            print version of a filled-in cabling sheet for the technicians
   v  Verify migration      after the window: check every re-patched link
   c  Compare MAC snapshots two saved MAC folders, by MAC - connects to nothing
   a  Anonymise captures    a raw-capture folder, made safe to send - same column widths
@@ -474,32 +474,55 @@ file. Every port gets a **sequential migration ID** (`P0001`, …) assigned acro
 the whole run — the key that ties both sheets together when several old
 switches consolidate onto fewer new ones.
 
-* **Port Info** (all ports, in faceplate order) — Port ID, switch, port, the
-  port's configured **name**, device on the port (LLDP name / IP / SysDescr), MAC addresses, untagged VLAN, tagging, the
-  **VLAN → I-SID pairs**, the flat VLAN/I-SID lists, admin & oper state, LACP,
-  MLT ID & name, transceiver, media, uplink flag, usage and the VLAN source.
-* **Cabling** (connected ports only — what actually gets re-patched) —
-  deliberately wide, *one big paper*, so every row is self-contained at the
-  rack, and laid out in the order the work happens:
+* **Cabling** — the installer's sheet, the one that goes to the rack, **on
+  paper**: it prints on **A4 landscape at full size** (the ten columns are
+  sized to fill the page, nothing is shrunk), the header row on every page,
+  **one page per old switch**, rows tall enough to write in, and on every page
+  the file, the tab, the print date and "page x of y". Every port of the old
+  switches, in **faceplate order** (`1/2` before `1/10`):
+
+  | Port ID | End device | **Rack (old)** ✎ | Old switch | Old port | **Rack (new)** ✎ | **NEW switch** ✎ | **NEW port** ✎ | **Done** ✎ | **Notes** ✎ |
+  |---|---|---|---|---|---|---|---|---|---|
+
+  ✎ = written by hand: shaded, unlocked, stored as text (so `1/7` stays a port
+  and never becomes a date). **End device** is the LLDP neighbour plus the
+  port's configured name when it says something else (`fw-dc2-01 "fw-dc2-01
+  ethernet1/7"`) — often the only identity a device without LLDP has. The racks
+  are empty: no switch knows which rack it is in. **Notes** comes pre-filled
+  where the installer has to know something ("stays - the new switch has its
+  own uplinks", "not moving: looks unused - check nothing is plugged in", "link
+  was down on the old switch - check the cable"); those rows are shaded grey or
+  yellow. A fibre or DAC link that moves says what its new port needs ("new
+  port needs 10GBASE-SR SFP+"): the module the old port held. Copper says
+  nothing, and neither does a copper SFP pinned onto a new RJ45 port.
+  **Under the rows, on a page of its own: Modules to bring** - each module,
+  how many, for which new switch and which Port IDs, with a *Packed* box to
+  tick. Links whose media nobody read are counted on a line of their own, so
+  the list is never quietly short. Reading the sheet back stops at that title.
+* **Engineering** — the engineer's sheet: **the same rows, in the same order,
+  starting with the same ten columns**, so the planner and the installer point
+  at the same row and read the same words. In Excel those ten columns look the
+  row up on *Cabling* by Port ID — the installer writes on Cabling, and
+  Engineering always shows it; sorting or filtering either tab never mixes rows
+  up. Then what has to end up configured:
 
   | | Columns |
   |---|---|
-  | What the link is | Port ID, Usage, Type (access/mlt/uplink), Untagged VLAN, End device / neighbor, Port name |
-  | Where it is now | **Rack (old)** ✎, Old switch, Old port |
-  | Where it goes | **Rack (new)** ✎, **NEW switch** ✎, **NEW port** ✎, **NEW MLT ID** ✎, **NEW MLT name** ✎, **NEW VLAN** ✎ |
-  | What to configure | Tagging, VLAN → I-SID, MLT ID, MLT name, **LACP** (did the old MLT run it), MLT VLAN → I-SID, the flat VLAN/I-SID lists |
-  | Evidence | MAC addresses, Media, Why, VLAN source |
+  | The link | Usage, Why (the evidence), Type (access / mlt / uplink / vIST), Neighbor (LLDP) |
+  | The aggregation | Old MLT ID, **LACP** (did the old MLT run it), **NEW MLT ID** ✎, Plan note |
+  | What it carries | **VLAN → I-SID** — `695->2500695 (u), 110->10110 (t)`: VLAN, I-SID and tagging in one cell, exactly what the new port gets (an MLT member: the MLT's services). `(nothing read)` when no source said. |
+  | Evidence for the check | MAC addresses, Media (and the module) |
 
-  ✎ = filled in by hand. Those columns are shaded, unlocked and wide enough to
-  write in; everything derived from the devices is locked so it cannot be
-  edited by accident. **Rack (old)** and **Rack (new)** are new and deliberately
-  empty — no switch knows which rack it is in.
+  Nothing is said twice: the old flat VLAN / I-SID / tagging columns repeated
+  the VLAN → I-SID cell. The new MLT's name follows `plan.mlt_name`, so it is
+  not a column. A row with a VLAN whose I-SID nobody resolved (`250->?`) is
+  shaded yellow: a decision to make before the window.
 
-  Within each old switch the rows run in-use first, then in **faceplate
-  order** (`1/2` before `1/10`); Port IDs are assigned in faceplate order too.
-  **Port name** is the name configured on the old port (VOSS `name`, ERS
-  `name port`), read from the running-config the sheets already pull — often
-  the only identity a device without LLDP has.
+  Reading the file back (`--verify-migration`, `--generate-mlt`, `--pins`)
+  joins the two tabs by Port ID; the installer's columns are
+  always taken from Cabling. A CSV export reads back the same way: next to
+  `cabling.csv` the tool reads `engineering.csv`. A sheet written by an older
+  build (everything on one Cabling tab) is still read.
 * **`migration-commands-<stamp>.txt`** — per-port
   `show interfaces gigabitEthernet fdb-entry` commands to run on the **new**
   switch (each annotated with the Port ID, the
@@ -512,14 +535,15 @@ MAC addresses are capped at 10 per port with a `(+N more)` note. Pass
 `--new-switch a,b` names several and turns the sheet's **NEW switch** column
 into a dropdown of exactly those, so a target is picked rather than typed.
 
-The workbook prints: landscape, fit to width, the header row repeated on every
-page, and a page break whenever the old switch changes, so no rack's rows
-straddle two sheets of paper.
+Every tab prints on A4 landscape, fit to width, the header row repeated on every
+page, with a page break whenever the old switch changes, so no rack's rows
+straddle two sheets of paper. The Cabling tab needs no fitting: its columns are
+sized to the page.
 
 #### VLAN → I-SID, and tagged vs untagged
 
-Both sheets carry the port's VLANs and I-SIDs as **pairs**, not as two
-independent lists:
+The Engineering tab carries the link's VLANs and I-SIDs as **pairs**, not as
+two independent lists - for an MLT member, the MLT's (what the new MLT gets):
 
 ```
 735->2500735 (u), 100->2500100 (t), 174->(local), 2200->?
@@ -531,8 +555,9 @@ independent lists:
   `excluded_vlans`; `?` — the tool looked and found nothing. **A VLAN is never
   dropped for want of an I-SID**: a question mark is a task, a blank cell is a
   trap.
-* Untagged first, then by VLAN id. The flat `Port VLANs` / `Port I-SIDs`
-  columns stay beside them for filtering and sorting.
+* Untagged first, then by VLAN id. This one cell is the whole statement: the
+  reader takes VLANs, I-SIDs and tagging from it, so there are no flat VLAN /
+  I-SID / tagging columns beside it to disagree with it.
 
 Tagged-vs-untagged is what you actually configure on the new switch
 (`c-vid <vlan> port …` versus `untagged-traffic port …`), so it matters more
@@ -594,35 +619,52 @@ switch-migrator --from-snapshot output/snapshot-<stamp>.json --plan \
                 --new-switch leaf-01,leaf-02 --pins edited-cabling.xlsx
 ```
 
-`--plan` decides where every old link goes and pre-fills the cabling sheet's
-**NEW switch / NEW port / NEW MLT ID / NEW MLT name**, with a **Plan note**
-saying which rule placed it. It is the rule the planners used by hand:
+`--plan` decides where every old link goes and pre-fills **NEW switch / NEW
+port** on the Cabling tab and **NEW MLT ID** on the Engineering tab (the name
+follows `plan.mlt_name`), with a **Plan note** saying which rule placed it. It is the rule the planners used by hand:
 
 * **Dual-homed** — real MLTs, and an old SMLT across a vIST pair — from
   **port 1 upward, at the same port number on both new peers**. Two links per
   side take consecutive ports. The MLT id is **4xx of the first port** (1/1 →
   MLT 401) and the name comes from `plan.mlt_name` (default `f{slot}{port}`:
   `f11`, `f110`).
-* **Single-homed** from the **last access port downward**, balanced so both
-  peers fill equally.
+* **Single-homed** from the **last access port downward**, on the **side it
+  came from**: what was on the first switch of an old vIST pair goes to the
+  first new peer, the second to the second — so an HA pair (two firewalls,
+  two NICs of a server) that was split across the old pair stays split. On a
+  stack only a device whose name is on two units keeps a side (odd units →
+  first peer); everything without a side is balanced so both peers fill
+  equally. A full side spills to the other peer, flagged.
 * The **last N ports** (`--new-uplinks`) are the fabric uplinks and are never
   planned. Uplinks to the core and the old vIST link do not move.
-* **Unused ports** are left out but listed (sheet *Not moved*, and on the rack
-  sheet as "check that no cable is plugged in"); **uncertain** ports are planned
-  and flagged.
+* **Unused ports** are not planned but stay on the Cabling tab, shaded, with
+  "check nothing is plugged in"; **uncertain** ports are planned and flagged.
 * `--new-switch A,B,C,D` fills the pair A,B first, then C,D. What fits nowhere
   is reported, never squeezed in.
+* **Mixed media** (`plan.media`): the **module belongs to the end device**.
+  A link that sat in a module - fibre, DAC, a copper SFP - gets an SFP port
+  and the same module again (10G SR before, 10G SR after); a fixed copper
+  port gets an RJ45 port. The rules above apply inside each block. VOSS names
+  the module and media; on ERS `show interfaces gbic-info` says which ports
+  hold a module, and every other port is fixed copper. If that could not be
+  read, the ERS links are planned as copper and *Plan notes* says so once.
+  When RJ45 runs out the link is *no room*: a free SFP port with a 1000BASE-T
+  module would take it, and a copper SFP's device fits an RJ45 port without
+  its module - both are a pin you set, not a guess the planner makes.
 * The same input always gives the same plan (old switch, then old port, in
   faceplate order). The sheet stays editable: `--pins SHEET` keeps every NEW
   switch/port a human changed and plans the rest around it.
 
 A server teamed across two switches **without** LACP looks to the switch like
-two servers; the plan lists such candidates (same neighbour name on two
-switches or units) under *Plan notes* and leaves them as two plain ports. Give
-them the same NEW port on both peers by hand and plan again.
+two servers; the plan lists such candidates under *Plan notes* - the same
+neighbour name on both sides of the old pair (or on two stack units), carrying
+the same VLANs - and keeps one leg on each new peer. A device's data port and
+its management port share a name but not their VLANs, and are not listed.
 
-The new sheets: **Plan** (how full each new switch is), **Not moved** (and
-why), **Plan notes** (problems, hints, every flagged link).
+The plan's own tabs: **Plan** (how full each new switch is - per media on a
+mixed model - and which modules its new ports need: `14x 10GBASE-SR SFP+,
+2x 40GbCR4` - the list to pack) and
+**Plan notes** (problems, links that did not fit, hints, every flagged link).
 
 Because the NEW columns now hold the *plan*, the cabling sheet has a **Done**
 column. Once anybody ticks it (`x`, `yes`, `✓`), `--verify-migration` checks
@@ -734,8 +776,8 @@ Two deliberate choices:
   that exists when the sheet is written — the NEW columns are what gets filled
   in afterwards.
 
-Only the cabling sheet is split. The port info sheet, the audit tables, the
-health check and the verification stay whole.
+Only the Cabling and Engineering tabs are split. The audit tables, the plan,
+the health check and the verification stay whole.
 
 ### Config extraction (`--extract-config`, VOSS)
 
@@ -867,10 +909,13 @@ flex-uni enable
 exit
 ```
 
-The MLT id and name come from the sheet's **NEW MLT ID / NEW MLT name**
-columns when the planner filled them in, and are carried over from the old MLT
-when they didn't — so it produces something useful from a half-filled sheet and
-gets more precise as the sheet does. `--no-smlt` emits plain single-switch MLTs
+The MLT id comes from the sheet's **NEW MLT ID** when the planner filled it
+in, else it is carried over from the old MLT. The name follows `plan.mlt_name`
+on the first new port (`f11`) — never the old MLT's name, which often names
+the device (a sheet from an older build that has a NEW MLT name column is still
+honoured). So it
+produces something useful from a half-filled sheet and gets more precise as the
+sheet does. `--no-smlt` emits plain single-switch MLTs
 instead of SMLT pairs.
 
 **LACP is carried, never invented.** `lacp enable key <id>` is emitted only
@@ -892,23 +937,12 @@ leg per peer** is the normal dual-homed server shape and is not flagged;
 neither is an uplink facing **two** neighbours. Members the usage
 classification called dead are not expected to move.
 
-### During: the rack sheet (`--rack-sheet`)
+### During: the printed Cabling tab
 
-```bash
-switch-migrator --rack-sheet cabling.xlsx      # -> output/rack-sheet-<stamp>.xlsx
-```
-
-The print version of the filled-in cabling sheet, for the technicians in the
-aisle: one landscape page per old switch, ports in **faceplate order**, ten
-columns — Port ID, port, link (access / MLT / uplink), what is on it (LLDP
-neighbour and the configured port name), usage, NEW switch, NEW port, rack
-(new), a **Done** box and a note. Dead ports are left out; a port that was down
-says "identify at the rack", a port nothing identifies says "read the cable
-label", a link with no new port planned yet says so. Reads no device.
-
-It is deliberately **not** a second fill-in document: one link is written down
-in exactly one place, the cabling sheet. The rack sheet has no `Old port`
-column, so it is never read back by mistake.
+Print the **Cabling** tab (A4 landscape, one page per old switch) and take it
+to the rack. There is no separate print version any more: the tab the
+installer writes on is the paper they carry, so one link is written down in
+exactly one place. (`--rack-sheet` is gone; D22.)
 
 ### Before pasting: does the config fit the switch? (`--preflight`)
 
@@ -1185,9 +1219,9 @@ Output goes to `./output/` by default:
 
 * `migration-audit-<timestamp>.xlsx` — one workbook, color-coded, filterable,
   with a frozen header row. Always: **Summary**, **VLAN vs Fabric**, **Ports**,
-  **MLTs**, **Fabric I-SIDs**, **Coverage**, **Issues**. Plus **Port Info** and **Cabling**
-  with `--migration-sheets` (one `Cabling <site>` tab per location with
-  `--split-by-location`), **Health Summary** / **Health Check** with
+  **MLTs**, **Fabric I-SIDs**, **Coverage**, **Issues**. Plus **Cabling** and
+  **Engineering** with `--migration-sheets` (a pair per location with
+  `--split-by-location`; the workbook opens on Cabling), **Health Summary** / **Health Check** with
   `--health-check`, **Verification Summary** / **Verification** with
   `--verify-migration`,
 * `migration-commands-<timestamp>.txt` with `--migration-sheets`,
@@ -1241,7 +1275,7 @@ command. Then, per platform:
 | per-port VLAN/I-SID | `show interfaces gigabitEthernet i-sid` | — |
 | neighbors | `show lldp neighbor summary` → `show lldp neighbor` | `show lldp neighbor` → `... summary` |
 | learned MACs † | `show interfaces gigabitEthernet fdb-entry` **and** `show i-sid mac-address-entry` (flex-UNI MACs are only in the I-SID FDB) | `show mac-address-table` |
-| optics † | `show pluggable-optical-modules basic` | — |
+| optics † | `show pluggable-optical-modules basic` | `show interfaces gbic-info` (parser from the documentation until a capture confirms it) |
 | traffic counters † | `show interfaces gigabitEthernet statistics` | — |
 | model, release, uptime | `show sys-info` | `show sys-info` |
 | config ‡ | `show running-config` | `show running-config` |
@@ -1453,7 +1487,7 @@ switch_migrator/        # the migrator; `switch-migrator` on the command line
 ├── workflow/           # the pipeline both front ends drive
 │   ├── collect.py      # runners, per-switch collection, fabric, dry run
 │   ├── report.py       # compare, sheets, plan, health, verification -> tables
-│   ├── outputs.py      # workbook, CSV, configs, commands, rack sheet
+│   ├── outputs.py      # workbook, CSV, configs, commands
 │   └── macs.py         # the MAC check steps (migration_check)
 ├── menu.py             # interactive toolkit menu (session: collect once, reuse)
 ├── config.py           # YAML config/inventory loading, credential resolution
@@ -1487,8 +1521,7 @@ switch_migrator/        # the migrator; `switch-migrator` on the command line
 │   └── common.py       # port-list expansion, LLDP block parser
 └── report/
     ├── tables.py       # builds report tables once, shared by all renderers
-    ├── migration.py    # port info + cabling sheets, migration commands
-    ├── rack_sheet.py   # print version of the cabling sheet for the technicians
+    ├── migration.py    # cabling + engineering sheets, plan tables, migration commands
     ├── migration_tables.py  # health-check and verification tables
     ├── progress.py     # live per-device progress during collection
     └── excel.py        # xlsx + csv export; console.py renders to terminal

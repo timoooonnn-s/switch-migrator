@@ -51,8 +51,6 @@ _DESCRIPTIONS = [
                      "new switches - link, MACs back, neighbour, services."),
     ("health-check", "Before the window: what was already broken - degraded "
                      "MLTs, a split vIST, lost uplink redundancy."),
-    ("rack-sheet", "The print version of the cabling sheet for the technicians "
-                   "at the rack, one page per old switch."),
     ("preflight", "Before the paste: each generated new-switch config checked "
                   "against the switch it is for (ports, MLT ids, LACP)."),
     ("config-check", "After the paste: every statement of the generated configs "

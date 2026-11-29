@@ -220,7 +220,8 @@ def _check_vlans(row: CablingRow, v: PortVerdict, notes: list[str]) -> None:
     `untagged-traffic` with no VLAN at all. So when the sheet knows the old
     port's I-SIDs and the new port has every one of them, the services moved -
     comparing VLAN numbers alone warned on every port with a native VLAN. A
-    NEW VLAN set by the planner is a VLAN decision and is checked as one.
+    NEW VLAN (a column of sheets before schema 5) is a VLAN decision and is
+    checked as one.
     """
     expected_isids = set(v.isids_expected)
     if row.new_vlan is None and expected_isids \

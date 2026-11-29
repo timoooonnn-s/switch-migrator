@@ -113,10 +113,18 @@ def test_flex_uni_access_port_blocks_generated():
                                  matched_by_vlan={695: 2500695})
     text = res.text
     assert "interface GigabitEthernet 1/7" in text
-    assert 'name "srv-esx-01"' in text
+    assert 'name "srv-esx-01"' not in text          # a normal switch: no port names
     assert "flex-uni enable" in text
     # shutdown state carried over
     assert "1/49" not in text                            # uplink not a flex-uni port
+
+
+def test_a_management_switch_draft_keeps_the_port_names():
+    res = generate_voss_from_ers(_ers(), _cfg(isid_explicit={735: 2510735, 174: 2510174,
+                                                              2950: 2512950},
+                                              management_switches=["*-oob-*"]),
+                                 matched_by_vlan={695: 2500695}, device_name="dc2-oob-01")
+    assert 'name "srv-esx-01"' in res.text
 
 
 def test_cli_extract_config_ers_end_to_end(tmp_path):

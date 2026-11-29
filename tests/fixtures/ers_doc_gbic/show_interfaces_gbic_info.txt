@@ -1,0 +1,13 @@
+Port Number:           49
+  GBIC Type:           10GBASE-SR
+  Vendor Name:         AVAYA
+  Vendor OUI:          00176A
+  Vendor Part #:       AA1403015-E6
+  Vendor Revision:     A
+  Vendor Serial:       XYZ0001
+Port Number            50
+  GBIC Type            Unsupported
+  Vendor Name          AVAGO
+  Vendor Part #        AFBR-5601Z-NT1
+Port Number            51
+  GBIC Type            No GBIC present

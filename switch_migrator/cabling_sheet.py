@@ -1,10 +1,16 @@
 """Read a filled-in DC cabling sheet back in.
 
-The tool writes the cabling sheet with empty NEW switch / NEW port / NEW MLT
-columns; the planner and the technicians fill those in as they re-patch. This
-reads that same file back so the tool can generate the new MLT blocks and, once
-the window is over, verify every moved link against what the sheet says should
-have happened.
+The tool writes two tabs with the same rows: **Cabling**, the installer's (Port
+ID, end device, old and new rack / switch / port, Done, Notes), and
+**Engineering**, which starts with those columns and adds what the new port has
+to carry (VLANs, I-SIDs, MLT, LACP, MACs, the plan's NEW MLT ID / VLAN). The
+installer writes on Cabling only; Engineering shows those cells by lookup. This
+reads both and joins them by Port ID, so the tool can generate the new MLT
+blocks and, once the window is over, verify every moved link against what the
+sheet says should have happened. A .csv export works the same way: next to
+`cabling*.csv`, the `engineering*.csv` of the same name is read too.
+
+A sheet an older build wrote (everything on one Cabling tab) is read as before.
 
 It is deliberately forgiving, because a sheet that has been through a data
 centre at 3am is not pristine:
@@ -24,7 +30,7 @@ from __future__ import annotations
 import csv
 import io
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import date, time
 from pathlib import Path
 from typing import Any
@@ -32,7 +38,9 @@ from typing import Any
 from openpyxl import load_workbook
 
 from migration_check.portmap import read_csv_text, sniff_delimiter
+from switch_migrator.models import VlanBinding, tagging_summary
 from switch_migrator.report.excel import SHEET_SCHEMA, STAMP_SHEET
+from switch_migrator.report.tables import MODULES_TITLE
 
 # a stamp row: key | value
 KEY_AND_VALUE = 2
@@ -70,6 +78,7 @@ class CablingRow:
     lacp: bool | None = None
     # ticked by the technician once the cable is moved; None = left blank
     done: bool | None = None
+    notes: str = ""                  # the installer's notes (and the tool's hints)
     plan_note: str = ""              # why the plan put it there, or did not
     media: str = ""
     usage: str = ""
@@ -88,8 +97,8 @@ class CablingRow:
 
     @property
     def expected_vlans(self) -> list[int]:
-        """What the new port should carry: the planner's NEW VLAN when they
-        set one, otherwise what the old port carried."""
+        """What the new port should carry: what the old port carried. (A NEW
+        VLAN column, which sheets before schema 5 had, still overrides it.)"""
         if self.new_vlan is not None:
             return [self.new_vlan]
         return self.port_vlans or self.mlt_vlans
@@ -157,12 +166,16 @@ _COLUMNS = {
     "rackold": "rack_old",
     "racknew": "rack_new",
     "tagging": "tagging",
-    "enddeviceneighbor": "neighbor",
+    "enddeviceneighbor": "neighbor",   # sheet schema 4 and older
+    "neighborlldp": "neighbor",
+    "notes": "notes",
     "portname": "port_name",
     "macaddresses": "macs",
     "portvlans": "port_vlans",
     "portisids": "port_isids",
-    "mltid": "mlt_id",
+    "mltid": "mlt_id",               # sheet schema 4 and older
+    "oldmltid": "mlt_id",
+    "vlanisid": "vlan_pairs",
     "mltname": "mlt_name",
     "mltvlans": "mlt_vlans",
     "mltisids": "mlt_isids",
@@ -181,7 +194,14 @@ _COLUMNS = {
 # the rack, and their content is already carried by the flat VLAN/I-SID columns
 # beside them. Listing them here keeps the sheet from reporting its own
 # headers as "columns not written by this tool".
-_WRITE_ONLY = {"vlanisid", "mltvlanisid", "vlansource"}
+_WRITE_ONLY = {"mltvlanisid", "vlansource", "enddevice", "transceiver"}
+
+# what the installer owns: read from the Cabling tab, never from Engineering
+# (whose cells only show the Cabling tab's)
+_INSTALLER_FIELDS = {"uid", "old_switch", "old_port", "rack_old", "rack_new",
+                     "new_switch", "new_port", "done", "notes"}
+_BOOKKEEPING = {"row_number", "sheet", "problems"}
+ENGINEERING_PREFIX = "engineering"
 
 _INT_FIELDS = {"new_mlt_id", "new_vlan", "mlt_id"}
 _LIST_INT_FIELDS = {"port_vlans", "port_isids", "mlt_vlans", "mlt_isids"}
@@ -254,8 +274,34 @@ def _set_bool(row: CablingRow, field_name: str, text: str) -> None:
         row.problems.append(f"{field_name.upper()} '{text}' is neither yes nor no")
 
 
+# one entry of a VLAN -> I-SID cell: '695->2500695 (u)', 'untagged->10120 (u)',
+# '250->? (t)', '100->(local) (t)'
+_PAIR_RE = re.compile(r"^(\d+|untagged)->(\d+|\?|\([a-z -]+\))(?: \((t\+u|t|u)\))?$")
+
+
+def _set_pairs(row: CablingRow, text: str) -> None:
+    """The VLAN -> I-SID cell is the one place a current sheet says what the
+    link carries: VLANs, I-SIDs and tagging come from it. On an older sheet the
+    flat columns say the same and may set it again."""
+    bindings = []
+    for entry in (e.strip() for e in text.split(",")):
+        m = _PAIR_RE.match(entry)
+        if m is None:
+            continue                    # '(nothing read)', a note a human added
+        vlan = None if m.group(1) == "untagged" else int(m.group(1))
+        isid = int(m.group(2)) if m.group(2).isdigit() else None
+        bindings.append(VlanBinding(vlan, isid, m.group(3) or ""))
+    if not bindings:
+        return
+    row.port_vlans = sorted({b.vlan for b in bindings if b.vlan is not None})
+    row.port_isids = sorted({b.isid for b in bindings if b.isid is not None})
+    row.tagging = tagging_summary(bindings) or row.tagging
+
+
 def _set_field(row: CablingRow, field_name: str, text: str) -> None:
-    if field_name in _INT_FIELDS:
+    if field_name == "vlan_pairs":
+        _set_pairs(row, text)
+    elif field_name in _INT_FIELDS:
         _set_int(row, field_name, text)
     elif field_name in _LIST_INT_FIELDS:
         setattr(row, field_name, _ints(text))
@@ -326,10 +372,17 @@ def _read_stamp(wb: Any) -> dict[str, str]:   # an openpyxl Workbook
     return stamp
 
 
+_Tables = list[tuple[str, list[list[object]]]]
+
+
+def _is_engineering(name: str) -> bool:
+    return name.lower().startswith(ENGINEERING_PREFIX)
+
+
 def _rows_from_xlsx(path: Path,
-                    sheet_name: str | None) -> tuple[list[tuple[str, list[list[object]]]],
-                                                     dict[str, str]]:
-    """Every worksheet that looks like a cabling sheet, in workbook order.
+                    sheet_name: str | None) -> tuple[_Tables, _Tables, dict[str, str]]:
+    """Every worksheet that looks like a cabling sheet, in workbook order, and
+    the Engineering tabs beside them.
 
     ALL of them, not just the first: --split-by-location writes one worksheet
     per site ('Cabling Frankfurt', 'Cabling Munich'), and reading only the
@@ -347,10 +400,13 @@ def _rows_from_xlsx(path: Path,
         else:
             names = list(wb.sheetnames)
         # A workbook this tool wrote (it carries the stamp) also holds tables
-        # that are not fill-in sheets but have an 'Old port' column (Not moved,
+        # that are not fill-in sheets but have an 'Old port' column (Not moved in older builds,
         # Verification). Reading those as cabling rows would count a link twice,
         # so in such a workbook only the Cabling tabs count - unless a human
         # renamed them all, in which case the header decides as for any file.
+        engineering = [(n, [list(row) for row in wb[n].iter_rows(values_only=True)])
+                       for n in wb.sheetnames if _is_engineering(n)]
+        names = [n for n in names if not _is_engineering(n)]
         if stamp and not sheet_name:
             cabling_tabs = [n for n in names if n.lower().startswith("cabling")]
             names = cabling_tabs or names
@@ -365,15 +421,20 @@ def _rows_from_xlsx(path: Path,
             raise SheetError(
                 f"{path}: no worksheet has an 'Old port' column - is this a "
                 f"cabling sheet? (sheets: {', '.join(wb.sheetnames)})")
-        return out, stamp
+        return out, engineering, stamp
     finally:
         wb.close()
 
 
 def _parse_table(where: str, raw: list[list[object]], sheet: Sheet, path: Path) -> None:
+    sheet.rows += _table_rows(where, raw, sheet, path)
+
+
+def _table_rows(where: str, raw: list[list[object]], sheet: Sheet, path: Path,
+                skip: frozenset[str] = frozenset()) -> list[CablingRow]:
     raw = [row for row in raw if any(_cell(c) for c in row)]
     if not raw:
-        return
+        return []
     headers = [_key(c) for c in raw[0]]
     index: dict[int, str] = {i: _COLUMNS[h] for i, h in enumerate(headers)
                              if h in _COLUMNS}
@@ -386,13 +447,17 @@ def _parse_table(where: str, raw: list[list[object]], sheet: Sheet, path: Path) 
             f"columns may be reordered and extra ones added, but the original "
             f"headers have to survive.")
 
+    rows = []
     for number, values in enumerate(raw[1:], start=2):
-        mapping = {index[i]: values[i] for i in index if i < len(values)}
+        if values and _cell(values[0]).startswith(MODULES_TITLE):
+            break                       # the pack list under the rows: not links
+        mapping = {index[i]: values[i] for i in index
+                   if i < len(values) and index[i] not in skip}
         row = _build_row(mapping, number)
         if not row.old_switch and not row.old_port:
             continue                    # a spacer or a stray note line
         row.sheet = where
-        sheet.rows.append(row)
+        rows.append(row)
 
     unknown = [h for h in headers
                if h and h not in _COLUMNS and h not in _WRITE_ONLY]
@@ -401,6 +466,46 @@ def _parse_table(where: str, raw: list[list[object]], sheet: Sheet, path: Path) 
         sheet.problems.append(
             f"{where}: {len(unknown)} column(s) not written by this tool were "
             f"kept and ignored")
+    return rows
+
+
+def _engineering_fields() -> list[str]:
+    return [f.name for f in fields(CablingRow)
+            if f.name not in _INSTALLER_FIELDS | _BOOKKEEPING]
+
+
+def _merge_engineering(sheet: Sheet, tables: _Tables, path: Path, partial: bool) -> None:
+    """Add each Engineering row's detail to the Cabling row with its Port ID
+    (or, on a sheet without IDs, its old switch and port). The installer's
+    columns are never taken from Engineering: there they only show Cabling."""
+    by_uid = {r.uid: r for r in sheet.rows if r.uid}
+    by_port = {(r.old_switch, r.old_port): r for r in sheet.rows}
+    names = _engineering_fields()
+    # the installer's cells on Engineering only show Cabling's: not read here
+    skip = frozenset(_INSTALLER_FIELDS - {"uid", "old_switch", "old_port"})
+    for where, raw in tables:
+        for eng in _table_rows(where, raw, sheet, path, skip):
+            row = by_uid.get(eng.uid) if eng.uid else by_port.get((eng.old_switch, eng.old_port))
+            if row is None:
+                if not partial:
+                    sheet.problems.append(f"{where} row {eng.row_number}: "
+                                          f"{eng.uid or eng.old_port} is not on the Cabling tab")
+                continue
+            for name in names:
+                value = getattr(eng, name)
+                if value not in (None, "", []):
+                    setattr(row, name, value)
+            row.problems += eng.problems
+        sheet.sheets_read.append(where)
+
+
+def _engineering_csv(path: Path) -> _Tables:
+    """`engineering*.csv` beside `cabling*.csv`, as written by one export."""
+    stem = path.stem
+    if not stem.lower().startswith("cabling"):
+        return []
+    sibling = path.with_name(ENGINEERING_PREFIX + stem[len("cabling"):] + path.suffix)
+    return _rows_from_csv(sibling) if sibling.is_file() else []
 
 
 def _apply_stamp(sheet: Sheet, stamp: dict[str, str]) -> None:
@@ -435,9 +540,9 @@ def load(path: Path, sheet_name: str | None = None) -> Sheet:
     suffix = path.suffix.lower()
     stamp: dict[str, str] = {}
     if suffix in (".xlsx", ".xlsm"):
-        tables, stamp = _rows_from_xlsx(path, sheet_name)
+        tables, engineering, stamp = _rows_from_xlsx(path, sheet_name)
     elif suffix in (".csv", ".txt", ""):
-        tables = _rows_from_csv(path)
+        tables, engineering = _rows_from_csv(path), _engineering_csv(path)
     else:
         raise SheetError(f"{path}: unsupported file type '{suffix}' - export "
                          f"the sheet as .xlsx or .csv")
@@ -449,4 +554,5 @@ def load(path: Path, sheet_name: str | None = None) -> Sheet:
         sheet.sheets_read.append(where)
     if not sheet.rows:
         raise SheetError(f"{path}: no data rows found below the header")
+    _merge_engineering(sheet, engineering, path, partial=sheet_name is not None)
     return sheet

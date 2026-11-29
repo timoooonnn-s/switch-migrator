@@ -8,21 +8,24 @@ old switches consolidate onto fewer new ones.
 
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import dataclass
+
 from switch_migrator import location, usage
 from switch_migrator.config_extract import extract_voss_config
 from switch_migrator.location import LocationRules
 from switch_migrator.models import (
     BOTH,
     UNTAGGED,
+    MltState,
     Platform,
     PortState,
     SwitchAudit,
     VlanBinding,
-    tagging_summary,
 )
 from switch_migrator.parsers.common import port_sort_key
-from switch_migrator.plan import OVERFLOW, MigrationPlan
-from switch_migrator.report.tables import Table
+from switch_migrator.plan import CAGE_NAMES, OVERFLOW, MigrationPlan, Move
+from switch_migrator.report.tables import MODULES_TITLE, Table
 
 
 def new_switch_names(value: str) -> list[str]:
@@ -45,7 +48,7 @@ def assign_port_uids(audits: list[SwitchAudit], prefix: str = "P",
 
     `keep` holds the IDs an earlier sheet already gave, {(switch, port): id}:
     those ports keep them, so a switch added to the inventory does not shift
-    every ID after it - IDs that may already be on a printed rack sheet. Ports
+    every ID after it - IDs that may already be on a printed cabling sheet. Ports
     new since then are numbered after the highest ID in use; none is reused.
     """
     keep = keep or {}
@@ -79,11 +82,6 @@ def _connected(p: PortState) -> bool:
     return bool(p.oper_up or p.lldp_neighbor or p.lldp_neighbor_ip or p.macs)
 
 
-def _usage_rank(p: PortState) -> int:
-    """Sort key: in-use first, dead ports last."""
-    return usage.ORDER.get(p.usage, 2)
-
-
 def _macs_cell(p: PortState) -> str:
     if not p.macs:
         return ""
@@ -114,73 +112,50 @@ def _pairs_cell(bindings: list[VlanBinding]) -> str:
     return ", ".join(b.render() for b in ordered)
 
 
-def _untagged_vlan(port: PortState) -> int | str:
-    """The port's untagged (native/access) VLAN, or '' when it has none.
-
-    Replaces the old leading column, which printed the numerically lowest VLAN
-    on the port - meaningless on a trunk. This one is only ever filled in when
-    a source actually said the VLAN egresses untagged.
-    """
-    for binding in port.bindings:
-        if binding.tagging in (UNTAGGED, BOTH) and binding.vlan is not None:
-            return binding.vlan
-    return ""
-
-
-def _tagging(port: PortState) -> str:
-    """The port's tagging, from the bindings the same row prints.
-
-    Falls back to the stored field for a port that has no bindings at all, so
-    data restored from an older snapshot still shows what it knew.
-    """
-    return tagging_summary(port.bindings) or port.tagging
-
-
-def _sources_cell(holder: PortState) -> str:
-    """Where this row's VLAN/I-SID cell came from.
-
-    Provenance matters because an empty cell has two very different meanings -
-    'the port carries nothing' and 'nothing we could read said what it
-    carries'. The source list tells them apart at a glance.
-    """
-    return holder.binding_sources or ("no VLAN source" if not holder.bindings else "")
+# The installer's sheet: the link, where it is, where it goes, a tick, a note.
+# The Engineering tab starts with exactly these columns in this order, so the
+# planner and the installer point at the same row and read the same words.
+INSTALLER_HEADERS = ["Port ID", "End device", "Rack (old)", "Old switch", "Old port",
+                     "Rack (new)", "NEW switch", "NEW port", "Done", "Notes"]
+# what the installer writes - on the Cabling tab only; the Engineering tab shows
+# the same cells through a lookup by Port ID, so the two cannot disagree
+INSTALLER_FILLS = ["Rack (old)", "Rack (new)", "NEW switch", "NEW port", "Done", "Notes"]
+# the installer's columns on paper (Excel character widths), in the order above:
+# together they fill an A4 landscape page with 1 cm margins at 100 %
+PRINT_WIDTHS = (8, 30, 9, 16, 8, 9, 16, 9, 6, 30)
+# What the engineer needs per link, and nothing twice: the VLAN -> I-SID
+# pairs carry the tagging too ('695->2500695 (u)'), and are exactly what the
+# new port or MLT gets in its config (an MLT member: the MLT's).
+ENGINEERING_HEADERS = [
+    *INSTALLER_HEADERS,
+    "Usage", "Why", "Type", "Neighbor (LLDP)",
+    "Old MLT ID", "LACP", "NEW MLT ID", "Plan note",
+    "VLAN -> I-SID", "MAC addresses", "Media",
+]
+# both tabs keep the link's identity on screen while scrolling right
+_FREEZE = 2
+# a row nobody re-patches: shaded, still on the sheet to be checked
+MUTED = "muted"
 
 
-def build_port_info(audits: list[SwitchAudit]) -> Table:
-    """Sheet 1: every port with everything needed during the migration."""
-    t = Table("Port Info", [
-        "Port ID", "Switch", "Port", "Port name", "Device on port", "Neighbor IP",
-        "MAC addresses", "Untagged VLAN", "Tagging", "VLAN -> I-SID",
-        "VLAN IDs", "I-SIDs", "Admin", "Oper",
-        "LACP", "MLT ID", "MLT name", "Transceiver", "Media", "Uplink",
-        "Usage", "Why", "VLAN source",
-    ])
-    t.console_columns = ["Port ID", "Switch", "Port", "Device on port",
-                         "VLAN -> I-SID", "Oper", "MLT ID", "Usage"]
-    t.wrap_columns = ["VLAN -> I-SID", "MAC addresses", "Why"]
-    for audit in sorted(audits, key=lambda a: a.name):
-        for p in sorted(audit.ports, key=lambda x: port_sort_key(x.port)):
-            t.add([
-                p.uid, audit.name, p.port, p.name, _neighbor(p), p.lldp_neighbor_ip,
-                _macs_cell(p), _untagged_vlan(p), _tagging(p), _pairs_cell(p.bindings),
-                ",".join(map(str, p.vlans)), ",".join(map(str, p.isids)),
-                _fmt_bool(p.admin_up, "enable", "disable"),
-                _fmt_bool(p.oper_up, "up", "down"),
-                _fmt_bool(p.lacp, "yes", "no"),
-                p.mlt_id if p.mlt_id is not None else "",
-                p.mlt_name, p.transceiver, p.media,
-                "yes" if p.is_uplink else "",
-                p.usage, p.usage_evidence, _sources_cell(p),
-            ], "warn" if (p.usage == usage.DEGRADED
-                          or (p.is_uplink and not p.oper_up)) else None)
-    return t
+@dataclass
+class _SheetRow:
+    """One old port as both tabs show it."""
+    audit: SwitchAudit
+    port: PortState
+    mlt: MltState | None
+    move: Move | None
+    kind: str
+    notes: str
+    severity: str | None
+    module: str = ""                  # what the new port needs plugged in
 
 
 def build_cabling_by_location(audits: list[SwitchAudit],
                               rules: LocationRules,
                               new_switches: list[str] | None = None,
                               plan: MigrationPlan | None = None) -> list[Table]:
-    """One cabling worksheet per location group.
+    """A Cabling and an Engineering tab per location group.
 
     Deliberately NOT accompanied by a combined sheet. This is a document people
     write into by hand: if the same link appeared on both a per-site tab and an
@@ -194,99 +169,254 @@ def build_cabling_by_location(audits: list[SwitchAudit],
     by_name = {a.name: a for a in audits}
     tables = []
     for group, names in groups.items():
-        table = build_cabling([by_name[n] for n in names], new_switches, plan)
-        table.title = f"Cabling {group}"
-        tables.append(table)
+        chosen = [by_name[n] for n in names]
+        tables.append(build_cabling(chosen, new_switches, plan, title=f"Cabling {group}"))
+        tables.append(build_engineering(chosen, plan, title=f"Engineering {group}",
+                                        cabling_title=f"Cabling {group}"))
     return tables
+
+
+def _kind(p: PortState, mlt: MltState | None) -> str:
+    if p.is_uplink or (mlt is not None and mlt.is_uplink):
+        return "uplink"
+    if mlt is not None and mlt.is_ist:
+        return "vIST"
+    return "mlt" if p.mlt_id is not None else "access"
+
+
+# what the installer reads in Notes, in their words
+_KIND_NOTES = {"uplink": "stays - the new switch has its own uplinks",
+               "vIST": "stays - the new pair has its own vIST"}
+_USAGE_NOTES = {
+    usage.UNUSED: "not moving: looks unused - check nothing is plugged in",
+    usage.LIKELY_UNUSED: "not moving: looks unused - check nothing is plugged in",
+    usage.DEGRADED: "link was down on the old switch - check the cable",
+    usage.UNCERTAIN: "was down - check a device is really there",
+}
+_NO_ROOM = "no room on the new switches - ask the engineer"
+
+
+def _installer_note(p: PortState, kind: str, plan: MigrationPlan | None,
+                    switch: str) -> str:
+    """What the installer needs to know about the row."""
+    if kind in _KIND_NOTES:
+        return _KIND_NOTES[kind]
+    if plan is not None and any(n.link.key == (switch, p.port) and n.reason.startswith(OVERFLOW)
+                                for n in plan.not_moved):
+        return _NO_ROOM
+    return _USAGE_NOTES.get(p.usage, "")
+
+
+def _severity(p: PortState, kind: str, notes: str) -> str | None:
+    if kind in ("uplink", "vIST") or p.usage in (usage.UNUSED, usage.LIKELY_UNUSED):
+        return MUTED
+    if notes == _NO_ROOM:
+        return "error"
+    if p.usage in (usage.DEGRADED, usage.UNCERTAIN):
+        return "warn"
+    return None
+
+
+def _sheet_rows(audits: list[SwitchAudit], plan: MigrationPlan | None) -> list[_SheetRow]:
+    """The rows both tabs share, in the order the installer walks: old switch by
+    old switch, along the faceplate. Ports nobody re-patches stay in their place
+    (shaded, with a note), because at the rack every port is looked at."""
+    out = []
+    for audit in sorted(audits, key=lambda a: a.name):
+        mlt_by_id = {m.mlt_id: m for m in audit.mlts}
+        for p in sorted(audit.ports, key=lambda x: port_sort_key(x.port)):
+            if not _connected(p) and not p.usage:
+                continue
+            mlt = mlt_by_id.get(p.mlt_id) if p.mlt_id is not None else None
+            kind = _kind(p, mlt)
+            notes = _installer_note(p, kind, plan, audit.name)
+            move = plan.move_for(audit.name, p.port) if plan else None
+            module = plan.module_for(move) if plan and move else p.plug
+            out.append(_SheetRow(audit, p, mlt, move, kind, notes,
+                                 _severity(p, kind, notes), module))
+    return out
+
+
+def _end_device(p: PortState) -> str:
+    """What the installer looks for: the neighbour as the switch saw it, and the
+    port's configured name when it says something else."""
+    neighbor = _neighbor(p)
+    if p.name and p.name.lower() not in neighbor.lower():
+        return f'{neighbor} "{p.name}"' if neighbor else p.name
+    return neighbor
+
+
+def _module_note(module: str) -> str:
+    """The module the new port needs, for a link that moves: the installer
+    brings it (or moves the old one). None on a new RJ45 port."""
+    return f"new port needs {module}" if module else ""
+
+
+def _installer_cells(r: _SheetRow) -> list[object]:
+    """The ten leading cells - the same on both tabs."""
+    notes = r.notes
+    if r.severity != MUTED and (module := _module_note(r.module)):
+        notes = f"{notes}; {module}" if notes else module
+    return [r.port.uid, _end_device(r.port), "", r.audit.name, r.port.port,
+            "", r.move.new_switch if r.move else "", r.move.new_port if r.move else "",
+            "", notes]
 
 
 def build_cabling(audits: list[SwitchAudit],
                   new_switches: list[str] | None = None,
-                  plan: MigrationPlan | None = None) -> Table:
-    """Sheet 2: the DC cabling worksheet - connected ports only, with empty
-    columns the technicians fill in as they re-patch.
+                  plan: MigrationPlan | None = None,
+                  title: str = "Cabling") -> Table:
+    """The installer's sheet: one row per old port with something on it - which
+    link (Port ID, end device), where it is (rack, switch, port), where it goes
+    (rack, switch, port), Done when the cable has moved, and Notes.
 
-    With a `plan`, the NEW switch / port / MLT columns come pre-filled with the
-    plan's proposal and 'Plan note' says which rule placed each link. They stay
-    editable: what a human changes is read back as a pin next time. 'Done' is
-    ticked when the cable has actually moved, so a verification mid-window
-    checks the moved rows and leaves the planned ones pending.
+    With a `plan`, NEW switch and NEW port come pre-filled with the plan's
+    proposal. Everything stays editable: what a human changes here is read back
+    as a pin next time, and a ticked Done tells a verification mid-window which
+    rows have really moved. The rack columns are empty - no switch knows which
+    rack it is in.
 
-    Laid out in the order the work actually happens: what the link is, where it
-    is now (rack, switch, port), where it goes (rack, switch, port), and only
-    then the detail needed to configure it. The rack columns are deliberately
-    empty - no switch knows which rack it is in, so a human writes it once and
-    every later row for that switch is easy to find on the floor.
-
-    Deliberately WIDE ("one big paper"): every row is self-contained, carrying
-    both the port's own VLAN<->I-SID pairs and, when the port is an MLT member,
-    the MLT's id, name and pairs - so nobody has to cross-reference a second
-    sheet while standing at the rack.
-
-    Deliberately NOT accompanied by a combined sheet when split by location:
-    this is a document people write into by hand, and if the same link appeared
-    twice, one set of answers would be lost.
+    Everything the engineer needs to configure the link is on the Engineering
+    tab, row for row in the same order with the same leading columns.
     """
-    t = Table("Cabling", [
-        "Port ID", "Usage", "Type", "Untagged VLAN", "End device / neighbor",
-        "Port name",
-        # where the link is today
-        "Rack (old)", "Old switch", "Old port",
-        # filled in by the technician / planner during the migration
-        "Rack (new)", "NEW switch", "NEW port", "NEW MLT ID", "NEW MLT name",
-        "NEW VLAN", "Done", "Plan note",
-        # what has to end up configured on the new port
-        "Tagging", "VLAN -> I-SID",
-        "MLT ID", "MLT name", "LACP", "MLT VLAN -> I-SID",
-        "Port VLANs", "Port I-SIDs", "MLT VLANs", "MLT I-SIDs",
-        "MAC addresses", "Media", "Why", "VLAN source",
-    ])
-    t.console_columns = ["Port ID", "Usage", "Type", "Untagged VLAN",
-                         "End device / neighbor", "Old switch", "Old port",
-                         "MLT ID"]
-    t.manual_columns = ["Rack (old)", "Rack (new)", "NEW switch", "NEW port",
-                        "NEW MLT ID", "NEW MLT name", "NEW VLAN", "Done"]
-    t.int_columns = ["NEW MLT ID", "NEW VLAN"]
-    t.wrap_columns = ["VLAN -> I-SID", "MLT VLAN -> I-SID", "MAC addresses",
-                      "Why", "End device / neighbor"]
+    t = Table(title, list(INSTALLER_HEADERS))
+    t.manual_columns = list(INSTALLER_FILLS)
+    t.wrap_columns = ["End device", "Old switch", "NEW switch", "Notes"]
+    # printed on A4 landscape at full size: these add up to the page width
+    t.column_widths = dict(zip(INSTALLER_HEADERS, PRINT_WIDTHS, strict=True))
+    # room to write a rack or a port number by hand
+    t.min_row_height = 24
     t.page_break_column = "Old switch"
-    # Port ID, Usage, Type and the neighbour stay visible while the technician
-    # scrolls right into the columns they are filling in
-    t.freeze_columns = 6
+    t.freeze_columns = _FREEZE
     if new_switches:
         t.choice_columns = {"NEW switch": sorted(set(new_switches))}
+    rows = _sheet_rows(audits, plan)
+    for r in rows:
+        t.add(_installer_cells(r), r.severity)
+    _add_pack_list(t, rows, plan)
+    return t
 
-    for audit in sorted(audits, key=lambda a: a.name):
-        mlt_by_id = {m.mlt_id: m for m in audit.mlts}
-        # in-use ports first so the techs work top-down; likely-dead ports stay
-        # on the sheet (never silently dropped) but sort to the bottom
-        for p in sorted(audit.ports,
-                        key=lambda x: (_usage_rank(x), port_sort_key(x.port))):
-            if not _connected(p) and not p.usage:
-                continue
-            kind = "uplink" if p.is_uplink else ("mlt" if p.mlt_id is not None
-                                                 else "access")
-            mlt = mlt_by_id.get(p.mlt_id) if p.mlt_id is not None else None
-            move = plan.move_for(audit.name, p.port) if plan else None
-            new = (["", move.new_switch, move.new_port,
-                    move.new_mlt_id if move.new_mlt_id is not None else "",
-                    move.new_mlt_name, "", "", move.note] if move
-                   else ["", "", "", "", "", "", "", _not_moved_note(plan, audit.name, p.port)])
-            t.add([
-                p.uid, p.usage, kind, _untagged_vlan(p), _neighbor(p), p.name,
-                "", audit.name, p.port,             # Rack (old) is filled in by hand
-                *new,                               # rack/switch/port/MLT/VLAN/done/note
-                _tagging(p), _pairs_cell(p.bindings),
-                p.mlt_id if p.mlt_id is not None else "",
-                p.mlt_name,
-                # carried to --generate-mlt, which must never invent LACP
-                _fmt_bool(p.lacp, "yes", "no") if p.mlt_id is not None else "",
-                _pairs_cell(mlt.bindings) if mlt else "",
-                ",".join(map(str, p.vlans)), ",".join(map(str, p.isids)),
-                ",".join(map(str, mlt.vlans)) if mlt else "",
-                ",".join(map(str, mlt.isids)) if mlt else "",
-                _macs_cell(p), p.media, p.usage_evidence, _sources_cell(p),
-            ], "warn" if p.usage == usage.DEGRADED else None)
+
+# the pack list's columns over the ten installer columns: Count over Port ID,
+# Module over End device..Old port, NEW switch over Rack (new) + NEW switch,
+# Packed over NEW port (Done is too narrow for the word), Port IDs over Done +
+# Notes
+PACK_COLUMNS = [("Count", 1), ("Module", 4), ("NEW switch", 2), ("Packed", 1),
+                ("Port IDs", 2)]
+_NOT_PLACED = "not placed yet"
+_UNKNOWN = "unknown - the old switch did not report the port media: look at the cable"
+
+
+def _add_pack_list(t: Table, rows: list[_SheetRow], plan: MigrationPlan | None) -> None:
+    """Which modules to bring, how many, for which new switch - on its own page
+    under the rows. Every link that moves and sat in a module keeps that module
+    (it belongs to the end device); a link whose media nobody read is counted
+    apart, so the list is never quietly short."""
+    groups: dict[tuple[str, str], list[str]] = {}
+    for r in rows:
+        if r.severity == MUTED:
+            continue
+        module = r.module or ("" if r.port.cable else _UNKNOWN)
+        if not module:
+            continue
+        switch = r.move.new_switch if r.move else (_NOT_PLACED if plan else "")
+        groups.setdefault((module, switch), []).append(r.port.uid)
+    t.summary_title = MODULES_TITLE
+    t.summary_columns = list(PACK_COLUMNS)
+    t.summary_manual = ["Packed"]
+    if not groups:
+        t.summary = [[0, "none - every link that moves is on a fixed copper port", "", "", ""]]
+        return
+    # real modules first, most used first; the unknown ones last
+    totals = Counter[str]()
+    for (module, _), uids in groups.items():
+        totals[module] += len(uids)
+    order = sorted(totals, key=lambda m: (m == _UNKNOWN, -totals[m], m))
+    for module in order:
+        lines = sorted((sw, uids) for (m, sw), uids in groups.items() if m == module)
+        for switch, uids in lines:
+            t.summary.append([len(uids), module, switch, "", id_ranges(uids)])
+        if len(lines) > 1:
+            t.summary.append([totals[module], f"{module} - in all", "", "", ""])
+
+
+def id_ranges(uids: list[str]) -> str:
+    """['P0001', 'P0002', 'P0003', 'P0007'] -> 'P0001-P0003, P0007'."""
+    out: list[list[str]] = []
+    for uid in sorted(u for u in uids if u):
+        prefix, digits = uid.rstrip("0123456789"), uid[len(uid.rstrip("0123456789")):]
+        if out and digits and out[-1][0] == prefix and int(out[-1][2]) + 1 == int(digits):
+            out[-1][2] = digits
+        else:
+            out.append([prefix, digits, digits])
+    return ", ".join(f"{p}{a}" if a == b else f"{p}{a}-{p}{b}" for p, a, b in out)
+
+
+# an I-SID that is missing on purpose: no service by design, excluded, or a run
+# that did not look at the fabric - only '?' is a decision still to make
+_DECIDED = ("local", "excluded", "no-fabric")
+
+
+def _engineering_severity(r: _SheetRow) -> str | None:
+    """The installer's colour, plus: a VLAN whose I-SID nobody resolved is a
+    decision to make before the window."""
+    if r.severity is None and any(b.isid is None and b.isid_note not in _DECIDED
+                                  for b in _carried(r)):
+        return "warn"
+    return r.severity
+
+
+def _carried(r: _SheetRow) -> list[VlanBinding]:
+    """What the link carries, as the new config will: an MLT member gets the
+    MLT's services, a plain port its own (new_switch_config._render_lag)."""
+    if r.mlt is not None and r.mlt.bindings:
+        return r.mlt.bindings
+    return r.port.bindings
+
+
+def _media(p: PortState) -> str:
+    if p.transceiver and p.transceiver != p.media:
+        return f"{p.media} - {p.transceiver}" if p.media else p.transceiver
+    return p.media
+
+
+def build_engineering(audits: list[SwitchAudit],
+                      plan: MigrationPlan | None = None,
+                      title: str = "Engineering",
+                      cabling_title: str = "Cabling") -> Table:
+    """The engineer's sheet: the Cabling tab's rows and leading columns, then
+    what it takes to configure and check the link - and nothing twice.
+
+    The installer's columns are not a copy: in Excel they look the row up on
+    the Cabling tab by Port ID, so whatever the installer wrote is what the
+    engineer reads. NEW MLT ID is the engineer's to change; with a plan it comes
+    pre-filled and 'Plan note' says which rule placed the link. The MLT's name
+    follows the standard (plan.mlt_name) and is not a column.
+    """
+    t = Table(title, list(ENGINEERING_HEADERS))
+    t.manual_columns = ["NEW MLT ID"]
+    t.int_columns = ["NEW MLT ID"]
+    t.wrap_columns = ["End device", "Notes", "Why", "Plan note", "VLAN -> I-SID",
+                      "MAC addresses"]
+    t.console_columns = ["Port ID", "End device", "Old switch", "Old port",
+                         "NEW switch", "NEW port", "Usage", "VLAN -> I-SID"]
+    t.page_break_column = "Old switch"
+    t.freeze_columns = _FREEZE
+    t.linked_columns = list(INSTALLER_FILLS)
+    t.linked_table = cabling_title
+    for r in _sheet_rows(audits, plan):
+        p, move = r.port, r.move
+        pairs = _pairs_cell(_carried(r)) or ("" if r.severity == MUTED else "(nothing read)")
+        t.add([
+            *_installer_cells(r),
+            p.usage, p.usage_evidence, r.kind, _neighbor(p),
+            p.mlt_id if p.mlt_id is not None else "",
+            # carried to --generate-mlt, which must never invent LACP
+            _fmt_bool(p.lacp, "yes", "no") if p.mlt_id is not None else "",
+            (move.new_mlt_id if move and move.new_mlt_id is not None else ""),
+            move.note if move else _not_moved_note(plan, r.audit.name, p.port),
+            pairs, _macs_cell(p), _media(p),
+        ], _engineering_severity(r))
     return t
 
 
@@ -299,34 +429,47 @@ def _not_moved_note(plan: MigrationPlan | None, switch: str, port: str) -> str:
     return ""
 
 
+def _modules(plan: MigrationPlan, moves: list[Move]) -> str:
+    """'12x 10GBASE-SR SFP+, 2x 40GbCR4' - what to bring for these links."""
+    counts = Counter(module for m in moves if (module := plan.module_for(m)))
+    return ", ".join(f"{n}x {plug}" for plug, n in sorted(counts.items(),
+                                                           key=lambda kv: (-kv[1], kv[0])))
+
+
 def build_plan_tables(plan: MigrationPlan) -> list[Table]:
-    """The plan at a glance: how full each new switch is, what does not move
-    and why, and what a human should look at before the sheet goes out."""
+    """The plan at a glance: how full each new switch is and which modules its
+    ports need, and what a human should look at before the sheet goes out.
+    What does not move is on the Cabling tab itself, shaded, with the reason."""
+    mixed = plan.layout.mixed
     fill = Table("Plan", ["New switch", "Peer", "Access ports", "Dual-homed (from 1)",
-                          "Single-homed (from the top)", "Pinned", "Free"])
+                          "Single-homed (from the top)", "Pinned", "Free",
+                          *(["Free by media"] if mixed else []),
+                          "Modules for its new ports"])
+    fill.wrap_columns = ["Modules for its new ports"]
+    by_switch: dict[str, list[Move]] = {}
+    for move in plan.moves:
+        by_switch.setdefault(move.new_switch, []).append(move)
     for f in plan.fill:
-        fill.add([f.name, f.peer, f.access_ports, f.dual, f.single, f.pinned, f.free],
-                 "error" if f.free < 0 else ("warn" if f.free == 0 else None))
-    # 'Switch'/'Port', not 'Old ...': this is not a fill-in sheet and must never
-    # be read back as one
-    not_moved = Table("Not moved", ["Port ID", "Switch", "Port", "On it", "Why"])
-    not_moved.wrap_columns = ["Why"]
-    for item in sorted(plan.not_moved, key=lambda n: (n.link.old_switch,
-                                                      port_sort_key(n.link.old_port))):
-        not_moved.add([item.link.uid, item.link.old_switch, item.link.old_port,
-                       item.link.neighbor, item.reason],
-                      "error" if item.reason.startswith(OVERFLOW) else None)
+        by_media = ", ".join(f"{CAGE_NAMES[kind]} {n}" for kind, n in f.free_by_media.items())
+        full = f.free == 0 or (mixed and 0 in f.free_by_media.values())
+        fill.add([f.name, f.peer, f.access_ports, f.dual, f.single, f.pinned, f.free,
+                  *([by_media] if mixed else []),
+                  _modules(plan, by_switch.get(f.name, []))],
+                 "error" if f.free < 0 else ("warn" if full else None))
     notes = Table("Plan notes", ["Kind", "Note"])
     notes.wrap_columns = ["Note"]
     for problem in plan.problems:
         notes.add(["problem", problem], "warn")
+    for item in plan.overflow:
+        notes.add(["problem", f"{item.link.old_switch} {item.link.old_port} "
+                              f"({item.link.uid}): {item.reason}"], "error")
     for hint in plan.hints:
         notes.add(["hint", hint])
     for move in plan.moves:
         for flag in [*move.link.flags, *move.flags]:
             notes.add(["check", f"{move.link.old_switch} {move.link.old_port} -> "
                                 f"{move.new_switch} {move.new_port}: {flag}"])
-    return [fill, not_moved, notes]
+    return [fill, notes]
 
 
 def build_commands(audits: list[SwitchAudit], new_switch: str = "") -> str:
