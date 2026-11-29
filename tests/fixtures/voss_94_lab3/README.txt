@@ -61,6 +61,7 @@ round2_transcript.md is the request file as it came back.
 ROUND 3 (same day, new nodes)
 -----------------------------
 round3_transcript.md is the request file as it came back.
+round4_transcript.md is R4-1 steps 1-2, the failed manual-fabric attempt.
 
   r3_fresh_show_interfaces_gigabitethernet_auto_sense.txt
                                     a new node: every port auto-sense Enable/DOWN

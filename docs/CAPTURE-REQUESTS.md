@@ -96,8 +96,19 @@ does. The generated configs keep their `no auto-sense enable` lines only as a
 safety net (silently accepted where it is off).
 
 **Before each round-4 item:** fresh nodes. Paste into the empty `text` blocks,
-prompts included. Wherever it says **type by hand**, do not paste past that
-line: it asks y/n and would eat the next pasted line.
+prompts included. A y/n question takes the next pasted line as its answer, so
+where one is expected the answer (`y`) is in the paste, on the next line.
+
+### Round 4 (2026-11-29) - what it settled so far
+
+Kept verbatim in `tests/fixtures/voss_94_lab3/round4_transcript.md`.
+
+| Request | Result | What changed |
+|---|---|---|
+| R4-1 steps 1-2, manual fabric | `no auto-sense enable` on every port leaves auto-sense's fabric half there: IS-IS on, a **dynamic** SPBM instance 1 and **dynamic** B-VLANs 4051/4052 (`vlan create`: "already in use"). With IS-IS on, `spbm 1`, `nick-name`, `is-type` are refused ("runtime change not allowed"); `b-vid` is refused while the instance is dynamic. node-a came up on the dynamic B-VLANs; node-b's `spbm 1` (IS-IS off) made the instance manual and (most likely) dropped the dynamic B-VLANs, so `router isis enable` failed: "Vlan does not exist". `no router isis enable` + `y` pasted works; `router isis enable` asked nothing here | Steps 1-2 rewritten: IS-IS off, `spbm 1`, then the B-VLANs, then the rest - one paste |
+
+Only the lab is affected: a DC switch after ZTP keeps the manual fabric ZTP
+built. Nothing in the tool changes.
 
 ### R4-1. Where flex-UNI MACs are learned — **highest priority**
 Unblocks: verification and the MAC check on the new switches (idea 1).
@@ -112,8 +123,13 @@ node-a 1/3  <--->  node-b 1/3      (R4-2)
 node-a 1/4  <--->  node-b 1/4      (R4-2)
 ```
 
-**1. Like a DC switch after ZTP**, on node-a (node-b the same, with
-`prompt node-b`):
+**Fresh nodes again** (node-a and node-b as they are now can't be repaired
+by a paste; restart both).
+
+**1+2. Like a DC switch after ZTP, fabric by hand.** One paste per node; the
+`y` after `no router isis enable` is the answer to its y/n question, so paste
+it with the rest. On node-b change two lines (`prompt node-b`,
+nick-name `0.00.22`):
 
 ```
 enable
@@ -122,18 +138,17 @@ prompt node-a
 interface gigabitEthernet 1/1-1/26
 no auto-sense enable
 exit
-```
-
-**2. The fabric by hand.** **Type by hand** `no router isis enable`, answer
-`y`. Then paste (node-b: nick-name `0.00.22`):
-
-```
-spbm
-spbm ethertype 0x8100
-vlan create 4051 name "bvlan-1" type spbm-bvlan
-vlan create 4052 name "bvlan-2" type spbm-bvlan
+no router isis enable
+y
 router isis
 spbm 1
+exit
+show vlan basic
+vlan create 4051 name "bvlan-1" type spbm-bvlan
+vlan create 4052 name "bvlan-2" type spbm-bvlan
+spbm
+spbm ethertype 0x8100
+router isis
 spbm 1 nick-name 0.00.21
 spbm 1 b-vid 4051-4052 primary 4051
 is-type l1
@@ -146,20 +161,40 @@ isis spbm 1
 isis enable
 no shutdown
 exit
+router isis enable
 ```
 
-Then **type by hand** `router isis enable`, answer `y`. A `vlan create` saying
-the VLAN exists is fine. When both nodes are done, wait a minute; on node-a:
+Why this order (from your first attempt, below): auto-sense leaves a
+*dynamic* SPBM instance and dynamic B-VLANs 4051/4052 behind, and IS-IS still
+running. While IS-IS runs, `spbm 1`, `nick-name` and `is-type` are refused.
+`spbm 1` typed with IS-IS off turns the instance manual and, by all signs,
+**drops the dynamic B-VLANs** - that is why node-b's `router isis enable` said "Vlan does
+not exist": its `vlan create` had come before and been refused as "already in
+use". So: IS-IS off, `spbm 1`, then create the B-VLANs, then the rest, and
+`router isis enable` last. The `show vlan basic` in the middle shows whether
+4051/4052 are gone at that point.
+
+If `router isis enable` asks y/n, answer `y`. When both nodes are done, wait
+a minute; on node-a:
 
 ```
 show isis adjacencies
+show isis spbm
+show isis manual-area
 ```
 
-Output (steps 1-2, both nodes, and the adjacencies):
+Output (both pastes and the shows):
 
 ```text
 
 ```
+
+**If the adjacency still doesn't come up**, don't spend time on it: the
+question here is where the MACs are learned, and that doesn't depend on how
+the fabric link was built. Fresh nodes, then on each only
+`interface gigabitEthernet 1/2-1/7` / `no auto-sense enable` / `exit` (1/1
+keeps auto-sense and its automatic fabric, as in round 3), check `show isis
+adjacencies`, and go on with step 3.
 
 **3. The service**, on **both** nodes:
 
