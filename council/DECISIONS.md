@@ -1180,3 +1180,30 @@ regression and six red tests would bury the one sentence that matters.
 (D28) and fabric-weft's `src/fabric_weft/parsers/dvr.py` (decision 0019). Both
 are imported unconditionally by their packages, so the bundle would have been a
 730 KB file that cannot start.
+
+**Both suites ship, not just ours (same day).** The bundle used to carry
+fabric-weft as package source only - `pyproject.toml`, `README.md`, `src/`.
+That was right while the library was something the MAC check happened to read
+with; it is not right since D27, where the collectors call it directly on the
+migration-night path (`show i-sid`, `show vlan i-sid`, `show lldp neighbor
+summary`, auto-sense, DvR). A server with no way to run `pytest` on the parser
+has no way to find out that the parser is the thing that is wrong.
+
+So the vendored part now carries its suite and the five capture sets that suite
+needs (`WEFT_CAPTURES` here, `BUNDLED_CAPTURES` there, pinned against each
+other by a test). Cost: 383 files instead of 202, 840 KB instead of 731 KB.
+Its own `test_make_bundle.py` is the one thing left out - a vendored copy is a
+library, not a buildable checkout, its `tools/` is not there, and those tests
+produced five collection errors in the very command that is supposed to prove
+the install.
+
+The two suites are two runs, because this package's pyproject points pytest at
+`tests/` and the library has a pyproject of its own. The bundle prints both:
+
+    Prove:   cd <target> && .venv/bin/python -m pytest -q
+    Prove:   cd <target> && .venv/bin/python -m pytest -q vendor/fabric-weft/tests
+
+**Third-party packages are deliberately NOT in the bundle.** The work server
+reaches a PyPI mirror, so the first pip step is fine as it stands; vendoring the
+19 pinned wheels would be 11 MB for a 0.84 MB file. The bundle carries
+everything we wrote and nothing we did not.

@@ -195,3 +195,40 @@ def test_every_part_names_the_packages_it_ships() -> None:
         for package in part.packages:
             assert (part.root / package / "__init__.py").is_file(), \
                 f"{part.label}: {package}"
+
+
+def test_the_library_ships_the_capture_sets_its_own_bundle_ships() -> None:
+    """Two lists, one fact: `WEFT_CAPTURES` here decides which of fabric-weft's
+    captures travel inside OUR bundle, and `BUNDLED_CAPTURES` over there decides
+    which travel in its own. Its suite is written to pass on exactly that set, so
+    a list that drifts means a shipped test that cannot pass - or a capture
+    nobody reads, carried to a server that has no use for it.
+    """
+    mb = _load()
+    weft = next(p for p in mb.PARTS if p.label == "fabric-weft")
+    script = weft.root / "tools" / "make-bundle.py"
+    if not script.is_file():
+        pytest.skip(f"no fabric-weft checkout at {weft.root}")
+    spec = importlib.util.spec_from_file_location("weft_make_bundle", script)
+    assert spec is not None
+    assert spec.loader is not None
+    theirs = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = theirs
+    spec.loader.exec_module(theirs)
+    assert set(mb.WEFT_CAPTURES) == set(theirs.BUNDLED_CAPTURES)
+
+
+def test_the_library_suite_ships_but_not_its_own_bundle_tests() -> None:
+    """A vendored copy is a library, not a buildable checkout: fabric-weft's
+    `tools/` is not shipped, so its `test_make_bundle.py` cannot even import.
+    Five collection errors in the one command that is supposed to prove the
+    install - measured, before it was left out."""
+    mb = _load()
+    weft = next(p for p in mb.PARTS if p.label == "fabric-weft")
+    if not (weft.root / ".git").exists():
+        pytest.skip(f"no fabric-weft checkout at {weft.root}")
+    shipped = set(mb.part_files(weft))
+    assert "tests/test_tables.py" in shipped
+    assert "tests/conftest.py" in shipped
+    assert "tests/test_make_bundle.py" not in shipped
+    assert not any(n.startswith("tools/") for n in shipped)

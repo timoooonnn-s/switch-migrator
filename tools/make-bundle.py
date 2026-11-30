@@ -28,6 +28,11 @@ they are on disk, uncommitted edits included (they are listed). council/ and doc
 stay home, and of tests/fixtures/ only BUNDLED_CAPTURES: the test suite ships (running it is how an
 install is proved on a machine nobody can log into) but our archive of release shapes and
 lab captures does not, and the tests that read one of those sets skip and say so.
+BOTH suites ship, ours and the library's (WEFT_CAPTURES for its captures), because the
+library parses the migration-night path since D27 and `pytest vendor/fabric-weft/tests`
+on the server is the only way to prove it there. A module of a shipped package that is
+not in git is refused outright (D29): the shipped suite cannot catch that one, because
+an editable install here answers the import from this working tree.
 
 Building needs git and both checkouts. Unpacking needs Python 3.8+ and nothing else.
 Then the bundle prints two pip steps, in the order they must run: the third-party packages
@@ -70,11 +75,27 @@ class Part:
 # --- what this bundle is (the only part that differs between the projects) ----------------
 FOLDER = "switch-migrator"              # the folder a fresh unpack creates
 WORK = ROOT.parent                      # the sibling checkout of the one library left
-# fabric-weft, which the MAC check parses Fabric Engine output with - package files only.
+# fabric-weft, which the collectors and the MAC check parse Fabric Engine output with:
+# its package, its suite and the captures that suite needs - everything we wrote.
 # migration_check is no longer here: it is switch-migrator's own package (D14), so Part
 # one below ships it, its tests, its fixtures and its decision records like any other
 # tracked file - commit a new one before building.
-_LIBRARY = r"^(pyproject\.toml|README\.md|LICENSE|src/)"
+# fabric-weft's own capture sets, as ITS tools/make-bundle.py ships them. The
+# library parses the migration-night path since D27, so its suite travels with
+# it: `pytest` in vendor/fabric-weft on the server is the only way to prove the
+# parser there, and 181 files is a cheap way to be able to. One list in each
+# repository, pinned against the other by test_make_bundle.py.
+WEFT_CAPTURES = ("prod-vsp7254-voss8.10", "fe-9.4-gns3-lab6-fe-01",
+                 "fe-9.4-gns3-lab6-fe-04", "fe-9.4-gns3-r5-node-a",
+                 "fe-9.4-gns3-factory")
+_WEFT_KEPT = "|".join(re.escape(n) for n in WEFT_CAPTURES)
+_LIBRARY = (r"^(pyproject\.toml|README\.md|LICENSE|src/"
+            # everything of its suite except the tests for ITS OWN bundling: a
+            # vendored copy is a library, not a buildable checkout, so they
+            # cannot even import (its tools/ is not here) - and its bundle is
+            # tested in its own repository, where that is the point.
+            r"|tests/(?!test_make_bundle\.py$)(?:[^/]+\.py|fixtures/README\.md)$"
+            rf"|tests/fixtures/(?:{_WEFT_KEPT})/)")
 # The capture sets the suite is shipped with. `tests/` goes in - the suite run from the
 # unpacked copy is how an install is proved on a machine we cannot see - but of
 # `tests/fixtures/` only these: the rest is our archive of release shapes and lab runs,
@@ -92,7 +113,8 @@ PARTS = (
          ("switch_migrator", "migration_check")),
     Part("fabric-weft", WORK / "fabric-engine-parser", "vendor/fabric-weft/",
          _LIBRARY, "src/fabric_weft/__init__.py",
-         "everything but pyproject.toml, README.md, LICENSE and src/",
+         "its docs, its tools, its council and every capture set but "
+         f"{', '.join(n + '/' for n in WEFT_CAPTURES)}",
          ("src/fabric_weft",)),
 )
 # the site's own files: never packed, never overwritten, never removed by an update
@@ -114,6 +136,11 @@ EXAMPLES = (("config.yaml", "config.example.yaml"),
             ("switches.yaml", "switches.example.yaml"))
 # both entry points of the one package: the second proves the MAC check still runs alone
 CHECK = ".venv/bin/switch-migrator --version && .venv/bin/migration-check --version"
+# the two suites, which is how an install is proved on a machine nobody can log into.
+# They are separate runs: this package's pyproject points pytest at tests/ only, and
+# the library sits under vendor/ with a pyproject of its own.
+SUITES = (".venv/bin/python -m pytest -q",
+          ".venv/bin/python -m pytest -q vendor/fabric-weft/tests")
 NOTES = (
     "Network: the first pip step needs the package index (or pip --proxy ...); the second "
     "none.",
@@ -241,6 +268,7 @@ def render(name: str, version: str, title: str, raw: bytes) -> str:
         "INSTALL": repr(INSTALL),
         "EXAMPLES": repr(EXAMPLES),
         "CHECK": CHECK,
+        "SUITES": repr(SUITES),
         "NOTES": repr(NOTES),
     }
     text = EXTRACTOR
@@ -353,6 +381,7 @@ REQUIRES = @@REQUIRES@@
 INSTALL = @@INSTALL@@
 EXAMPLES = @@EXAMPLES@@
 CHECK = "@@CHECK@@"
+SUITES = @@SUITES@@
 NOTES = @@NOTES@@
 # a change to one of these means: run the pip steps again
 DEPENDENCY_FILES = re.compile(r"(^|/)(pyproject\.toml|(requirements|constraints)[^/]*\.txt)$")
@@ -480,6 +509,8 @@ def next_steps(target, changed):
     for line in NOTES:
         print(line)
     print("Check:   cd %s && %s" % (target, CHECK))
+    for suite in SUITES:
+        print("Prove:   cd %s && %s" % (target, suite))
 
 
 def main(argv):
