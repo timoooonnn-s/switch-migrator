@@ -7,10 +7,9 @@ column layout shifts between VOSS releases.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
 from typing import TypedDict
 
-from switch_migrator.models import IstState, MltState, PortIsidRow, PortState, VlanInfo
+from switch_migrator.models import MltState, PortIsidRow, PortState, VlanInfo
 from switch_migrator.parsers.common import (
     MAC_RE,
     PORT_RE,
@@ -71,11 +70,9 @@ MIN_MLT_FIELDS = 3
 MIN_PORT_STATE_FIELDS = 3
 STATE_REASON_COLUMN = 3
 MIN_PORT_ISID_FIELDS = 5
-VIST_FIELDS = 4             # peer-ip | vlan | enabled | session
 MIN_VLAN_MEMBERS_FIELDS = 2
 MIN_ISID_ROW_FIELDS = 2     # I-SID id | type
 ISID_VLAN_COLUMN = 2        # ... | VLANID
-MIN_DVR_FIELDS = 5
 MIN_SPBM_ISID_FIELDS = 4
 # `show vlan i-sid`: VLAN_ID | I-SID | VLAN NAME | I-SID NAME on 9.x, and the
 # same without VLAN NAME on 8.x
@@ -89,7 +86,6 @@ _ISID_FDB_MLT = re.compile(r"^MLT-(\d+)$", re.IGNORECASE)
 ISID_COLUMNS_8X = 6
 ISID_COLUMNS_AFTER_MLT = 3
 # `show interfaces gigabitEthernet auto-sense`: port | status | state at least
-AUTO_SENSE_FIELDS = 3
 # `show isis spbm i-sid all`: HOST_NAME is the sixth column on every release
 SPBM_HOST_COLUMN = 5
 # 9.x `show i-sid` ORIGIN: one flag slot per source, 'C  ---  -  ---  -  -  --'
@@ -106,12 +102,6 @@ class LocalIsid(TypedDict):
     """One I-SID of `show i-sid`: the c-vids attached here, and its name."""
     cvids: set[int]
     name: str
-
-
-class DvrInterfaceRow(TypedDict):
-    """One L2 I-SID <-> VLAN pair of `show dvr interfaces`."""
-    l2isid: int
-    vlan: int
 
 
 class SpbmIsidRow(TypedDict):
@@ -413,24 +403,6 @@ def parse_port_isid(output: str) -> list[PortIsidRow]:
     return rows
 
 
-def parse_virtual_ist(output: str) -> IstState | None:
-    """`show virtual-ist`
-
-    First data line: <peer-ip> <vlan> <true|false> <up|down>
-    """
-    for line in output.splitlines():
-        tokens = line.split()
-        if len(tokens) >= VIST_FIELDS and re.match(r"^\d+\.\d+\.\d+\.\d+$", tokens[0]):
-            return IstState(
-                peer_ip=tokens[0],
-                vlan=int(tokens[1]) if tokens[1].isdigit() else None,
-                enabled=tokens[2].lower() == "true",
-                session_up=parse_updown(tokens[3]),
-                raw=line.strip(),
-            )
-    return None
-
-
 def parse_vlan_isid(output: str) -> list[VlanInfo]:
     """`show vlan i-sid`
 
@@ -559,43 +531,6 @@ def parse_vlan_members(output: str) -> dict[int, list[str]]:
     return result
 
 
-def _vlan_basic_rows(output: str) -> Iterator[tuple[int, str, str]]:
-    """The data rows of `show vlan basic` as (vlan_id, name, type).
-
-    Lines: <vlan-id> <name> <type> <mstp-inst> ...
-
-    The 'N out of M Total Num of Vlans displayed' footer has exactly the same
-    shape as a data row when a release prints it without the leading 'All'
-    ('39 out of 39 ...' would otherwise become VLAN 39 named 'out'), so footers
-    are excluded explicitly and the MSTP instance column must be numeric.
-    """
-    for line in output.splitlines():
-        if re.search(r"\bout of\b", line, re.IGNORECASE):
-            continue
-        m = re.match(r"^\s*(\d{1,4})\s+(\S+)\s+(\S+)\s+(\d+)\b", line)
-        if m and is_vlan_id(int(m.group(1))):
-            yield int(m.group(1)), m.group(2), m.group(3)
-
-
-def parse_vlan_basic(output: str) -> dict[int, str]:
-    """`show vlan basic` -> {vlan_id: name}. Used to fill in VLAN names."""
-    return {vid: name for vid, name, _ in _vlan_basic_rows(output)}
-
-
-def parse_vlan_types(output: str) -> dict[int, str]:
-    """`show vlan basic` -> {vlan_id: type}, as the switch spells it
-    ('byPort', 'spbm-bvlan', ...).
-
-    The TYPE column was parsed and discarded for a long time, which is how the
-    production vIST came to be planned as a server LAG: an MLT carrying nothing
-    but the SPB B-VLANs is infrastructure, and the only place the switch says
-    those VLANs ARE B-VLANs is this column. Kept as printed - a release may
-    extend the vocabulary, and a type nobody recognises must not read as
-    'ordinary'.
-    """
-    return {vid: vlan_type for vid, _, vlan_type in _vlan_basic_rows(output)}
-
-
 def parse_isid_local(output: str) -> dict[int, LocalIsid]:
     """`show i-sid` on a DvR controller/BEB.
 
@@ -684,30 +619,6 @@ def _isid_name(line: str, tokens: list[str],
     return ""
 
 
-def parse_dvr_interfaces(output: str) -> list[DvrInterfaceRow]:
-    """`show dvr interfaces` on a DvR controller.
-
-    Data lines: <ip> <mask> <l3isid> <vrfid> <l2isid> <vlan> <gw-ipv4> ...
-    Column spacing varies, so rows are matched by shape: an IPv4 first token,
-    then somewhere the triple (integer, VLAN-sized integer, IPv4) which is
-    (L2ISID, VLAN, GW). Returns [{"l2isid": int, "vlan": int}, ...].
-    """
-    ipv4 = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
-    rows: list[DvrInterfaceRow] = []
-    for line in output.splitlines():
-        tokens = line.split()
-        if len(tokens) < MIN_DVR_FIELDS or not ipv4.match(tokens[0]):
-            continue
-        for i in range(1, len(tokens) - 2):
-            if tokens[i].isdigit() and tokens[i + 1].isdigit() \
-                    and ipv4.match(tokens[i + 2]):
-                l2isid, vlan = int(tokens[i]), int(tokens[i + 1])
-                if l2isid > 0 and is_vlan_id(vlan):
-                    rows.append({"l2isid": l2isid, "vlan": vlan})
-                    break
-    return rows
-
-
 def _spbm_isid_columns(header: str) -> list[tuple[int, re.Pattern[str] | None]] | None:
     """The 9.x header, else the 8.x one. HOST_NAME is a TOKEN that may run
     past its 31 characters into ISID NAME on 9.x - cut at the header, a long
@@ -752,24 +663,6 @@ def parse_isis_spbm_isid(output: str) -> list[SpbmIsidRow]:
             host = tokens[-1] if tokens[-1].lower() not in ("config", "discover") else ""
         rows.append({"isid": int(tokens[0]), "type": typ.lower(), "host": host})
     return rows
-
-
-def parse_port_auto_sense(output: str) -> dict[str, str]:
-    """`show interfaces gigabitEthernet auto-sense` (9.x) -> {port: STATE} for
-    the ports whose AUTO-SENSE STATUS is Enable.
-
-    Rows: <port> <Enable|Disable> <STATE> <data-isid> <wait> <no-nni>. On a
-    factory-default 5520 every port is 'Enable DOWN'; a port auto-sense has
-    turned into a fabric link says so in STATE, which is what a check before
-    pasting needs to see.
-    """
-    states: dict[str, str] = {}
-    for line in output.splitlines():
-        tokens = line.split()
-        if len(tokens) >= AUTO_SENSE_FIELDS and PORT_RE.match(tokens[0]) \
-                and tokens[1].lower() == "enable":
-            states[tokens[0]] = tokens[2]
-    return states
 
 
 def parse_isid_mac_table(output: str) -> dict[str, list[tuple[str, int | None]]]:

@@ -1245,20 +1245,55 @@ the original.
 ### Anonymising captures (`anonymize`)
 
 ```bash
-switch-migrator anonymize output/raw raw-anon
+switch-migrator anonymize output/raw raw-anon            # a folder
+switch-migrator anonymize running-config.txt rc-anon.txt # or one file
 ```
 
-Copies a folder of captured output (a `--save-raw` folder, a MAC snapshot, any
-folder of `.txt` captures) into a new folder with switch, server, port, VLAN
-and I-SID names, IPv4 and MAC addresses, serials, location/contact and secrets
-replaced. **Every replaced value keeps its length and shape** - several tables
-are read by column position - and the same name maps the same way in every
-file, so an LLDP neighbour still matches the other switch's sysname. Port
-numbers, VLAN ids, I-SIDs, MLT ids, models, releases, and the role words the
-tool's rules look for (`ist`, `core`, `dvr`, `quarantine`, ...) are kept. The
-mapping key is random and never written, so the copy cannot be mapped back.
-Best effort: free text it does not recognise as a name passes through, so skim
-the copy before sending it. Needs no config and no credentials.
+Copies captured output into a new folder (or file) with switch, server, port,
+VLAN and I-SID names, serials, IPv4 and IPv6 addresses, MAC addresses, mail
+addresses, location/contact and secrets replaced. **Every replaced value keeps
+its length and shape** - several tables are read by column position - and the
+same name maps the same way in every file, so an LLDP neighbour still matches
+the other switch's sysname. Port numbers, VLAN ids, I-SIDs, MLT ids, models,
+releases, and the role words the tool's rules look for (`ist`, `core`, `dvr`,
+`quarantine`, ...) are kept. Needs no config and no credentials.
+
+Three things make the result checkable rather than merely hoped for:
+
+* **Every file goes through it.** The suffix is not asked: a file is read as
+  text if it *is* text, whatever it is called. A file that is not text - an
+  `.xlsx` plan, an image - is **not copied**; it is named in the summary and
+  left behind. Nothing lands in the folder without having been through here.
+* **The copy is read back.** Every value that was replaced is searched for in
+  what was written. A survivor is a leak, it is reported with its file and
+  line, and the run exits non-zero with `DO NOT SEND <folder> YET`.
+* **What it did not recognise is listed.** The run writes
+  `<target>-review.txt` **beside** the folder - never inside it - naming every
+  token that came through unchanged and looks like it names something: mail
+  addresses, domains, labels like `CardSerial#`, quoted free text, and the
+  files it would not copy. That list is a few lines, so it can actually be
+  read, which "skim 4000 lines of running-config" never was.
+
+Two flags matter when the captures come from a real site:
+
+| flag | what it is for |
+|---|---|
+| `--replace WORD` (repeatable), `--replace-file FILE` | words only you know are identities: the company, a site code, a customer, a project. No length or keyword guard - your words win. |
+| `--key-file FILE` | reuse one mapping key, so **a later run maps the same switch to the same substitute**. Without it each run picks a random key and the configs you sent in March cannot be matched to the output you send in April. The file maps the copy back: keep it, never send it. |
+
+A `.json` file - a `--save-snapshot`, a MAC snapshot, a manifest - is handled
+too, but by key rather than by line: JSON says what a name is with
+`"sysname": "..."`, which no line pattern sees. The anonymised snapshot still
+loads and still carries the same ports, VLANs, MLTs and uplinks, so a snapshot
+is a reasonable thing to hand over.
+
+Still best effort for prose: a banner that names a customer in a sentence is a
+sentence, and no pattern knows that. The review list is what makes that
+visible, and `--replace` is how you answer it.
+
+**[docs/ANONYMIZING.md](docs/ANONYMIZING.md)** has the whole of it: what is
+replaced and what is kept with the reason for each, how to read the review list
+section by section, what it cannot do, and how a change to it is proved.
 
 ### Dry run (`--dry-run`)
 

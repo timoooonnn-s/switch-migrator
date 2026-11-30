@@ -1010,3 +1010,173 @@ so two different models in one window are planned with the first model's port
 count and media map. Per-model layouts change the config schema and the
 `--new-ports`/`--new-uplinks` flags, so this waits on the user's answer to
 "are all the new switches the same model?".
+
+## D27 — The VOSS parsers move to fabric-weft, one record at a time (2026-11-30)
+
+**User decision:** consider moving the parser code out of this repository into
+fabric-weft so other projects can use it; be brutally honest about it.
+
+**The honest answer was "not all of it, and not yet".** `ers_parsers.py` (239
+lines) and `ers_config.py` (328) are ERS/BOSS and never move — a Fabric Engine
+library that also parses BOSS is a worse product than two honest ones. And the
+VOSS half could not move as it stood: `fabric_weft/tables.py` had no tolerance
+for a value that overflows its column, which `parsers/common.py:spilled_cells`
+has and which the user wrote after being burned by a real 8.x `show i-sid`.
+Moving onto the library first would have been a **regression in correctness**.
+
+So: engine first, parsers second.
+
+1. **The table engine** (fabric-weft decision 0018): `Columns` takes optional
+   `shapes`, opt-in per table; the whole migration-night path is opted in.
+   Porting it found a defect in the ORIGINAL — `spilled_cells` measured the
+   next column from its header offset instead of where the line really starts
+   it (decision 0012's one-left shift), fixed in both trees.
+2. **The two missing parsers** (fabric-weft decision 0019): `show dvr
+   interfaces` and `show interfaces gigabitEthernet auto-sense`. Nothing in
+   `voss_parsers.py` now reads a table the library cannot.
+3. **Consumers, one record at a time.** Four done; the log, the order and what
+   is blocked are in `scratchpad/PARSER-MIGRATION.md`.
+
+**The rule that makes this safe, and it is not optional:** before a consumer is
+switched, the local parser and the library's are run over **every capture in
+both trees** and the results diffed. The library is never taken on trust. That
+rule has already paid for itself once: on the factory auto-sense capture the
+local parser found 26 ports and fabric-weft 12, with `complete=True`, because
+9.4 prints a blank line after every twelfth row and the new parser was not
+using `gaps=True`. `--preflight` would have read the missing ports as
+"auto-sense is off here" — the answer that lets a paste go ahead. The golden
+file written when that parser was added had pinned the loss as correct.
+
+**Layering unchanged.** `switch_migrator -> migration_check -> fabric_weft`
+(migration-check decision 0001) only forbids `migration_check` importing
+`switch_migrator`. fabric-weft is already a declared runtime dependency of this
+repository, so the collectors calling it directly breaks nothing.
+
+---
+
+## D28. The anonymiser is the gate, so it has to be checkable (2026-11-30)
+
+**Decision.** `anonymize` stops being "best effort, skim it" and becomes a gate
+with three properties a person can check: nothing reaches the copy without
+going through it, the copy is read back for what was replaced, and what it did
+not recognise is written down in a list short enough to read.
+
+**Why now.** The tool's parsers are tested against real output, and the real
+output has to leave a building that does not let identities out. Every capture
+request in `docs/CAPTURE-REQUESTS.md` depends on this one command being
+trustworthy. "Best effort, skim the result before sending it" asked for a review
+nobody can perform: a production `show running-config` is four thousand lines.
+
+**What was actually wrong.** Running it over all twelve of this repository's
+fixture sets and searching the output for the input found:
+
+1. **The suffix list was a hole.** `TEXT_SUFFIXES` decided what got
+   anonymised; everything else was `shutil.copy2`'d into the copy and counted
+   as "skipped". Seven of this repo's own lab transcripts (`.md`) went through
+   that branch with **19 addresses, 29 MAC addresses and 3 mail addresses
+   intact**. An `.xlsx` migration plan - every real name in the window - would
+   have gone the same way. The suffix is now not asked at all: a file is read
+   as text if it *is* text, and a file that is not text is **not copied** and
+   is named instead.
+2. **A device name in a FILE name survived.** The folder `gx-11-s72-p1/` was
+   renamed and the file `gx-11-s72-p1_show_mlt.txt` inside it was not, because
+   the name was looked for with a `\w` boundary and `_` is a word character.
+   That is the normal way a capture saved by hand is named, and it is how this
+   repository's own lab fixtures are named. Letters and digits now bound a
+   name; `-`, `_` and `.` are separators.
+3. **One value had two answers.** `9.4.0.0` was kept under
+   `# software version :` and rewritten as an address in a sentence, in the
+   same run. The version/address decision is now taken once per value for the
+   whole run and reported in the review list.
+4. **The IS-IS system id was not a MAC.** SPBM log lines print
+   `0c03.5436.0084.00`; the trailing selector byte put the whole thing outside
+   the MAC pattern, so every one came through. Serials were looked for only at
+   the start of a line, where `CardSerial#` and `Vendor Serial` never are.
+   IPv6 addresses and mail addresses were not handled at all.
+
+**The read-back is the part that changes the tool's character.** Every value
+replaced anywhere is looked for **where it came from**: the same value, on the
+same line, unchanged. A survivor is a leak, reported with file and line, and
+the run exits non-zero with `DO NOT SEND`. Free text that was *masked* is
+checked too but only softly, onto the review list: a sys-location of `site` is
+an ordinary word, and the same letters in a VLAN name are nobody's address.
+
+**Position is what makes the check mean anything, and the first version of it
+did not have that.** It asked "is this original anywhere in the output", which
+also finds the case where a random substitute happens to spell some other
+original - and then says `DO NOT SEND` about a folder that is fine. The key is
+random unless `--key-file` is given, so this is not a theoretical worry: the
+test suite went flaky at roughly one run in three on the ERS capture set, which
+is how it was found. A signal that cries wolf is worse than no signal, because
+it is the signal that is supposed to stop a folder going out. Positional now,
+and 132 runs with random keys over all eleven capture sets report nothing.
+
+**A `.json` file needed its own learner.** A snapshot says what a name is with
+a key (`"sysname": "..."`), not with a label, so not one of the line patterns
+saw it: a `--save-snapshot` file came out of the anonymiser with every switch
+name, port name, VLAN name and LLDP neighbour intact, under a summary that said
+it had been anonymised. Names are now read by key, with the keys that hold this
+tool's own labels (`sources[].name` is `sys-info`) excluded - and the review
+list skips its quoted-free-text detector inside JSON, where every key and value
+is quoted and it reported 489 findings for one snapshot.
+
+**A learned name can be a keyword.** `end#node b`, a stray line in a pasted
+transcript, taught one run that `end` was a device name - and `end` is a line of
+every ERS config. Bare CLI words are now harmless by definition, next to the
+vendor defaults that already were.
+
+**Two flags exist because the person running it knows things the captures do
+not say.** `--replace WORD` takes their company, site code or customer with the
+length and keyword guards off. `--key-file FILE` reuses one mapping key, so the
+configs sent in one week and the show output sent in the next agree about which
+switch is which - without it each run picks a random key and the two folders
+cannot be matched at all. The key file maps the copy back, so it is as
+sensitive as the captures and stays behind.
+
+**What is unchanged, and is the reason for all the shape-keeping:** every
+replaced value keeps its length, so column-positioned tables still parse. Four
+capture sets - including the production one - were parsed before and after and
+compared on ports, VLANs, MLTs, uplinks, bindings, usage, MACs and media:
+identical on all eight, for all four.
+
+**Still best effort for prose,** and said plainly in the README rather than
+implied: a banner that names a customer in a sentence is a sentence. The review
+list is what makes that visible and `--replace` is how it gets answered.
+
+---
+
+## D29. The bundle refuses to ship a package with a module missing (2026-11-30)
+
+**Decision.** `tools/make-bundle.py` checks, before it writes anything, that
+every `.py` file inside a shipped package is actually being shipped, and
+refuses the build by name if one is not.
+
+**Why it is not covered by what was already there.** A bundle is built from
+git, so a module that exists only on disk is left out - and the builder already
+printed one line per untracked file. What it did not do was distinguish "a doc
+I have not committed" from "a module the package imports". The second is fatal:
+the unpacked copy cannot import `switch_migrator` at all.
+
+**And the shipped test suite cannot catch it.** This was the part worth
+writing down. `test_the_shipped_suite_passes_from_an_unpacked_copy` runs
+`pytest` inside the unpacked folder with `PYTHONPATH` pointing at it, which
+looks airtight. It is not: `pip install -e` puts a finder on `sys.meta_path`,
+and `sys.meta_path` is consulted **before** `sys.path`. Measured with
+`switch_migrator/identifiers.py` untracked - `switch_migrator.__init__` loaded
+from the unpacked folder, `switch_migrator.identifiers` loaded from the
+developer's working tree, 692 tests passed. The same folder on the work server,
+where no checkout exists, is an `ImportError` on the first command.
+
+So the check is on the files, not on the imports: imports are exactly what the
+machine doing the checking is lying about.
+
+**What it says.** The refusal names each file and the fix - `git add` them,
+which is enough, since the bundle is built from the index and a commit is not
+needed. The six bundle tests that need a complete bundle **skip** with that
+same text rather than failing, because the tree being mid-change is not a
+regression and six red tests would bury the one sentence that matters.
+
+**What it would have shipped today, caught:** `switch_migrator/identifiers.py`
+(D28) and fabric-weft's `src/fabric_weft/parsers/dvr.py` (decision 0019). Both
+are imported unconditionally by their packages, so the bundle would have been a
+730 KB file that cannot start.

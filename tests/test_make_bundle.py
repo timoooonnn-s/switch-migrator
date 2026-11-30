@@ -35,7 +35,13 @@ def bundle(tmp_path_factory: pytest.TempPathFactory) -> tuple[ModuleType, Path]:
     missing = [str(p.root) for p in mb.PARTS if not (p.root / ".git").exists()]
     if missing:
         pytest.skip(f"bundles are built from git checkouts: {', '.join(missing)}")
-    out: Path = mb.build(tmp_path_factory.mktemp("dist"))
+    try:
+        out: Path = mb.build(tmp_path_factory.mktemp("dist"))
+    except mb.BundleError as exc:
+        # a complete bundle cannot be built from this tree right now, and the
+        # builder says which files to `git add`. A skip that repeats the reason
+        # beats six failures that bury it.
+        pytest.skip(str(exc))
     return mb, out
 
 
@@ -143,3 +149,49 @@ def test_the_shipped_suite_passes_from_an_unpacked_copy(bundle: tuple[ModuleType
     assert "failed" not in summary, summary
     assert "error" not in summary, summary
     assert "skipped" in summary, summary      # the sets that stayed home, reported
+
+
+def test_a_module_left_out_of_a_shipped_package_is_refused(tmp_path: Path) -> None:
+    """The one thing running the shipped suite cannot prove.
+
+    A bundle is built from git, so a module that is only on disk is left out -
+    and on a machine with a checkout the shipped suite still passes, because
+    `pip install -e` puts a finder on sys.meta_path, consulted BEFORE sys.path,
+    and the unpacked copy's package answers the missing submodule from the
+    working tree. Measured with `switch_migrator/identifiers.py` untracked:
+    `switch_migrator.__init__` loaded from the unpacked folder,
+    `switch_migrator.identifiers` from the developer's tree, 692 tests passed,
+    and the same folder on the work server is an ImportError on the first
+    command. So the builder checks the files instead of trusting the imports.
+    """
+    mb = _load()
+    part = mb.Part("thing", tmp_path, "", r"^", "pkg/__init__.py", "nothing",
+                   ("pkg", "other"))
+    (tmp_path / "pkg").mkdir()
+    for name in ("__init__.py", "here.py", "gone.py"):
+        (tmp_path / "pkg" / name).write_text("")
+    (tmp_path / "pkg" / "__pycache__").mkdir()
+    (tmp_path / "pkg" / "__pycache__" / "here.py").write_text("")
+    (tmp_path / "notes.md").write_text("not a module")
+
+    shipped = ["pkg/__init__.py", "pkg/here.py", "notes.md"]
+    assert mb.missing_modules(part, shipped) == ["pkg/gone.py"]
+    assert mb.missing_modules(part, [*shipped, "pkg/gone.py"]) == []
+
+
+def test_every_part_names_the_packages_it_ships() -> None:
+    """A part with no `packages` would be checked for nothing.
+
+    The folders are only there in a build checkout - an unpacked copy carries
+    fabric-weft under vendor/, not as a sibling - so the second half asks only
+    where a bundle could be built.
+    """
+    mb = _load()
+    for part in mb.PARTS:
+        assert part.packages, part.label
+    if any(not (p.root / ".git").exists() for p in mb.PARTS):
+        pytest.skip("bundles are built from git checkouts; this is not one")
+    for part in mb.PARTS:
+        for package in part.packages:
+            assert (part.root / package / "__init__.py").is_file(), \
+                f"{part.label}: {package}"

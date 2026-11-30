@@ -7,6 +7,13 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from fabric_weft import (
+    WeftError,
+    parse_port_auto_sense,
+    parse_virtual_ist,
+    parse_vlans,
+)
+
 from switch_migrator.config import Config, SwitchTarget
 from switch_migrator.connection import CommandError, CommandSource
 from switch_migrator.models import (
@@ -125,7 +132,7 @@ def _read_switch(audit: SwitchAudit, target: SwitchTarget, runner: CommandSource
         # 8.x has no auto-sense: its absence is version variance, not a finding
         out = _run(audit, runner, "show interfaces gigabitEthernet auto-sense",
                    required=False, absent_ok=True)
-        audit.auto_sense = voss_parsers.parse_port_auto_sense(out) if out else {}
+        audit.auto_sense = _read_auto_sense(audit, out) if out else {}
     # Who this box is and what it runs. One read-only command on every run,
     # not only the ones that pull MACs: a report is read months later, and
     # which release printed the tables behind it is part of what it rests on.
@@ -137,6 +144,35 @@ def _read_switch(audit: SwitchAudit, target: SwitchTarget, runner: CommandSource
     if reads.macs:
         classify_audit(audit, unused_after_days=cfg.unused_after_days,
                        uptime_days=audit.uptime_days)
+
+
+def _read_auto_sense(audit: SwitchAudit, out: str) -> dict[str, str]:
+    """{port: STATE} for the ports auto-sense is ON for, read by fabric-weft.
+
+    `--preflight` asks this one question: is the port still in auto-sense? A
+    port left in auto-sense refuses to become an MLT member, and the DC turns
+    auto-sense off by hand right after ZTP, so a port that still has it on is
+    a port ZTP is not finished with.
+
+    The library returns every port with its full row; only the enabled ones
+    are kept, because a port auto-sense is OFF for has nothing to warn about.
+    A row the library could not read becomes a warning rather than a silently
+    absent port: a missing port reads as 'auto-sense is off here', which is
+    the answer that lets the paste go ahead.
+    """
+    try:
+        result = parse_port_auto_sense(out)
+    except WeftError as exc:
+        audit.warnings.append(f"'show interfaces gigabitEthernet auto-sense' "
+                              f"could not be read ({exc}) - --preflight cannot "
+                              f"tell which ports are still in auto-sense")
+        return {}
+    for line in result.skipped:
+        audit.warnings.append(
+            f"an auto-sense row could not be read ({line.reason}) - if that "
+            f"port is still in auto-sense, --preflight will not say so: "
+            f"{line.line.strip()!r}")
+    return {row.port: row.state for row in result if row.enabled}
 
 
 def _read_identity(audit: SwitchAudit, runner: CommandSource) -> None:
@@ -222,7 +258,7 @@ def _collect_voss(audit: SwitchAudit, runner: CommandSource) -> None:
             mlt.lacp = lacp.get(mlt.mlt_id)
     out = _run(audit, runner, "show virtual-ist", required=False)
     if out:
-        audit.ist = voss_parsers.parse_virtual_ist(out)
+        audit.ist = _read_virtual_ist(audit, out)
     _read_voss_vlans(audit, runner)
     # port-level I-SID bindings catch services (e.g. CVLAN/switched-UNI) that
     # `show vlan i-sid` may not list
@@ -270,13 +306,62 @@ def _read_voss_ports(audit: SwitchAudit, runner: CommandSource) -> None:
             "variants failed or returned nothing")
 
 
+def _read_virtual_ist(audit: SwitchAudit, out: str) -> IstState | None:
+    """`show virtual-ist` -> this switch's vIST, read by fabric-weft.
+
+    None when the switch has no vIST, which is most switches. The library
+    returns the richer record (dialect, state, role); only what `IstState`
+    carries is kept, because nothing downstream asks for the rest yet.
+    """
+    try:
+        result = parse_virtual_ist(out)
+    except WeftError as exc:
+        audit.warnings.append(f"'show virtual-ist' could not be read ({exc})")
+        return None
+    for line in result.skipped:
+        audit.warnings.append(f"a 'show virtual-ist' row could not be read "
+                              f"({line.reason}): {line.line.strip()!r}")
+    for ist in result:
+        return IstState(peer_ip=ist.peer_ip, vlan=ist.vlan_id,
+                        enabled=ist.enabled, session_up=ist.up,
+                        raw=f"{ist.peer_ip} {ist.vlan_id} {ist.enabled} {ist.up}")
+    return None
+
+
+def _read_vlan_basic(audit: SwitchAudit,
+                     out: str) -> tuple[dict[int, str], dict[int, str]]:
+    """`show vlan basic` -> ({vlan: name}, {vlan: type}), read by fabric-weft.
+
+    This was two local parsers over one command (`parse_vlan_basic` and
+    `parse_vlan_types`); the library's `Vlan` already carries both, plus the
+    MSTP instance, protocol id, subnet and VRF nothing here asks for yet.
+
+    The TYPE column matters as much as the name: it is the only place the
+    switch says a VLAN is an SPB backbone VLAN, which is how the planner knows
+    an MLT carrying nothing else is the fabric and not a server LAG.
+    """
+    try:
+        result = parse_vlans(out)
+    except WeftError as exc:
+        audit.warnings.append(f"'show vlan basic' could not be read ({exc}) - "
+                              f"VLAN names and types are missing")
+        return {}, {}
+    for line in result.skipped:
+        audit.warnings.append(
+            f"a 'show vlan basic' row could not be read ({line.reason}) - that "
+            f"VLAN keeps the I-SID name and no type, so an SPB backbone VLAN "
+            f"on it would not be recognised: {line.line.strip()!r}")
+    vlans = list(result)
+    return ({v.vlan_id: v.name or "" for v in vlans},
+            {v.vlan_id: v.vlan_type or "" for v in vlans})
+
+
 def _read_voss_vlans(audit: SwitchAudit, runner: CommandSource) -> None:
     out = _run(audit, runner, "show vlan i-sid", required=True)
     if out:
         audit.vlans = voss_parsers.parse_vlan_isid(out)
     out = _run(audit, runner, "show vlan basic", required=False)
-    names = voss_parsers.parse_vlan_basic(out) if out else {}
-    types = voss_parsers.parse_vlan_types(out) if out else {}
+    names, types = _read_vlan_basic(audit, out) if out else ({}, {})
     for vlan in audit.vlans:
         # the VLAN's own name; if 'show vlan basic' didn't cover it, fall back
         # to the I-SID name so the name column is never needlessly blank

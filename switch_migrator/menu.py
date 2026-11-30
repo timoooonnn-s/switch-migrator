@@ -1075,21 +1075,42 @@ def action_changes(s: Session, console: Console) -> None:
 
 
 def action_anonymize(s: Session, console: Console) -> None:
-    """A folder of captures, anonymised into a new one - same widths, so the
-    parsers read it like the original. Connects to nothing."""
-    src = _in_path(_ask(console, "Folder to anonymise",
+    """A folder of captures (or one file), anonymised into a new one - same
+    widths, so the parsers read it like the original. Connects to nothing.
+
+    The two questions after the paths are the ones only the person at the
+    keyboard can answer: which of their own words are identities, and whether
+    this run has to agree with an earlier one.
+    """
+    src = _in_path(_ask(console, "Folder or file to anonymise",
                         default=str(s.output_dir / "raw"), path=True))
-    dst = _out_path(_ask(console, "New folder for the copy",
+    dst = _out_path(_ask(console, "New folder/file for the copy",
                          default=f"{src}-anon", path=True))
+    words = [w.strip() for w in _ask(
+        console, "Also replace these words everywhere - company, site, customer "
+                 "(comma separated, blank for none)").split(",") if w.strip()]
+    key_path = _ask(console, "Key file, so a later run maps the same switch the "
+                             "same way (blank for a one-off run)", path=True)
     try:
-        summary = anonymize.anonymize_tree(src, dst)
-    except ValueError as exc:
+        key = anonymize.key_from(_out_path(key_path)) if key_path else None
+        run = anonymize.anonymize_file if src.is_file() else anonymize.anonymize_tree
+        summary = run(src, dst, key, replace=words)
+    except (ValueError, OSError) as exc:
         console.print(f"[red]{exc}[/red]")
         return
     console.print(f"[green]{summary.files} file(s) anonymised into {dst}[/green] - "
                   f"{len(summary.names)} name(s), {summary.ips} address(es), "
-                  f"{summary.macs} MAC(s), {summary.masked} secret/location value(s). "
-                  f"Skim it for names in free text before sending it.")
+                  f"{summary.macs} MAC(s), {summary.masked} masked value(s).")
+    if summary.not_text:
+        console.print(f"[yellow]NOT copied, not text: "
+                      f"{', '.join(summary.not_text)}[/yellow] - look at these yourself")
+    console.print(f"Review list: {summary.review_file} - "
+                  f"{len(summary.review)} value(s) came through unchanged. It quotes "
+                  f"the real capture, so it stays here; the folder is what goes.")
+    if not summary.clean:
+        console.print(f"[red]DO NOT SEND {dst} YET[/red]: {len(summary.leaks)} "
+                      f"occurrence(s) of a value that was replaced elsewhere came "
+                      f"through here. They are at the top of the review list.")
 
 
 def action_mac_compare(s: Session, console: Console) -> None:

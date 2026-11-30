@@ -47,6 +47,7 @@ import subprocess
 import sys
 import tarfile
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,6 +64,7 @@ class Part:
     ship: str            # regex: which of its tracked files are shipped
     version_file: str    # holds its __version__
     leaves_home: str     # what `ship` keeps out, for the one line that says so
+    packages: tuple[str, ...]   # its importable packages: every .py in them must ship
 
 
 # --- what this bundle is (the only part that differs between the projects) ----------------
@@ -86,10 +88,12 @@ _MIGRATOR = rf"^(?!council/)(?!docs/lab/)(?!tests/fixtures/(?!(?:{_KEPT})/))"
 PARTS = (
     Part("switch-migrator", ROOT, "", _MIGRATOR, "switch_migrator/__init__.py",
          f"council/, docs/lab/, and every capture set but "
-         f"{', '.join(n + '/' for n in BUNDLED_CAPTURES)}"),
+         f"{', '.join(n + '/' for n in BUNDLED_CAPTURES)}",
+         ("switch_migrator", "migration_check")),
     Part("fabric-weft", WORK / "fabric-engine-parser", "vendor/fabric-weft/",
          _LIBRARY, "src/fabric_weft/__init__.py",
-         "everything but pyproject.toml, README.md, LICENSE and src/"),
+         "everything but pyproject.toml, README.md, LICENSE and src/",
+         ("src/fabric_weft",)),
 )
 # the site's own files: never packed, never overwritten, never removed by an update
 SITE_FILES = (
@@ -163,6 +167,35 @@ def part_files(part: Part) -> list[str]:
     return sorted(names)
 
 
+def missing_modules(part: Part, shipped: Iterable[str]) -> list[str]:
+    """Python files of the part's own packages that the bundle would NOT carry.
+
+    Worth its own check, because nothing else notices. A bundle is built from
+    git, so a module that is only on disk is left out - and the shipped test
+    suite does NOT catch it on a machine that has a checkout: `pip install -e`
+    puts a finder on sys.meta_path, which is consulted BEFORE sys.path, so the
+    unpacked copy's package borrows the missing submodule from the working tree
+    and every test passes. Measured, with `switch_migrator/identifiers.py`
+    untracked: `switch_migrator.__init__` came from the unpacked folder and
+    `switch_migrator.identifiers` from the developer's tree, 692 tests passed,
+    and the same folder on a server with no checkout is an ImportError on the
+    first command.
+    """
+    have = set(shipped)
+    out = []
+    for package in part.packages:
+        folder = part.root / package
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            name = path.relative_to(part.root).as_posix()
+            if name not in have:
+                out.append(name)
+    return out
+
+
 def part_version(part: Part) -> str:
     """__version__ of the part, which must agree with its pyproject.toml."""
     text = (part.root / part.version_file).read_text(encoding="utf-8")
@@ -231,9 +264,20 @@ def build(out_dir: Path, force: bool = False) -> Path:
     """Write the bundle; returns its path."""
     files: list[tuple[Path, str]] = []
     versions = []
+    absent: list[str] = []
     for part in PARTS:
         versions.append((part.label, part_version(part)))
-        files += [(part.root / n, part.prefix + n) for n in part_files(part)]
+        shipped = part_files(part)
+        absent += [f"  {part.label}: {n}" for n in missing_modules(part, shipped)]
+        files += [(part.root / n, part.prefix + n) for n in shipped]
+    if absent:
+        raise BundleError(
+            "these Python files belong to a package the bundle ships, and the bundle "
+            "would NOT carry them:\n" + "\n".join(absent)
+            + "\n`git add` them - tracked is enough, a commit is not needed - and build "
+              "again. Left out, they do not fail the shipped suite on this machine (an "
+              "editable install answers the import from this working tree), and on the "
+              "server they are an ImportError on the first command.")
     version = versions[0][1]
     name = "-".join([f"{FOLDER}-bundle-{version}",
                      *(f"{label}-{ver}" for label, ver in versions[1:])]) + ".py"

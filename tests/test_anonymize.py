@@ -6,12 +6,13 @@ from pathlib import Path
 import pytest
 
 from captures import capture_set
-from switch_migrator import cli
-from switch_migrator.anonymize import Anonymizer, anonymize_tree
+from switch_migrator import anonymize, cli, snapshot
+from switch_migrator.anonymize import Anonymizer, Summary, anonymize_tree
 from switch_migrator.collectors.switch import Reads, collect_switch
 from switch_migrator.config import Config, SshSettings, SwitchTarget
 from switch_migrator.connection import OfflineRunner
-from switch_migrator.models import Platform
+from switch_migrator.identifiers import Finding
+from switch_migrator.models import FabricState, Platform, SwitchAudit
 
 FIXTURES = Path(__file__).parent / "fixtures"
 KEY = b"k" * 32
@@ -100,29 +101,41 @@ def test_a_mac_keeps_its_vendor_and_an_address_its_subnet() -> None:
     assert words[9] == "255.255.255.0"
 
 
-def test_an_anonymised_capture_reads_like_the_original(tmp_path: Path) -> None:
-    """The point of the exercise: the structure the parsers are tested on - ports,
-    VLANs, I-SIDs, MLTs, which MLT is the IST - is exactly what it was."""
-    def audit(raw: Path, name: str, platform: str):
+def _shape(audit) -> dict[str, object]:
+    """Everything a migration is planned from, as the collectors read it."""
+    return {
+        "ports": [p.port for p in audit.ports],
+        "vlans": [(v.vlan_id, v.isid) for v in audit.vlans],
+        "mlts": [(m.mlt_id, m.members, m.is_ist) for m in audit.mlts],
+        "uplinks": [p.is_uplink for p in audit.ports],
+        "bindings": [len(p.bindings) for p in audit.ports],
+        "usage": [p.usage for p in audit.ports],
+        "macs": [len(p.macs) for p in audit.ports],
+        "media": [p.media for p in audit.ports],
+    }
+
+
+@pytest.mark.parametrize(("fixture", "platform"), [
+    ("voss", "voss"), ("ers", "ers"), ("voss_94", "voss"),
+    ("voss_prod/gx-11-s72-p1", "voss"),
+])
+def test_an_anonymised_capture_reads_like_the_original(
+        tmp_path: Path, fixture: str, platform: str) -> None:
+    """The point of the exercise: the structure the parsers are tested on -
+    ports, VLANs, I-SIDs, MLTs, which MLT is the IST, which port is an uplink,
+    what is plugged in - is exactly what it was. The production set is in here
+    because that is the one the capture requests actually ask for."""
+    def audit(raw: Path, name: str):
         return collect_switch(SwitchTarget(name, name, Platform(platform)),
                               OfflineRunner(name, raw), _cfg(),
                               Reads(config=True, macs=True))
 
-    for fixture, platform in (("voss", "voss"), ("ers", "ers")):
-        raw = _raw(tmp_path / fixture, fixture, "gx-11-s72-p1")
-        out = tmp_path / fixture / "anon"
-        anonymize_tree(raw, out, KEY)
-        (device,) = [p.name for p in out.iterdir()]
-        before, after = audit(raw, "gx-11-s72-p1", platform), audit(out, device, platform)
-
-        assert [p.port for p in after.ports] == [p.port for p in before.ports]
-        assert [(v.vlan_id, v.isid) for v in after.vlans] == \
-            [(v.vlan_id, v.isid) for v in before.vlans]
-        assert [(m.mlt_id, m.members, m.is_ist) for m in after.mlts] == \
-            [(m.mlt_id, m.members, m.is_ist) for m in before.mlts]
-        assert [p.is_uplink for p in after.ports] == [p.is_uplink for p in before.ports]
-        assert [len(p.bindings) for p in after.ports] == \
-            [len(p.bindings) for p in before.ports]
+    raw = _raw(tmp_path, fixture, "gx-11-s72-p1")
+    out = tmp_path / "anon"
+    anonymize_tree(raw, out, KEY)
+    (device,) = [p.name for p in out.iterdir()]
+    assert device != "gx-11-s72-p1"
+    assert _shape(audit(out, device)) == _shape(audit(raw, "gx-11-s72-p1"))
 
 
 def test_the_copy_never_overwrites_anything(tmp_path: Path) -> None:
@@ -136,3 +149,379 @@ def test_the_verb_runs_without_config_or_credentials(tmp_path: Path, capsys) -> 
     raw = _raw(tmp_path, "ers", "old-acc-01")
     assert cli.main(["anonymize", str(raw), str(tmp_path / "out")]) == 0
     assert "anonymised" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------
+# nothing reaches the copy without going through the anonymiser
+# --------------------------------------------------------------------------
+
+def test_a_file_the_suffix_list_never_knew_is_still_anonymised(tmp_path: Path) -> None:
+    """The suffix list was the hole: `.md`, `.out`, `.conf` or no suffix at all
+    meant 'copy it as it is', and a file nobody looked at landed in the folder
+    that leaves the building. Seven of this repo's own lab transcripts went
+    through that branch with every address and MAC intact."""
+    raw = tmp_path / "raw"
+    (raw / "gx-11-s72-p1").mkdir(parents=True)
+    for name in ("notes.md", "session.out", "capture"):
+        (raw / "gx-11-s72-p1" / name).write_text(
+            "gx-11-s72-p1 at 10.44.7.9, uplink to core-01\n")
+    out = tmp_path / "anon"
+    summary = anonymize_tree(raw, out, KEY)
+
+    assert summary.files == 3
+    assert summary.not_text == []
+    written = sorted(p.name for p in out.rglob("*") if p.is_file())
+    assert written == ["capture", "notes.md", "session.out"]
+    text = "".join(p.read_text() for p in out.rglob("*") if p.is_file())
+    assert "gx-11-s72-p1" not in text
+    assert "10.44.7.9" not in text
+    assert "core-" in text                      # the role word still says uplink
+
+
+def test_a_file_that_is_not_text_is_left_behind_and_named(tmp_path: Path) -> None:
+    """An .xlsx plan carries every real name in the migration and no pattern
+    here can touch it, so it is NOT copied. Being told about it is the point:
+    it used to be copied verbatim and counted as 'skipped'."""
+    raw = tmp_path / "raw"
+    (raw / "gx-11-s72-p1").mkdir(parents=True)
+    (raw / "gx-11-s72-p1" / "plan.xlsx").write_bytes(b"PK\x03\x04\x00\x00gx-11-s72-p1")
+    (raw / "gx-11-s72-p1" / "show_mlt.txt").write_text("gx-11-s72-p1\n")
+    out = tmp_path / "anon"
+    summary = anonymize_tree(raw, out, KEY)
+
+    assert summary.files == 1
+    assert [Path(p).name for p in summary.not_text] == ["plan.xlsx"]
+    assert not list(out.rglob("*.xlsx"))
+    # and the review list says so, under the name the reader will see
+    review = summary.review_file
+    assert review is not None
+    assert "plan.xlsx" in review.read_text()
+
+
+@pytest.mark.parametrize("fixture", ["voss", "ers", "voss_94", "voss_prod"])
+def test_every_file_is_either_anonymised_or_named(tmp_path: Path, fixture: str) -> None:
+    """The invariant the whole thing rests on: a file is rewritten, or it is
+    reported - never quietly carried across."""
+    raw = _raw(tmp_path, fixture, "gx-11-s72-p1")
+    summary = anonymize_tree(raw, tmp_path / "anon", KEY)
+    source = [p for p in raw.rglob("*") if p.is_file()]
+    assert summary.files + len(summary.not_text) == len(source)
+    assert summary.files > 0
+
+
+def test_the_device_name_in_a_file_name_is_replaced_too(tmp_path: Path) -> None:
+    """`fe-01_show_running_config.txt` is how a capture saved by hand is named -
+    and the one separator that matters here is `_`, which a `\\w` boundary
+    counts as part of the word. The folder was renamed and the file was not."""
+    raw = tmp_path / "raw"
+    (raw / "gx-11-s72-p1").mkdir(parents=True)
+    (raw / "gx-11-s72-p1" / "gx-11-s72-p1_show_mlt.txt").write_text(
+        "\tSysName      : gx-11-s72-p1\n")
+    out = tmp_path / "anon"
+    summary = anonymize_tree(raw, out, KEY)
+
+    paths = [str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()]
+    assert "gx-11-s72-p1" not in " ".join(paths)
+    assert paths[0].endswith("_show_mlt.txt")           # the command still reads
+    assert summary.clean
+
+
+def test_the_copy_is_read_back_and_a_survivor_is_a_leak() -> None:
+    """A value this run replaced somewhere and left standing somewhere else is
+    not a judgement call - it is a hole in these patterns, and the run says so
+    instead of printing a cheerful summary."""
+    anon = Anonymizer(KEY)
+    anon.replaced.update({"gx-11-s72-p1", "10.44.7.9"})
+    line = "peer gx-11-s72-p1 at 10.44.7.9\nok\n"
+    found = anon.leaks({"dev/show_mlt.txt": (line, line)})
+    assert [(f.token, f.line) for f in found] == [("gx-11-s72-p1", 1), ("10.44.7.9", 1)]
+    assert found[0].where() == "dev/show_mlt.txt:1"
+
+
+def test_a_substitute_that_spells_another_real_value_is_not_a_leak() -> None:
+    """The check asks "is this value still WHERE IT WAS", not "is it anywhere".
+
+    The difference is not academic. The key is random unless one is given, so
+    a substitute occasionally spells some other original by chance - and the
+    first version of this check called that a leak and told the user not to
+    send the folder. It fired on about one run in three of the ERS capture set.
+    """
+    anon = Anonymizer(KEY)
+    anon.replaced.add("10.44.7.9")
+    before = "neighbour at 192.168.4.1\n"
+    after = "neighbour at 10.44.7.9\n"       # the substitute landed on a real value
+    assert anon.leaks({"dev/show_lldp.txt": (before, after)}) == []
+
+
+def test_a_clean_run_says_so_and_a_leaking_one_does_not(tmp_path: Path) -> None:
+    raw = _raw(tmp_path, "voss", "gx-11-s72-p1")
+    summary = anonymize_tree(raw, tmp_path / "anon", KEY)
+    assert summary.clean
+    assert summary.leaks == []
+    summary.leaks.append(Finding("leak", "x", "y", 1))
+    assert not summary.clean
+
+
+# --------------------------------------------------------------------------
+# one value, one answer
+# --------------------------------------------------------------------------
+
+def test_a_software_version_is_not_an_address_anywhere_in_the_run(tmp_path: Path) -> None:
+    """`9.4.0.0` is four numbers with dots between them. Read line by line it is
+    a version under `software version :` and an address in a sentence, and the
+    folder came out with both answers to the same value. The decision is taken
+    once for the whole run: seen as a version anywhere, it is one everywhere.
+    """
+    raw = tmp_path / "raw"
+    (raw / "fe-01").mkdir(parents=True)
+    (raw / "fe-01" / "show_sys_info.txt").write_text(
+        "\tSysDescr     : 5520-24T-FabricEngine (9.4.0.0)\n"
+        "# software version     : 9.4.0.0\n")
+    (raw / "fe-01" / "notes.md").write_text(
+        "fe-04 (5520-24T-FabricEngine 9.4.0.0, lab) and build 8.10.9.0 before\n")
+    out = tmp_path / "anon"
+    summary = anonymize_tree(raw, out, KEY)
+
+    text = "".join(p.read_text() for p in out.rglob("*") if p.is_file())
+    assert text.count("9.4.0.0") == 3
+    assert "8.10.9.0" in text
+    assert summary.clean
+    # and the run says which values it decided were versions
+    review = summary.review_file
+    assert review is not None
+    assert "kept as software versions" in review.read_text()
+    assert "9.4.0.0" in review.read_text()
+
+
+def test_an_isis_system_id_loses_its_host_and_keeps_its_selector() -> None:
+    """SPBM log lines and `show isis` print the system id as the base MAC plus
+    a selector byte - `0c03.5436.0084.00`. The trailing `.00` put the whole
+    thing outside the MAC pattern, so every one of them came through."""
+    anon = Anonymizer(KEY)
+    out = anon.rewrite("ISIS node 0c03.5436.0084.00 (node-a) l1-metric 666\n")
+    (token,) = [w for w in out.split() if w.count(".") == 3]
+    assert token.startswith("0c03.54")          # the vendor part stays
+    assert token.endswith(".00")                # so does the selector
+    assert token != "0c03.5436.0084.00"
+    assert len(token) == len("0c03.5436.0084.00")
+
+
+def test_an_ipv6_address_is_replaced_and_the_empty_one_is_left(tmp_path: Path) -> None:
+    src = ("ipv6 interface address 2001:db8:1::25/64\n"
+           "fe80::21b:21ff:fe3a:1 neighbour\n"
+           "           IPv6 Address  : 0:0:0:0:0:0:0:0\n")
+    out = Anonymizer(KEY).rewrite(src)
+    first, second, third = out.splitlines()
+    assert "2001:db8:1::25" not in first
+    assert first.endswith("/64")                       # the prefix length stays
+    # same groups, same widths, same `::` - a reader still sees one subnet
+    assert first.count(":") == "ipv6 interface address 2001:db8:1::25/64".count(":")
+    assert second.startswith("fe80::")                 # link-local says 'link-local'
+    assert second != "fe80::21b:21ff:fe3a:1 neighbour"
+    assert third.endswith("0:0:0:0:0:0:0:0")           # 'this neighbour has none'
+    assert [len(x) for x in out.split("\n")] == [len(x) for x in src.split("\n")]
+
+
+def test_a_mail_address_is_masked_not_substituted(tmp_path: Path) -> None:
+    """There is no shape in a mail address that any parser reads, and it names
+    a person rather than a device."""
+    anon = Anonymizer(KEY)
+    out = anon.rewrite("# owner: noc-team@acme-ag.example\n")
+    assert "noc-team" not in out
+    assert "acme-ag" not in out
+    assert out == "# owner: xxxxxxxx@xxxxxxx.xxxxxxx\n"
+
+
+# --------------------------------------------------------------------------
+# the two things the person running it controls
+# --------------------------------------------------------------------------
+
+def test_a_key_file_makes_two_runs_agree(tmp_path: Path, capsys) -> None:
+    """The configs go out today and the show output next week. With a random
+    key each time, the same switch comes out under two different names and
+    nothing in the second folder can be matched to the first."""
+    key_file = tmp_path / "anon.key"
+    first, second = tmp_path / "one", tmp_path / "two"
+    for folder in (first, second):
+        (folder / "gx-11-s72-p1").mkdir(parents=True)
+    (first / "gx-11-s72-p1" / "a.txt").write_text("\tSysName      : gx-11-s72-p1\n")
+    (second / "gx-11-s72-p1" / "b.txt").write_text("peer gx-11-s72-p1 is up\n")
+    for folder, target in ((first, "out-1"), (second, "out-2")):
+        assert cli.main(["anonymize", str(folder), str(tmp_path / target),
+                         "--key-file", str(key_file)]) == 0
+    capsys.readouterr()
+
+    one = (tmp_path / "out-1").rglob("a.txt").__next__().read_text().split()[-1]
+    two = (tmp_path / "out-2").rglob("b.txt").__next__().read_text().split()[1]
+    assert one == two
+    assert one != "gx-11-s72-p1"
+    # the key is readable only by its owner: it maps the copy back
+    assert key_file.stat().st_mode & 0o077 == 0
+
+
+def test_a_word_the_person_names_is_replaced_whatever_it_looks_like(
+        tmp_path: Path, capsys) -> None:
+    """Nothing in a capture says that `AZ4` is a site code or that `Fabrikam` is
+    a customer. The person running this knows, and the guards that stop ordinary
+    words being rewritten are off for the words they name."""
+    raw = tmp_path / "raw"
+    (raw / "dev").mkdir(parents=True)
+    (raw / "dev" / "banner.txt").write_text(
+        "Welcome to Fabrikam AZ4 - unauthorised access prohibited\n")
+    words = tmp_path / "words.txt"
+    words.write_text("# our own\nFabrikam\nAZ4\n\n")
+    assert cli.main(["anonymize", str(raw), str(tmp_path / "out"),
+                     "--replace-file", str(words), "--replace", "unauthorised"]) == 0
+    capsys.readouterr()
+
+    out = (tmp_path / "out").rglob("banner.txt").__next__().read_text()
+    for word in ("Fabrikam", "AZ4", "unauthorised"):
+        assert word not in out
+    assert len(out) == len("Welcome to Fabrikam AZ4 - unauthorised access prohibited\n")
+    assert out.startswith("Welcome to ")
+
+
+def test_one_file_can_be_anonymised_on_its_own(tmp_path: Path, capsys) -> None:
+    """A running-config someone saved by hand is a file, not a folder."""
+    src = tmp_path / "running-config.txt"
+    src.write_text((FIXTURES / "voss" / "show_running_config.txt").read_text())
+    dst = tmp_path / "running-config-anon.txt"
+    assert cli.main(["anonymize", str(src), str(dst)]) == 0
+    capsys.readouterr()
+
+    text = dst.read_text()
+    assert "supersecret" not in text
+    assert "i-sid 2500695 elan" in text
+    assert [len(x) for x in text.split("\n")] == \
+        [len(x) for x in src.read_text().split("\n")]
+
+
+def test_the_review_list_stays_outside_the_folder_that_leaves(tmp_path: Path) -> None:
+    """It quotes the real capture - that is what makes it useful - so it must
+    not be inside the thing you zip up and send."""
+    raw = _raw(tmp_path, "voss", "gx-11-s72-p1")
+    out = tmp_path / "anon"
+    summary = anonymize_tree(raw, out, KEY)
+    assert summary.review_file == tmp_path / "anon-review.txt"
+    assert summary.review_file.is_file()
+    assert not any(p.name.endswith("-review.txt") for p in out.rglob("*"))
+
+
+def test_the_verb_refuses_to_say_it_went_well_when_it_did_not(
+        tmp_path: Path, monkeypatch, capsys) -> None:
+    """Exit 1, and a line that says what to do with the folder: not send it."""
+    def leaking(*args: object, **kwargs: object) -> Summary:
+        summary = Summary(files=1, review_file=tmp_path / "out-review.txt")
+        summary.leaks = [Finding("leak", "gx-11-s72-p1", "dev/show_mlt.txt", 4)]
+        return summary
+
+    monkeypatch.setattr(anonymize, "anonymize_tree", leaking)
+    (tmp_path / "raw").mkdir()
+    assert cli.main(["anonymize", str(tmp_path / "raw"), str(tmp_path / "out")]) == 1
+    assert "DO NOT SEND" in capsys.readouterr().out
+
+
+def test_a_substitute_address_is_never_in_a_range_that_means_something_else() -> None:
+    """Width has to hold, so a 3-digit octet stays 3 digits - but 224 reads as
+    multicast and 127 as loopback, and whoever reads the copy would be chasing
+    an address that never existed. The first octet picks from unicast only."""
+    anon = Anonymizer(KEY)
+    firsts = set()
+    for a in range(100, 256):
+        for b in (1, 17, 200):
+            out = anon.rewrite(f"ip address {a}.{b}.0.7/24\n")
+            firsts.add(int(out.split()[-1].split(".")[0]))
+    assert firsts
+    assert max(firsts) < 224                      # not multicast, not reserved
+    assert 127 not in firsts                      # not loopback
+    assert 0 not in firsts
+
+
+@pytest.mark.parametrize("address", ["0.0.0.0", "127.0.0.1", "255.255.255.255",
+                                     "224.0.0.5", "255.255.255.0"])
+def test_an_address_that_names_no_host_is_left_alone(address: str) -> None:
+    """A default route, a loopback, the OSPF multicast group and a netmask name
+    nobody. A substitute for them is a lie the reader has to see through."""
+    assert Anonymizer(KEY).rewrite(f"x {address} y") == f"x {address} y"
+
+
+def test_a_substituted_mac_has_one_case_and_not_two() -> None:
+    """A digit has no case to copy. Copying case per character turned
+    `3A-4F-5E` into `c3-eC-b5`: a MAC that looks like a typo, which makes a
+    reader doubt the capture instead of reading it."""
+    anon = Anonymizer(KEY)
+    upper = anon.rewrite("mac 00-1B-21-3A-4F-5E\n").split()[-1]
+    lower = anon.rewrite("mac 0c:52:cf:92:00:81\n").split()[-1]
+    assert upper == upper.upper()
+    assert lower == lower.lower()
+    assert upper.startswith("00-1B-21-")           # the vendor part is untouched
+    assert lower.startswith("0c:52:cf:")
+
+
+# --------------------------------------------------------------------------
+# JSON: a snapshot says what a name is with a key, not with a label
+# --------------------------------------------------------------------------
+
+def _snapshot_of(fixture: str, tmp_path: Path) -> tuple[Path, SwitchAudit]:
+    raw = _raw(tmp_path / "src", fixture, "gx-11-s72-p1")
+    audit = collect_switch(SwitchTarget("gx-11-s72-p1", "gx-11-s72-p1", Platform.VOSS),
+                           OfflineRunner("gx-11-s72-p1", raw), _cfg(),
+                           Reads(config=True, macs=True))
+    folder = tmp_path / "raw"
+    folder.mkdir(parents=True)
+    snapshot.save(folder / "snapshot-x.json", [audit], FabricState())
+    return folder, audit
+
+
+def test_a_snapshot_is_anonymised_and_still_loads(tmp_path: Path) -> None:
+    """A snapshot is the whole collected state in one file, and it is the
+    easiest thing to hand over - which is why it got anonymised by none of the
+    line patterns. Every switch name, port name, VLAN name and LLDP neighbour
+    came through, under a summary that said the file had been anonymised."""
+    folder, before = _snapshot_of("voss", tmp_path)
+    out = tmp_path / "anon"
+    summary = anonymize_tree(folder, out, KEY)
+
+    written = next(out.rglob("*.json"))
+    assert "gx-11-s72-p1" not in written.read_text()
+    assert summary.names                                  # it learned something
+    after, _, _ = snapshot.load(written)
+    (one,) = after
+    assert one.name != "gx-11-s72-p1"
+    # the names changed; everything a plan is built from did not
+    assert _shape(one) == _shape(before)
+    assert [p.lldp_neighbor for p in one.ports] != \
+        [p.lldp_neighbor for p in before.ports]
+    assert [bool(p.lldp_neighbor) for p in one.ports] == \
+        [bool(p.lldp_neighbor) for p in before.ports]
+
+
+def test_the_review_list_of_a_snapshot_is_not_the_whole_snapshot(
+        tmp_path: Path) -> None:
+    """In JSON every key and every value is in quotes, so the quoted-free-text
+    detector reported 489 findings for one snapshot - a list nobody reads, and
+    a list nobody reads is the same as no list."""
+    folder, _ = _snapshot_of("voss", tmp_path)
+    summary = anonymize_tree(folder, tmp_path / "anon", KEY)
+    assert [f for f in summary.review if f.kind == "quoted"] == []
+    assert len(summary.review) < LOOKABLE
+
+
+LOOKABLE = 40
+
+
+def test_the_login_in_a_path_is_a_name_too(tmp_path: Path) -> None:
+    """A snapshot's `meta.config`, a manifest and a saved prompt all carry the
+    path the run was started from, and on the work server that path starts
+    with somebody's login."""
+    raw = tmp_path / "raw"
+    (raw / "dev").mkdir(parents=True)
+    (raw / "dev" / "manifest.txt").write_text(
+        'config: /home/tmueller/switches.yaml\nout: /home/tmueller/output\n')
+    out = tmp_path / "anon"
+    anonymize_tree(raw, out, KEY)
+
+    text = next(out.rglob("manifest.txt")).read_text()
+    assert "tmueller" not in text
+    assert text.count("/home/") == 2            # the shape of the path is kept
+    assert len(text.splitlines()[0]) == len("config: /home/tmueller/switches.yaml")

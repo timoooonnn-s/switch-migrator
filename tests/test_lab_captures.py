@@ -6,6 +6,8 @@ parsers had answered from 8.x behaviour or from documentation."""
 import shutil
 from pathlib import Path
 
+from fabric_weft import parse_port_auto_sense, parse_vlans
+
 from captures import capture_set, needs
 from switch_migrator import cabling_sheet, config_check, preflight, verify
 from switch_migrator.collectors.switch import Reads, collect_switch, full_vlan_name
@@ -21,6 +23,15 @@ pytestmark = needs("voss_94_lab3")
 
 def _read(name: str) -> str:
     return (LAB / name).read_text()
+
+
+def _auto_sense(name: str) -> dict[str, str]:
+    """{port: STATE} for the ports auto-sense is ON for - what the collector
+    keeps (`collectors/switch.py:_read_auto_sense`) out of fabric-weft's
+    per-port records."""
+    result = parse_port_auto_sense(_read(name))
+    assert result.complete, [s.reason for s in result.skipped]
+    return {row.port: row.state for row in result if row.enabled}
 
 
 def test_9x_cuts_a_long_vlan_name_with_a_tilde() -> None:
@@ -60,8 +71,11 @@ def test_a_c_vid_port_range_in_show_i_sid() -> None:
 
 
 def test_a_factory_default_switch_has_auto_sense_on_every_port() -> None:
-    states = voss_parsers.parse_port_auto_sense(
-        _read("factory_show_interfaces_gigabitethernet_auto_sense.txt"))
+    """Read by fabric-weft now (decision 0019). The 26 matters: this capture
+    has a blank line after every twelfth row, and a parser that treats it as
+    the end of the table reports 12 ports with nothing skipped - which reads
+    as 'auto-sense is off on 1/13-1/26' and lets a paste go ahead."""
+    states = _auto_sense("factory_show_interfaces_gigabitethernet_auto_sense.txt")
     assert len(states) == 26
     assert set(states.values()) == {"DOWN"}
     running = _read("factory_show_running_config.txt")
@@ -96,7 +110,8 @@ def test_the_second_paste_takes_completely() -> None:
 def test_show_vlan_basic_cuts_a_name_even_shorter() -> None:
     """15 characters and '~' - shorter than show vlan i-sid's 31, so it never
     replaces that one; only the running-config has the name whole."""
-    names = voss_parsers.parse_vlan_basic(_read("r2_show_vlan_basic.txt"))
+    names = {v.vlan_id: v.name
+             for v in parse_vlans(_read("r2_show_vlan_basic.txt"))}
     assert names[77] == "dc1-servers-pro~"
     assert full_vlan_name("dc1-servers-production-backend-~", names[77]) == \
         "dc1-servers-production-backend-~"
@@ -132,8 +147,8 @@ def test_mlt_endpoints_are_not_in_the_per_port_isid_table() -> None:
 def test_auto_sense_can_also_be_off_everywhere() -> None:
     """A node of the second round reported every port Disable/OFF - not
     the factory default of the first. Nothing is then judged."""
-    assert voss_parsers.parse_port_auto_sense(
-        _read("r2_node-a_show_interfaces_gigabitethernet_auto_sense.txt")) == {}
+    assert _auto_sense(
+        "r2_node-a_show_interfaces_gigabitethernet_auto_sense.txt") == {}
 
 
 # --- round 3 ------------------------------------------------------------------
@@ -186,8 +201,7 @@ def test_lacp_is_off_globally_on_a_fresh_node() -> None:
 
 
 def test_every_port_of_a_fresh_node_starts_in_auto_sense() -> None:
-    states = voss_parsers.parse_port_auto_sense(
-        _read("r3_fresh_show_interfaces_gigabitethernet_auto_sense.txt"))
+    states = _auto_sense("r3_fresh_show_interfaces_gigabitethernet_auto_sense.txt")
     assert set(states.values()) == {"DOWN"}
     assert len(states) >= 12           # the capture stops at the pager
 

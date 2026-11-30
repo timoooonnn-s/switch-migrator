@@ -18,6 +18,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
+from fabric_weft import WeftError, parse_dvr_interfaces
+
 from switch_migrator.connection import CommandError, CommandSource
 from switch_migrator.models import FabricState
 from switch_migrator.parsers import voss_parsers
@@ -58,11 +60,36 @@ def collect_dvr(name: str, runner: CommandSource, fabric: FabricState) -> None:
 
 
 def _merge_dvr_interfaces(name: str, out: str, fabric: FabricState) -> None:
-    for row in voss_parsers.parse_dvr_interfaces(out):
-        rec = fabric.get_or_create(row["l2isid"])
+    """`show dvr interfaces` -> the fabric's own L2 I-SID <-> VLAN pairs.
+
+    Read by **fabric-weft**, not by this repository's own parser any more. The
+    table is the same shape for every Fabric Engine project, and verified
+    identical on all 21 captures either tree has before the switch.
+
+    What it buys beyond one parser instead of two: the local version returned a
+    list and said nothing about the lines it could not read. A DvR interface
+    this tool fails to read is an I-SID/VLAN pair the fabric HAS and the
+    comparison does not know about - so the next run can decide a service needs
+    creating when it already exists. That is now a named error on the
+    controller rather than silence.
+    """
+    try:
+        result = parse_dvr_interfaces(out)
+    except WeftError as exc:
+        fabric.dvr_errors.append(f"{name}: 'show dvr interfaces' could not be "
+                                 f"read ({exc}) - this controller's I-SID/VLAN "
+                                 f"pairs are missing from the comparison")
+        return
+    for row in result:
+        rec = fabric.get_or_create(row.l2_isid)
         rec.seen_on.add(name)
         rec.sources.add("dvr")
-        rec.cvids.add(row["vlan"])
+        rec.cvids.add(row.vlan_id)
+    for line in result.skipped:
+        fabric.dvr_errors.append(
+            f"{name}: a 'show dvr interfaces' row could not be read "
+            f"({line.reason}) - if it is a DvR interface, its I-SID/VLAN pair "
+            f"is missing from the comparison: {line.line.strip()!r}")
 
 
 def _merge_fabric_isids(name: str, out: str, fabric: FabricState) -> None:

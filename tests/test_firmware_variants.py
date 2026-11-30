@@ -11,6 +11,8 @@ box already parses correctly.
 
 from pathlib import Path
 
+from fabric_weft import parse_vlans
+
 from captures import capture_set
 from switch_migrator.parsers import common, ers_parsers, voss_parsers
 from switch_migrator.parsers.common import expand_port_list
@@ -285,7 +287,8 @@ def test_9x_port_and_vlan_tables_still_parse():
 
     members = voss_parsers.parse_vlan_members(_capture("show_vlan_members.txt"))
     assert members[50] == ["1/6", "1/7"]
-    assert voss_parsers.parse_vlan_basic(_capture("show_vlan_basic.txt"))[40] == "servers"
+    vlans = {v.vlan_id: v for v in parse_vlans(_capture("show_vlan_basic.txt"))}
+    assert vlans[40].name == "servers"
 
     rows = voss_parsers.parse_port_isid(
         _capture("show_interfaces_gigabitethernet_i_sid.txt"))

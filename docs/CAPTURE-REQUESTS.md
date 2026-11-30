@@ -21,13 +21,35 @@ From work, anonymise before it leaves the building:
 
 ```bash
 switch-migrator -i switches.yaml --migration-sheets --save-raw   # or capture by hand
-switch-migrator anonymize output/raw raw-anon                     # a new folder
+switch-migrator anonymize output/raw raw-anon \
+    --key-file ~/anon.key --replace <company> --replace <site-code>
 ```
 
 Every replaced value keeps its length (some tables are read by column
-position), names map the same way in every file, and keys, passwords, SNMP
-users, location and contact are masked. It is best effort: skim the copy for
-names in free text (banners, descriptions) before sending it.
+position), and names map the same way in every file - so an LLDP neighbour
+still matches the other switch's sysname.
+
+Three things to know before you run it:
+
+* **`--key-file`.** Use the same key file every time. It is what makes the
+  configs you send today and the show output you send next week agree on
+  which switch is which. The file maps the copy back to the real names, so it
+  stays on the work machine, like the captures themselves.
+* **`--replace`.** Your company, the site code, a customer, a project name -
+  nothing in a capture says those are identities, and you are the only one who
+  knows. Repeat the flag, or put one word per line in a file and pass
+  `--replace-file`.
+* **`<target>-review.txt`**, written next to the folder. It lists what came
+  through **unchanged** and looks like it names something, plus any file that
+  was not text and therefore **not copied** at all. It is a few lines; read
+  them. It quotes the real capture, so it stays - the folder is what goes.
+
+If the run ends with `DO NOT SEND ... YET`, it found a value it replaced in one
+place and left in another. Send the review list's leak section instead of the
+folder, and it gets fixed here.
+
+All of it, including how to read each section of the review list:
+**[ANONYMIZING.md](ANONYMIZING.md)**.
 
 ---
 
@@ -244,3 +266,18 @@ show i-sid mac-address-entry
 show interfaces gigabitEthernet i-sid
 show mlt
 ```
+
+### C6. A finished Fabric Engine access port, exactly as the DC configures it
+Unblocks: R21/R9 and every access port the tool generates. `plan.port_lines` is
+reconstructed from one production port, so each line in it is a guess about
+your standard - including whether `slpp-guard` and `spanning-tree mstp
+edge-port` are inert on a flex-UNI port, and whether `spanning-tree bpduguard
+enable` belongs there at all.
+
+The port's own config block, verbatim - `interface gigabitEthernet 1/x` through
+`exit` - plus the MLT block if it is a LAG member:
+
+```
+show running-config  # the PORT and MLT sections, or just the one port's block
+```
+

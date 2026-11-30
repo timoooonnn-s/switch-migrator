@@ -1,3 +1,5 @@
+from fabric_weft import parse_dvr_interfaces, parse_virtual_ist, parse_vlans
+
 from switch_migrator.parsers import voss_parsers
 from switch_migrator.parsers.common import name_says_ist, parse_lldp_neighbors
 from switch_migrator.parsers.common import parse_lldp_neighbors as p
@@ -87,17 +89,23 @@ def test_parse_port_isid(fixture):
     ]
 
 
-def test_parse_virtual_ist(fixture):
-    ist = voss_parsers.parse_virtual_ist(fixture("voss", "show_virtual_ist.txt"))
-    assert ist is not None
+def test_virtual_ist_is_read_by_fabric_weft(fixture):
+    """`show virtual-ist` is fabric-weft's now. Asserted on what the collector
+    keeps (`collectors/switch.py:_read_virtual_ist` -> `IstState`), since that
+    is what the planner and the vIST checks read."""
+    result = parse_virtual_ist(fixture("voss", "show_virtual_ist.txt"))
+    assert result.complete
+    ist = next(iter(result))
     assert ist.peer_ip == "192.168.255.2"
-    assert ist.vlan == IST_VLAN
+    assert ist.vlan_id == IST_VLAN
     assert ist.enabled is True
-    assert ist.session_up is True
+    assert ist.up is True
 
 
-def test_parse_virtual_ist_absent():
-    assert voss_parsers.parse_virtual_ist("no data") is None
+def test_no_virtual_ist_is_no_record_rather_than_a_guess(fixture):
+    """Most switches have no vIST. `_read_virtual_ist` turns no record into
+    `audit.ist = None`; what matters here is that nothing is invented."""
+    assert list(parse_virtual_ist("no data")) == []
 
 
 def test_parse_vlan_isid(fixture):
@@ -156,13 +164,17 @@ def test_parse_isis_spbm_isid(fixture):
     assert rows[1] == {"isid": 10100, "type": "discover", "host": "beb-07"}
 
 
-def test_parse_dvr_interfaces(fixture):
-    rows = voss_parsers.parse_dvr_interfaces(
-        fixture("voss", "show_dvr_interfaces.txt"))
-    assert rows == [
-        {"l2isid": 10100, "vlan": 100},
-        {"l2isid": 10200, "vlan": 200},
-        {"l2isid": 1501050, "vlan": 1050},  # L3VSN row: L3ISID 55501, VRF 5
+def test_dvr_interfaces_are_read_by_fabric_weft(fixture):
+    """`show dvr interfaces` is fabric-weft's now; this repository has no
+    parser for it any more. The fixture stays - it is the only capture
+    anywhere with DvR interface rows in it, and the assertion is what the
+    collector actually consumes (`_merge_dvr_interfaces`)."""
+    result = parse_dvr_interfaces(fixture("voss", "show_dvr_interfaces.txt"))
+    assert result.complete
+    assert [(r.l2_isid, r.vlan_id) for r in result] == [
+        (10100, 100),
+        (10200, 200),
+        (1501050, 1050),       # L3VSN row: L3ISID 55501, VRF 5
     ]
 
 
@@ -319,20 +331,22 @@ def test_real_ist_names_are_still_recognised():
 # `show vlan basic` footer
 # ---------------------------------------------------------------------------
 
-def test_vlan_basic_footer_without_leading_all_is_not_a_vlan():
-    out = """\
-VLAN                                MSTP
-ID    NAME             TYPE         INST_ID PROTOCOLID   SUBNETADDR
-------------------------------------------------------------------------
-1     Default          byPort       0       none         N/A
-99    quarantine       byPort       0       none         N/A
-4051  BVLAN-1          spbm-bvlan   62      none         N/A
+def test_vlan_basic_footer_without_leading_all_is_not_a_vlan(fixture):
+    """Real captures all print `All 39 out of 39 ...`; a release that drops the
+    `All` would turn the footer into a VLAN 39 named 'out'. Built by editing
+    that one word in a REAL capture, so every row keeps its real width and
+    column positions - a hand-trimmed header is a shape no switch prints, and
+    the 9-column `show vlan basic` row does not fit in a source line anyway.
+    """
+    real = fixture("voss", "show_vlan_basic.txt")
+    assert "All 5 out of 5" in real
+    edited = real.replace("All 5 out of 5", "5 out of 5")
 
-39 out of 39 Total Num of Vlans displayed
-"""
-    names = voss_parsers.parse_vlan_basic(out)
-    # the footer's '39 out of 39' once became VLAN 39 named 'out'
-    assert names == {1: "Default", 99: "quarantine", 4051: "BVLAN-1"}
+    before, after = parse_vlans(real), parse_vlans(edited)
+    assert before.complete
+    assert after.complete, [s.reason for s in after.skipped]
+    assert {v.vlan_id for v in after} == {v.vlan_id for v in before}
+    assert 5 not in {v.vlan_id for v in after}
 
 
 # ---------------------------------------------------------------------------

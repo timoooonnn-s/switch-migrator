@@ -1,6 +1,7 @@
-"""Anonymise a folder of captured CLI output so it can leave the building.
+"""Anonymise captured CLI output so it can leave the building.
 
     switch-migrator anonymize RAW_DIR OUT_DIR
+    switch-migrator anonymize show_running_config.txt config-anon.txt
 
 Built for the capture requests in docs/CAPTURE-REQUESTS.md: the tool's parsers
 are tested against real output, and real output names the company's switches,
@@ -14,23 +15,38 @@ always gives the same output within one run, so an LLDP neighbour still matches
 the other switch's own sysname):
 
 * names - switch names (sys-info, LLDP, SPBM HOST_NAME, the folder names),
-  port names, VLAN and I-SID names, the domain name: each character becomes
-  another of its class (letter, digit), separators stay, and a letter outside
-  ASCII becomes an ASCII one. The mapping is prefix-preserving, so a name a
-  table cut short still matches the full one.
+  port names, VLAN and I-SID names, serials, the domain name: each character
+  becomes another of its class (letter, digit), separators stay, and a letter
+  outside ASCII becomes an ASCII one. The mapping is prefix-preserving, so a
+  name a table cut short still matches the full one.
 * IPv4 addresses - octet by octet with the same number of digits, prefix-
   preserving (hosts of one subnet stay in one subnet). Masks and software
   versions ('(9.4.0.0)', 'SW:v7.6.9.012') are left alone.
+* IPv6 addresses - group by group, same width, same `::`. An all-zero address
+  is left alone: that is how LLDP says a neighbour has none.
 * MAC addresses - the vendor part (OUI) is kept, the rest replaced.
-* serial numbers, location and contact.
+* mail addresses, location and contact: masked.
 * secrets - keys, passwords, communities, SNMP users: masked with 'x'.
 
 What is NOT touched: port numbers, VLAN ids, I-SIDs, MLT ids, models,
 releases, keywords - the structure the parsers are tested on.
 
-Best effort, not a guarantee: free text the tool does not recognise as a name
-(a banner, a description that names a customer) passes through. The summary
-says what was replaced; skim the result before sending it.
+Three things make the result checkable rather than merely hoped for:
+
+1. Every file is read as text if it IS text, whatever it is called. A file that
+   is not text is NOT copied - it is named in the summary and left behind.
+   Nothing lands in the anonymised folder without having been through here.
+2. The finished copy is read back and searched for every value that was
+   replaced. A survivor is a leak, it is reported with its file and line, and
+   the run exits non-zero.
+3. What the anonymiser does not recognise is listed. `identifiers.py` scans the
+   copy for anything identity-shaped that came through unchanged - mail
+   addresses, domains, labels like `CardSerial#`, quoted free text - and writes
+   it to `<target>-review.txt`, BESIDE the folder, never inside it. That list is
+   the review; the folder is what leaves.
+
+Still best effort: a banner that names a customer in a sentence is a sentence,
+and no pattern here will know. The review list is what makes that visible.
 """
 
 from __future__ import annotations
@@ -38,25 +54,45 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
+import json
 import re
 import secrets
-import shutil
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from switch_migrator import identifiers
+from switch_migrator.identifiers import (
+    EMAIL,
+    IPV6,
+    IPV6_KEPT_PREFIXES,
+    Finding,
+    looks_like_ipv6,
+)
 from switch_migrator.parsers.common import parse_lldp_neighbors, parse_lldp_neighbors_summary
 
-# files read and rewritten as text; everything else is copied as it is
-TEXT_SUFFIXES = {".txt", ".cfg", ".log", ".json", ".csv", ".yaml", ".yml"}
 # shorter than this, a 'name' is too likely to be an ordinary word or keyword
 MIN_NAME = 3
+KEY_BYTES = 32
 _RULE_RE = re.compile(r"\s*[-=]{10,}\s*")
+# how much of a file is read to decide whether it is text, and how much
+# undecodable content a text file may still have (a latin-1 umlaut or two)
+SNIFF_BYTES = 8192
+BAD_CHAR_SHARE = 0.01
 
 # vendor defaults and names built from numbers: nothing to hide, and replacing
 # a word like 'Default' everywhere would also rewrite labels the parsers read
 _HARMLESS = re.compile(
     r"^(?:default|vlan[ #-]*\d*|i-?sid[ #-]*\d*|isid-\d+|trunk ?#?\d*|mlt-?\d*"
-    r"|bvlan-?\d*|onboarding i-sid|v?ist|none|n/a|-+|\d+)$", re.IGNORECASE)
+    r"|bvlan-?\d*|onboarding i-sid|v?ist|none|n/a|-+|\d+"
+    # bare CLI words. A name is learned from a table cell or a prompt, and both
+    # can hand over a keyword: `end#node b` in a pasted transcript taught one
+    # run that `end` was a device, and `end` is a line of every ERS config.
+    # Rewriting it would damage the capture without hiding anything.
+    r"|end|exit|quit|logout|enable|disable[d]?|enabled|config(?:ure)?|terminal"
+    r"|show|all|any|true|false|yes|port|ports|name|type|static|dynamic|local"
+    r"|remote|auto|both|out|off|tagged|untagged|access|trunk|normal|norm"
+    r")$", re.IGNORECASE)
 
 # words kept inside a name because the tool reads them: an MLT is an IST by
 # its name, a port is an uplink by its neighbour matching 'core-*' / 'dvr-*',
@@ -72,12 +108,18 @@ _NAME_LINES = (
     re.compile(r"(?im)^[ \t]*sys\s*name\s*:[ \t]*(\S.*?)[ \t]*$"),
     re.compile(r'(?m)^[ \t]*prompt\s+"([^"]+)"'),
     re.compile(r'(?m)^[ \t]*snmp-server name\s+"([^"]+)"'),
-    re.compile(r"(?m)^[ \t]*sys name\s+(\S+)"),
+    re.compile(r"(?m)^[ \t]*sys[ -]name\s+(\S+)"),
     re.compile(r'(?m)^[ \t]*(?:vlan name\s+\d+|name port\s+\S+|name)\s+"([^"]+)"'),
     re.compile(r'(?m)^[ \t]*vlan create\s+\S+\s+name\s+"([^"]+)"'),
     re.compile(r'(?m)^[ \t]*(?:mlt\s+\d+\s+(?:enable\s+)?name|i-sid name\s+\d+)\s+"([^"]+)"'),
-    re.compile(r"(?m)^[ \t]*ip domain-name\s+(\S+)"),
-    re.compile(r"(?im)^[ \t]*serial\s*(?:#|number|num)?\s*[:=][ \t]*(\S.*?)[ \t]*$"),
+    re.compile(r"(?m)^[ \t]*ip (?:domain-name|domain name)\s+(\S+)"),
+    # a serial is never at the start of its line: '#  CardSerial#  : SIM...',
+    # 'Vendor Serial:  XYZ0001', 'Ps#1 Serial Number: ...'
+    re.compile(r"(?im)^[^:\n]{0,60}serial\s*(?:#|number|num)?\s*[:=][ \t]*(\S.*?)[ \t]*$"),
+    # the prompt of a pasted terminal session: 'fe-01:1#show vlan basic'
+    re.compile(r"(?m)^([A-Za-z][\w.-]{2,})(?::\d+)?[#>]\s*\S"),
+    # the login in a path: a snapshot's `meta.config`, a manifest, a prompt
+    re.compile(r"(?:/home/|/Users/|\\Users\\)([^/\\\s\"']+)"),
 )
 # label: value lines whose whole value is masked
 _MASK_LINES = (
@@ -85,6 +127,9 @@ _MASK_LINES = (
     re.compile(r'(?m)^[ \t]*snmp-server (?:location|contact)\s+"([^"]*)"'),
 )
 # config lines that carry secrets, and the words a secret follows
+# `snmp-server name` is the device's OWN name on ERS/BOSS: masking it would
+# leave the one switch in the folder whose sysname no LLDP neighbour matches.
+_NOT_SECRET_LINE = re.compile(r"^\s*snmp-server\s+(?:name|view)\b", re.IGNORECASE)
 _SECRET_LINE = re.compile(
     r"^\s*(?:radius|tacacs|snmp-server|password|username|enable|ntp|aaa|eap|ssh|"
     r"web-server|ipsec|isis|ip ospf|cli password|banner|logging)\b", re.IGNORECASE)
@@ -93,16 +138,52 @@ _SECRET_AFTER = re.compile(
     r"3des|aes128|aes256|auth|priv|authentication-key|user)\s+(\"[^\"]*\"|\S+)")
 _QUOTED = re.compile(r'"([^"]*)"')
 
+# JSON - a --save-snapshot file, a MAC snapshot, a manifest - says what a name
+# is with a KEY rather than a label, so not one of the line patterns above sees
+# it. Without this a snapshot came out of here with every switch name, port
+# name, VLAN name and LLDP neighbour intact, under a summary that said it had
+# been anonymised.
+_JSON_NAME_KEYS = {"name", "names", "host", "hosts", "hostname", "sysname",
+                   "sys_name", "lldp_neighbor", "mlt_name", "seen_on",
+                   "dvrs_ok", "domain", "serial", "peer"}
+# ...but under these a 'name' is this tool's own label for where something came
+# from - 'sys-info', 'config', 'vlan-members' - and replacing those would break
+# the file it is reading rather than protect anybody.
+_JSON_LABEL_KEYS = {"sources", "source", "meta", "bindings", "warnings", "errors"}
+
 # the values an octet of each width can take, so a substitute keeps its width
 _OCTET_RANGE = {1: (0, 9), 2: (10, 99), 3: (100, 255)}
+# ...and what the FIRST octet may be, which is a different question: a
+# substitute starting 224 reads as multicast and one starting 127 as loopback,
+# and whoever reads the copy would be chasing an address that never existed.
+_LOOPBACK, _MULTICAST = 127, 224
+_FIRST_OCTET = {1: [*range(1, 10)], 2: [*range(10, 100)],
+                3: [n for n in range(100, _MULTICAST) if n != _LOOPBACK]}
 MAX_OCTET = 255
 _IPV4 = re.compile(r"(?<![\w.:])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w.])")
 _MASK_OCTETS = {"0", "128", "192", "224", "240", "248", "252", "254", "255"}
-_VERSION_BEFORE = re.compile(r"(?i)(?:\(|\bv|sw:|fw:|version\s*[:=]?\s*|release\s*)$")
+# addresses that name no host: every capture may carry them, and a reader of the
+# copy would be misled by a substitute
+_KEPT_IPV4 = {"0.0.0.0", "127.0.0.1", "255.255.255.255", "224.0.0.5", "224.0.0.6",
+              "224.0.0.1", "224.0.0.2", "224.0.0.9", "224.0.0.13", "224.0.0.22"}
+_VERSION_BEFORE = re.compile(
+    r"(?i)(?:\(|\bv|sw:|fw:|(?:version|release|build|image|rel)\s*[:=]?\s*)$")
 _MAC_COLON = re.compile(r"(?<![\w:-])([0-9a-fA-F]{2}([:-])[0-9a-fA-F]{2}\2[0-9a-fA-F]{2})"
                         r"((?:\2[0-9a-fA-F]{2}){3})(?![\w:-])")
+# dotted form, and the IS-IS system id built from it: SPBM log lines and
+# `show isis` print `0c03.5436.0084.00`, where the last byte is the selector -
+# part of the shape, not part of whose address it is.
 _MAC_DOTTED = re.compile(r"(?<![\w.])([0-9a-fA-F]{4}\.[0-9a-fA-F]{2})"
-                         r"([0-9a-fA-F]{2}\.[0-9a-fA-F]{4})(?![\w.])")
+                         r"([0-9a-fA-F]{2}\.[0-9a-fA-F]{4})"
+                         r"((?:\.[0-9a-fA-F]{2})?)(?![\w.])")
+_HEX_DIGITS = 16
+# What counts as "a word of its own" when a learned name is looked for. Only
+# letters and digits block a match, so `-`, `_` and `.` are separators: that is
+# how a capture folder names its files - `fe-01_show_running_config.txt`,
+# `gx-11-s72-p1_show_mlt.txt` - and a device name left standing in a FILE name
+# is as much a leak as one left in a line. Letters still block, so a learned
+# `fab` never touches `fabric`.
+_EDGE = (r"(?<![A-Za-z0-9])", r"(?![A-Za-z0-9])")
 
 
 @dataclass
@@ -112,17 +193,33 @@ class Summary:
     ips: int = 0
     macs: int = 0
     masked: int = 0
-    skipped: list[str] = field(default_factory=list)
+    not_text: list[str] = field(default_factory=list)
+    leaks: list[Finding] = field(default_factory=list)
+    review: list[Finding] = field(default_factory=list)
+    review_file: Path | None = None
+
+    @property
+    def clean(self) -> bool:
+        """Did everything this tool claims to replace actually get replaced?"""
+        return not self.leaks
 
 
 class Anonymizer:
-    """One run's mapping. The key is random and never written anywhere, so
-    the output cannot be mapped back without the original."""
+    """One run's mapping. The key is random unless one is given, and a random
+    key is never written anywhere, so the output cannot be mapped back without
+    the original."""
 
     def __init__(self, key: bytes | None = None):
-        self.key = key or secrets.token_bytes(32)
+        self.key = key or secrets.token_bytes(KEY_BYTES)
         self.names: set[str] = set()
+        # dotted quads seen in a version's place anywhere in this run: kept
+        # everywhere afterwards, so one value never has two answers
+        self.versions: set[str] = set()
         self.summary = Summary()
+        # every original this run actually replaced, for the read-back check
+        self.replaced: set[str] = set()
+        # free text that was masked: checked too, but softly - see leaks()
+        self.masked_text: set[str] = set()
 
     # -- deterministic, shape-keeping substitutes ---------------------------
     def _digest(self, *parts: str) -> int:
@@ -159,30 +256,74 @@ class Anonymizer:
         out = []
         for i, octet in enumerate(octets):
             n = self._digest("ip", *octets[:i + 1])
+            if i == 0:
+                allowed = _FIRST_OCTET[len(octet)]
+                out.append(str(allowed[n % len(allowed)]))
+                continue
             low, high = _OCTET_RANGE[len(octet)]
             out.append(str(low + n % (high - low + 1)))
         return ".".join(out)
 
+    def ipv6(self, value: str) -> str:
+        """Group by group, each from the prefix up to it, so two addresses of
+        one subnet keep one subnet. `::`, the zone and the widths stay, and so
+        does a link-local or multicast first group: that says what KIND of
+        address it is, not whose."""
+        body, mark, zone = value.partition("%")
+        seen: list[str] = []
+        out = []
+        for i, group in enumerate(body.split(":")):
+            if not group:
+                out.append("")
+                continue
+            seen.append(group.lower())
+            if i == 0 and group.lower() in IPV6_KEPT_PREFIXES:
+                out.append(group)
+                continue
+            digits = f"{self._digest('ipv6', *seen):016x}"[:len(group)]
+            out.append("".join(d.upper() if c.isupper() else d
+                               for d, c in zip(digits, group, strict=True)))
+        return ":".join(out) + mark + zone
+
     def hexpart(self, value: str, prefix: str) -> str:
+        """The host half of a MAC address, same width, same separators.
+
+        The case is decided once for the whole value, not per character: a
+        digit has no case to copy, so copying it per character turned
+        `3A-4F-5E` into `c3-eC-b5`, and a MAC that looks like a typo makes a
+        reader doubt the capture rather than read it.
+        """
         n = self._digest("mac", prefix.lower(), value.lower())
         digits = f"{n:016x}"
+        upper = any(c.isupper() for c in f"{prefix}{value}")
         out, j = [], 0
         for ch in value:
             if ch in ":-.":
                 out.append(ch)
                 continue
-            new = digits[j % len(digits)]
-            out.append(new.upper() if ch.isupper() else new)
+            out.append(digits[j % _HEX_DIGITS].upper() if upper
+                       else digits[j % _HEX_DIGITS])
             j += 1
         return "".join(out)
 
     # -- pass 1: learn the names ------------------------------------------
-    def learn(self, name: str) -> None:
+    def learn(self, name: str, *, forced: bool = False) -> None:
+        """Remember `name` as something to replace. `forced` is a word the
+        person running this named themselves (--replace): their company, a site
+        code, a customer. It skips the length and keyword guards, because they
+        know their own words better than this file does."""
         name = name.strip().strip('"')
-        if len(name) >= MIN_NAME and not _HARMLESS.match(name):
+        if not name:
+            return
+        if forced or (len(name) >= MIN_NAME and not _HARMLESS.match(name)):
             self.names.add(name)
 
     def learn_from(self, text: str) -> None:
+        for value in _json_names(text):
+            self.learn(value)
+        for found in _IPV4.finditer(text):
+            if _is_version(found):
+                self.versions.add(found.group(0))
         for pattern in _NAME_LINES:
             for found in pattern.finditer(text):
                 self.learn(found.group(1))
@@ -194,11 +335,17 @@ class Anonymizer:
 
     # -- pass 2: rewrite ----------------------------------------------------
     def rewrite(self, text: str) -> str:
-        text = "\n".join(self._secrets(line) for line in text.split("\n"))
+        # location/contact before the secret pass: that pass masks every quoted
+        # value of an `snmp-server ...` line, and a value masked twice would be
+        # recorded as 'xxxx', which is then found again in the next file and
+        # reported as a leak of itself.
         for pattern in _MASK_LINES:
             text = pattern.sub(lambda m: self._mask_group(m, "x"), text)
+        text = "\n".join(self._secrets(line) for line in text.split("\n"))
+        text = EMAIL.sub(self._email_sub, text)
         text = self.replace_names(text)
         text = _IPV4.sub(self._ip_sub, text)
+        text = IPV6.sub(self._ipv6_sub, text)
         text = _MAC_COLON.sub(self._mac_colon, text)
         return _MAC_DOTTED.sub(self._mac_dotted, text)
 
@@ -207,12 +354,22 @@ class Anonymizer:
         whole = m.group(0)
         offset = m.start()
         self.summary.masked += 1
+        value = m.group(1) if m.lastindex else whole
+        if _worth_checking(value):
+            self.masked_text.add(value)
         return (whole[:start - offset]
                 + re.sub(r"\S", fill, whole[start - offset:end - offset])
                 + whole[end - offset:])
 
+    def _email_sub(self, m: re.Match[str]) -> str:
+        """A mail address names a person. Masked, not substituted: there is no
+        shape here the parsers read."""
+        self.summary.masked += 1
+        self.replaced.add(m.group(0))
+        return re.sub(r"[^@.]", "x", m.group(0))
+
     def _secrets(self, line: str) -> str:
-        if not _SECRET_LINE.match(line):
+        if _NOT_SECRET_LINE.match(line) or not _SECRET_LINE.match(line):
             return line
         line = _SECRET_AFTER.sub(
             lambda m: m.group(0)[:m.start(2) - m.start()] + _masked(m.group(2)), line)
@@ -226,7 +383,7 @@ class Anonymizer:
         if not names:
             return text
         pattern = re.compile(
-            r"(?<![\w-])(" + "|".join(re.escape(n) for n in names) + r")(?![\w-])",
+            _EDGE[0] + "(" + "|".join(re.escape(n) for n in names) + ")" + _EDGE[1],
             re.IGNORECASE)
         by_lower = {n.lower(): n for n in names}
 
@@ -235,28 +392,140 @@ class Anonymizer:
             self.summary.names.add(by_lower.get(found.lower(), found))
             new = self.text(found.lower())
             # keep the case pattern of this occurrence
-            return "".join(c.upper() if o.isupper() else c for c, o in zip(new, found, strict=True))
+            out = "".join(c.upper() if o.isupper() else c
+                          for c, o in zip(new, found, strict=True))
+            if out.lower() != found.lower():
+                self.replaced.add(found)
+            return out
 
         return pattern.sub(sub, text)
 
     def _ip_sub(self, m: re.Match[str]) -> str:
         octets = m.groups()
-        if all(o in _MASK_OCTETS for o in octets) \
-                or _VERSION_BEFORE.search(m.string[max(0, m.start() - 30):m.start()]) \
-                or m.string[m.end():m.end() + 1] == ")":
+        # `self.versions` is what makes this consistent: a quad seen as a
+        # version ANYWHERE in the run is a version everywhere, so '9.4.0.0' in
+        # a sentence is not quietly rewritten in one file and kept in the next.
+        # The local test stays for a direct rewrite() call that skipped learning.
+        if m.group(0) in _KEPT_IPV4 or m.group(0) in self.versions \
+                or all(o in _MASK_OCTETS for o in octets) or _is_version(m):
             return m.group(0)
         if any(int(o) > MAX_OCTET for o in octets):     # not an address at all
             return m.group(0)
         self.summary.ips += 1
+        self.replaced.add(m.group(0))
         return self.ip(octets)
+
+    def _ipv6_sub(self, m: re.Match[str]) -> str:
+        if not looks_like_ipv6(m.group(0)):
+            return m.group(0)
+        self.summary.ips += 1
+        self.replaced.add(m.group(0))
+        return self.ipv6(m.group(0))
 
     def _mac_colon(self, m: re.Match[str]) -> str:
         self.summary.macs += 1
+        self.replaced.add(m.group(0))
         return m.group(1) + self.hexpart(m.group(3), m.group(1))
 
     def _mac_dotted(self, m: re.Match[str]) -> str:
         self.summary.macs += 1
-        return m.group(1) + self.hexpart(m.group(2), m.group(1))
+        self.replaced.add(m.group(0))
+        return m.group(1) + self.hexpart(m.group(2), m.group(1)) + m.group(3)
+
+    # -- pass 3: read the copy back ----------------------------------------
+    def _surviving(self, pairs: Mapping[str, tuple[str, str]], wanted: Iterable[str],
+                   kind: str) -> list[Finding]:
+        """Occurrences of `wanted` that are in the output where they were in the
+        input - the same value, on the same line, unchanged.
+
+        Position is what makes this check mean anything. Asking only "is this
+        original anywhere in the output" also finds the cases where a random
+        SUBSTITUTE happens to spell some other original: with a random key per
+        run, that turned up about one run in three and reported a leak that was
+        not one. A value that is still where it was, on the other hand, is
+        exactly the thing this is looking for.
+        """
+        values = sorted({v for v in wanted if v}, key=len, reverse=True)
+        if not values:
+            return []
+        pattern = re.compile(_EDGE[0] + "(" + "|".join(re.escape(v) for v in values)
+                             + ")" + _EDGE[1], re.IGNORECASE)
+        out = []
+        for path in sorted(pairs):
+            before, after = pairs[path]
+            for number, (was, now) in enumerate(
+                    zip(before.split("\n"), after.split("\n"), strict=True), start=1):
+                for found in pattern.finditer(now):
+                    if found.group(1) in was:
+                        out.append(Finding(kind, found.group(1), path, number))
+        return out
+
+    def survived(self, pairs: Mapping[str, tuple[str, str]]) -> list[Finding]:
+        """Masked free text that is still readable where the mask did not reach.
+
+        This is a soft finding, not a leak: a sys-location of 'site' or a
+        contact of 'contact' is an ordinary word, and the same letters in a
+        VLAN name are nobody's address. It goes on the review list for a human
+        to judge, which is the only thing that can judge it.
+        """
+        return self._surviving(pairs, self.masked_text, "masked")
+
+    def leaks(self, pairs: Mapping[str, tuple[str, str]]) -> list[Finding]:
+        """Every value this run replaced, looked for where it came from.
+
+        A hit here is a bug in this file, not a judgement call: the value was
+        recognised, it was substituted somewhere, and it is still standing
+        somewhere else - a second spelling, a line a pattern skipped, a path.
+        Names deliberately left alone (KEEP_WORDS: 'core-ist' is all role
+        words) are not searched for, because they were never replaced.
+        """
+        return self._surviving(pairs, self.replaced, "leak")
+
+
+def _json_names(text: str) -> list[str]:
+    """Names a JSON file carries, found by key rather than by line."""
+    if text.lstrip()[:1] not in ("{", "["):
+        return []
+    try:
+        data = json.loads(text)
+    except (json.JSONDecodeError, RecursionError, ValueError):
+        return []
+    out: list[str] = []
+    _walk_json(data, (), out)
+    return out
+
+
+def _walk_json(node: object, path: tuple[str, ...], out: list[str]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            _walk_json(value, (*path, str(key).lower()), out)
+    elif isinstance(node, list):
+        for value in node:
+            _walk_json(value, path, out)
+    elif isinstance(node, str) and path and path[-1] in _JSON_NAME_KEYS \
+            and not set(path) & _JSON_LABEL_KEYS:
+        out.append(node)
+
+
+def _is_version(m: re.Match[str]) -> bool:
+    """Is this dotted quad a software version rather than an address?"""
+    return bool(_VERSION_BEFORE.search(m.string[max(0, m.start() - _VERSION_LOOKBACK):m.start()])
+                or m.string[m.end():m.end() + 1] == ")")
+
+
+_VERSION_LOOKBACK = 30
+
+
+# a masked value is free text, not a shape: 'site' or 'up' as a sys-location
+# would be searched for in every file and found in a hundred innocent places -
+# including, for `snmp-server contact "contact"`, in its own label. Only
+# something long enough to be that place's name is worth the read-back.
+MIN_CHECKED = 6
+
+
+def _worth_checking(value: str) -> bool:
+    return len(value) >= MIN_CHECKED and any(c.isalpha() for c in value) \
+        and set(value.lower()) != {"x"}
 
 
 def _masked(token: str) -> str:
@@ -303,55 +572,216 @@ def _name_cells(text: str) -> list[str]:
     return values
 
 
-def anonymize_tree(src: Path, dst: Path, key: bytes | None = None) -> Summary:
+# --------------------------------------------------------------------------
+# text or not
+# --------------------------------------------------------------------------
+
+def read_text(path: Path) -> str | None:
+    """The file's text, or None when it is not text.
+
+    The suffix is not asked. A capture folder collects `.txt`, `.cfg`, `.log`,
+    a `.json` snapshot, notes someone saved as `.md`, a file with no suffix at
+    all - and the one thing that must never happen is a file landing in the
+    anonymised folder because its name was not on a list. So: a NUL byte in the
+    first few KiB, or more than a sliver of undecodable content, means binary;
+    everything else is text and goes through the anonymiser.
+    """
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\x00" in data[:SNIFF_BYTES]:
+        return None
+    text = data.decode("utf-8", errors="replace")
+    if text.count("�") > max(1, int(len(text) * BAD_CHAR_SHARE)):
+        return None
+    return text
+
+
+def key_from(path: Path) -> bytes:
+    """The key stored in `path`, written there first if it is not there yet.
+
+    This is how two runs agree: the configs today and the show output next
+    week map the same switch to the same substitute only if they share a key.
+    The file maps the copy BACK to the real names, so it is as sensitive as the
+    captures themselves and never leaves with them.
+    """
+    if path.exists():
+        key = bytes.fromhex(path.read_text(encoding="utf-8").strip())
+        if len(key) != KEY_BYTES:
+            raise ValueError(f"{path}: not a {KEY_BYTES}-byte anonymiser key")
+        return key
+    key = secrets.token_bytes(KEY_BYTES)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch(mode=0o600)
+    path.write_text(key.hex() + "\n", encoding="utf-8")
+    return key
+
+
+# --------------------------------------------------------------------------
+# the run
+# --------------------------------------------------------------------------
+
+def _review_path(dst: Path) -> Path:
+    return dst.parent / f"{dst.name}-review.txt"
+
+
+def _finish(anon: Anonymizer, dst: Path,
+            pairs: dict[str, tuple[str, str]]) -> Summary:
+    """Read the copy back, scan it, and write the review beside it."""
+    summary = anon.summary
+    summary.leaks = anon.leaks(pairs)
+    summary.review = [*anon.survived(pairs), *identifiers.scan(pairs)]
+    notes = []
+    if anon.versions:
+        notes.append("## kept as software versions, not addresses "
+                     "(seen after 'version'/'release'/'build' somewhere in this run)")
+        notes.append("  " + ", ".join(sorted(anon.versions)))
+        notes.append("")
+    if summary.not_text:
+        notes.append("## not text - NOT copied, look at these yourself")
+        notes.extend(f"  {name}" for name in summary.not_text)
+        notes.append("")
+    if summary.leaks:
+        notes.append(f"## LEAK - {len(summary.leaks)} occurrence(s) of a value this run "
+                     f"replaced elsewhere and missed here")
+        notes.extend(f"  {f.token}    [{f.where()}]" for f in summary.leaks[:LEAKS_SHOWN])
+        if len(summary.leaks) > LEAKS_SHOWN:
+            notes.append(f"  ... and {len(summary.leaks) - LEAKS_SHOWN} more")
+        notes.append("")
+    summary.review_file = _review_path(dst)
+    summary.review_file.write_text(identifiers.render(summary.review, notes),
+                                   encoding="utf-8")
+    return summary
+
+
+LEAKS_SHOWN = 20
+# the file and folder NAMES are device names too, so they are read back as one
+# more "file": the list of paths before against the list of paths after
+_PATHS = "(the file and folder names)"
+
+
+def anonymize_tree(src: Path, dst: Path, key: bytes | None = None, *,
+                   replace: Iterable[str] = ()) -> Summary:
     """Copy `src` to `dst` with every text file anonymised. `dst` must not
     exist: an anonymised copy never overwrites anything."""
     if not src.is_dir():
         raise ValueError(f"{src} is not a folder")
-    if dst.exists():
-        raise ValueError(f"{dst} exists - pick a new folder for the anonymised copy")
+    _check_target(dst)
     anon = Anonymizer(key)
+    for word in replace:
+        anon.learn(word, forced=True)
     files = sorted(p for p in src.rglob("*") if p.is_file())
     texts: dict[Path, str] = {}
     for path in files:
-        if path.suffix.lower() in TEXT_SUFFIXES:
-            texts[path] = path.read_text(encoding="utf-8", errors="replace")
-            anon.learn_from(texts[path])
+        text = read_text(path)
+        if text is None:
+            continue
+        texts[path] = text
+        anon.learn_from(text)
     # folder names are device names
     for path in files:
         for part in path.relative_to(src).parts[:-1]:
             anon.learn(part)
+    pairs: dict[str, tuple[str, str]] = {}
+    was, now = [], []
     for path in files:
-        relative = Path(*[anon.replace_names(part) for part in path.relative_to(src).parts])
+        before = path.relative_to(src)
+        relative = Path(*[anon.replace_names(part) for part in before.parts])
+        was.append(str(before))
+        now.append(str(relative))
+        if path not in texts:
+            anon.summary.not_text.append(str(relative))
+            continue
         target = dst / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        if path in texts:
-            target.write_text(anon.rewrite(texts[path]), encoding="utf-8")
-            anon.summary.files += 1
-        else:
-            shutil.copy2(path, target)
-            anon.summary.skipped.append(str(path.relative_to(src)))
-    return anon.summary
+        out = anon.rewrite(texts[path])
+        target.write_text(out, encoding="utf-8")
+        anon.summary.files += 1
+        pairs[str(relative)] = (texts[path], out)
+    pairs[_PATHS] = ("\n".join(was), "\n".join(now))
+    dst.mkdir(parents=True, exist_ok=True)
+    return _finish(anon, dst, pairs)
+
+
+def anonymize_file(src: Path, dst: Path, key: bytes | None = None, *,
+                   replace: Iterable[str] = ()) -> Summary:
+    """One file - a running-config someone saved by hand - into one new file."""
+    if not src.is_file():
+        raise ValueError(f"{src} is not a file")
+    _check_target(dst)
+    text = read_text(src)
+    if text is None:
+        raise ValueError(f"{src} is not text - nothing here can read it")
+    anon = Anonymizer(key)
+    for word in replace:
+        anon.learn(word, forced=True)
+    anon.learn_from(text)
+    out = anon.rewrite(text)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(out, encoding="utf-8")
+    anon.summary.files = 1
+    return _finish(anon, dst, {dst.name: (text, out),
+                               _PATHS: (src.name, dst.name)})
+
+
+def _check_target(dst: Path) -> None:
+    if dst.exists():
+        raise ValueError(f"{dst} exists - pick a new name for the anonymised copy")
+
+
+def _words_from(path: Path) -> list[str]:
+    """--replace-file: one word per line, '#' comments and blanks ignored."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [w for w in (line.split("#", 1)[0].strip() for line in lines) if w]
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="switch-migrator anonymize",
-        description="Anonymise a folder of captured CLI output (a --save-raw "
-                    "folder, a MAC snapshot, any folder of .txt captures) into a "
-                    "new folder, keeping every replaced value's length.")
-    parser.add_argument("source", type=Path, help="the folder to anonymise")
+        description="Anonymise captured CLI output - a --save-raw folder, a MAC "
+                    "snapshot, a folder of .txt captures, or a single file - into a "
+                    "new folder or file, keeping every replaced value's length.")
+    parser.add_argument("source", type=Path, help="the folder or file to anonymise")
     parser.add_argument("target", type=Path, help="where the copy goes (must not exist)")
+    parser.add_argument("--replace", action="append", default=[], metavar="WORD",
+                        help="also replace this word everywhere - your company, a site "
+                             "code, a customer. Repeatable; no length or keyword guard.")
+    parser.add_argument("--replace-file", type=Path, metavar="FILE",
+                        help="a file of such words, one per line ('#' comments ignored)")
+    parser.add_argument("--key-file", type=Path, metavar="FILE",
+                        help="reuse (or create) the mapping key here, so a later run "
+                             "maps the same switch to the same substitute. The file "
+                             "maps the copy back: keep it, never send it.")
     args = parser.parse_args(argv)
+    words = list(args.replace)
     try:
-        summary = anonymize_tree(args.source, args.target)
-    except ValueError as exc:
+        if args.replace_file:
+            words += _words_from(args.replace_file)
+        key = key_from(args.key_file) if args.key_file else None
+        run = anonymize_file if args.source.is_file() else anonymize_tree
+        summary = run(args.source, args.target, key, replace=words)
+    except (ValueError, OSError) as exc:
         print(f"error: {exc}")
         return 2
-    print(f"{summary.files} file(s) anonymised into {args.target}")
-    print(f"  {len(summary.names)} name(s), {summary.ips} IPv4 address(es), "
-          f"{summary.macs} MAC address(es), {summary.masked} secret/location value(s)")
-    if summary.skipped:
-        print(f"  copied unchanged (not text): {', '.join(summary.skipped)}")
-    print("Best effort: skim the result for names in free text before sending it.")
-    return 0
+    _report(summary, args.target)
+    return 0 if summary.clean else 1
+
+
+def _report(summary: Summary, target: Path) -> None:
+    print(f"{summary.files} file(s) anonymised into {target}")
+    print(f"  {len(summary.names)} name(s), {summary.ips} address(es), "
+          f"{summary.macs} MAC address(es), {summary.masked} masked value(s)")
+    if summary.not_text:
+        print(f"  NOT copied, not text ({len(summary.not_text)}): "
+              f"{', '.join(summary.not_text[:NOT_TEXT_SHOWN])}")
+    print(f"  review list: {summary.review_file} "
+          f"({len(summary.review)} unchanged value(s) worth a look)")
+    print("  the review list quotes the real capture - it stays, the folder goes")
+    if not summary.clean:
+        print(f"\nDO NOT SEND {target} YET: {len(summary.leaks)} occurrence(s) of a "
+              f"value that was replaced elsewhere came through here. They are at the "
+              f"top of the review list.")
+
+
+NOT_TEXT_SHOWN = 6
