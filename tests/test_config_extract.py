@@ -100,7 +100,7 @@ def test_cli_extract_config_end_to_end(tmp_path):
         "-s", "leaf-01:voss", "-o", str(out), "--no-excel", "--extract-config",
     ])
     assert rc == 0
-    cfg = out / "config" / "leaf-01.cfg"
+    cfg = out / "config" / "old-1to1" / "leaf-01.cfg"
     assert cfg.is_file()
     text = cfg.read_text()
     assert "i-sid 2500695 elan" in text                 # kept service config
@@ -123,3 +123,37 @@ def test_what_ztp_owns_is_left_out_and_named():
     assert "#   - vlan create 4051 name \"BVLAN-1\" type spbm-bvlan" in res.text
     assert "Port numbers are the OLD switch's" in res.text
 
+
+
+def test_the_1to1_extract_and_the_planned_config_never_share_a_folder(tmp_path):
+    """`--extract-config --plan` writes two configs per migration and two
+    I-SID decision worksheets, which can answer the same VLAN differently.
+    They used to land in one folder as `config/leaf-01.cfg` (OLD port numbers)
+    and `config/new/new-01.cfg` (planned), with nothing but a comment line in
+    the header between the engineer and pasting old port numbers onto a new
+    switch - and that margin is thinnest on the second night, when the folder
+    is already familiar.
+    """
+    raw = tmp_path / "raw"
+    shutil.copytree(FIXTURES / "voss", raw / "leaf-01")
+    (tmp_path / "config.yaml").write_text("{}\n")
+    out = tmp_path / "out"
+    # exit 1 = findings in the report, which this fixture has (no fabric read);
+    # 2 would be a refusal to run, and that is what would fail this test
+    assert main([
+        "-c", str(tmp_path / "config.yaml"), "--no-fabric", "--offline", str(raw),
+        "-s", "leaf-01:voss", "-o", str(out), "--no-excel", "--extract-config",
+        "--migration-sheets", "--plan", "--new-switch", "new-01",
+        "--new-ports", "28", "--new-uplinks", "4",
+    ]) in (0, 1)
+
+    one_to_one = sorted(p.name for p in (out / "config" / "old-1to1").iterdir())
+    planned = sorted(p.name for p in (out / "config" / "new").iterdir())
+    assert one_to_one, one_to_one
+    assert planned, planned
+    # no .cfg loose in config/ any more, so nothing is ambiguous by location
+    assert not list((out / "config").glob("*.cfg"))
+    # and the folder name is in the file, not only in the path
+    text = (out / "config" / "old-1to1" / "leaf-01.cfg").read_text()
+    assert "config/old-1to1/" in text
+    assert "OLD switch's" in text

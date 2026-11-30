@@ -153,7 +153,52 @@ some tables are parsed by column position.
 | C2 | New switch, finished, in production | `show running-config` – port, MLT and I-SID sections are enough | The standard by example, real LACP member-port syntax |
 | C3 | Old ERS stack you will migrate | `show running-config`, `show vlan`, `show interfaces`, `show interfaces names`, `show mlt`, `show lldp neighbor`, `show mac-address-table`, `show sys-info` | No production ERS capture exists; ERS is the main source platform |
 | C4 | Old FE/VOSS server leaf with LACP servers | `show running-config` (port/MLT/I-SID), `show interfaces gigabitEthernet name`, `show mlt`, `show interfaces gigabitEthernet fdb-entry` | Port names, FDB shape with SMLT |
-| C5 | AixBOMS | export of the same switch as C3 or C4 (R13) | Importer design, and a matched pair to test reconciliation against |
+| C5 | AixBOMS | export of the same switch as C3 or C4 (R13) | Importer design, and a matched pair to test reconciliation against. **Now also the source of `Link.location`**: D26 balances the new pairs on the end device's rack, and AixBOMS is the only thing that knows it. Until it arrives the old vIST pair is used instead, which is right only while the new leaves go where the old ones were |
+| C6 | A finished Fabric Engine access port, as the DC really configures it | the port's own config block, verbatim - `interface gigabitEthernet 1/x` through `exit`, plus the MLT block if it is a LAG member | `plan.port_lines` is a guess reconstructed from one production port. R21 cannot be answered without it, and every generated access port in the estate carries whatever it says |
+
+**Status 2026-11-30:** the user is supplying **C6** and a production FE
+`show running-config` (**C2/C4**) the same day. C1, C3 and C5 are still open -
+C3 and C5 wait on other people and on a retiring estate, C1 on the next build.
 
 C3 + C5 **of the same switch** would be the single most valuable thing you
-can send: it is the first real end-to-end case.
+can send: it is the first real end-to-end case. C2/C4 is the most valuable
+thing that needs nobody but the user, which is why it is the one being taken
+first.
+
+---
+
+## Round 5 — raised by the deep audit (2026-11-30), waiting on the user
+
+**R21. The access-port hygiene set may be inert.** `plan.port_lines` ships
+`slpp-guard enable timeout 0` and `spanning-tree mstp edge-port true`.
+Vendor documentation says Spanning Tree is DISABLED on every Switched UNI
+port, which makes the MSTP line a stored no-op - and the user's own lab log
+says it out loud (`voss_94_lab3/r2_paste_log_lab_a.txt:224-226`). SLPP Guard
+needs SLPP configured in the core, and SLPP transmits per platform VLAN,
+which an all-flex-UNI leaf does not have. The documented mechanism that does
+work with STP off is `spanning-tree bpduguard enable` + a timeout.
+*Needs:* does SLPP run in this fabric on VLANs that reach these I-SIDs, and
+should bpduguard join the set? Being answered by C6.
+
+**R22. One or two new pairs per window, and one or two models.** Two halves,
+both verified in `plan.py`. *Part 1 answered 2026-11-30 (user): balance it -
+four switches replaced means half on one pair and half on the other, and take
+the rack into account; where the new leaves are not next to the old member
+they replace, balance on the end device's location from AixBOMS. Built as
+**D26**: locality order + a balanced share, with `Link.location` as the single
+field the AixBOMS importer writes through. Part 2 is still open.*
+1. `_place_dual` and `_place_single` both walk `_pairs(order)` and return on
+   the first pair that fits, so pair 1 is filled to capacity before pair 2
+   gets a single link. R8 authorises this ("several pairs on `--new-switch`
+   are filled in order"), but R8 was answered when the shape was "a move with
+   consolidation"; the reason to add a pair is almost never "pair 1 is full".
+2. `allocate` hands ONE `Layout` to every switch on `--new-switch`
+   (plan.py:525) and `PlanSettings` holds one global `ports`/`uplinks`/`media`
+   (config.py:155-157). Two different models in one window are planned with
+   the first model's port count and media map.
+*Still needs:* are all the new switches of a window the **same model**? Part 2
+(one global `Layout` for every switch on `--new-switch`) is the half that is a
+real defect rather than a policy choice - there is no way to express "pair 2
+is a different model" at all. Per-model layouts change the `plan:` schema and
+the `--new-ports`/`--new-uplinks` flags, so it is not February work unless the
+answer is "no, they differ".

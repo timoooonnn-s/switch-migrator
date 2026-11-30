@@ -87,6 +87,18 @@ As decided above, with these choices:
   until C2/C4" - **revised**: `interface mlt / lacp enable key` IS in a real
   capture (MLT 197), only the member-port side is unknown, so that part is
   marked instead of withheld.
+  **Down to one, 2026-11-30:** `encapsulation dot1q` on an MLT was settled by
+  lab round 4 and LACP member ports by the 9.4 lab6 build (both already
+  recorded under D18/D19), but the constants, this file, the generator's
+  header and the README all went on listing three. A marker list where two
+  entries in three are already answered reads as boilerplate, and then the
+  real one is skipped with them. `UNVERIFIED_MLT_ENCAP` and
+  `UNVERIFIED_LACP_MEMBERS` are deleted; `untagged-traffic mlt <id>` is the
+  one that stays, worded to say that it is the paste that is missing and not
+  the spelling (its tagged counterpart was accepted and stored by 9.4).
+  `tests/test_new_switch_config.py` now also asserts it DOES appear on a file
+  that renders untagged traffic onto an MLT - the set only ever proved it
+  stayed silent.
 * A VLAN with unknown tagging is emitted as a tagged c-vid and named as a
   PROBLEM on that port, not hidden.
 * An old port that was admin-down stays `shutdown`, flagged.
@@ -950,3 +962,51 @@ shipped-suite test packs only git-tracked files, so an untracked
 `workflow/recheck.py` and `window.py` make the unpacked copy fail to import -
 which is the test doing its job (`make-bundle.py`: "commit a new one before
 building").
+
+## D26 — Two new pairs are filled evenly, and the split follows the racks (2026-11-30)
+
+**Supersedes R8** ("several pairs on `--new-switch` are filled in order").
+
+The deep audit measured what R8 authorised: 40 single-homed links onto two
+pairs of 24-port leaves gave **20 / 20 / 0 / 0** — pair 1 at 83%, pair 2 a
+spare. `_place_dual` and `_place_single` both walked `_pairs(order)` and
+returned on the first pair that fits. R8 was answered when the shape was still
+"a move with consolidation", and the reason to add a pair is almost never
+"pair 1 is full".
+
+**User decision:** balance it. Four old switches replaced by two new pairs put
+half on one pair and half on the other — *and* take the rack into account: if
+the new leaves do not sit next to each other, or next to the old member they
+replace, balance on the END DEVICE's location, which comes from AixBOMS.
+
+**Built as one rule, because the two wants are one rule.** The attachments are
+walked in **locality order** and each pair is handed its **balanced share**:
+the groups stay contiguous, so locality is preserved for free, and the shares
+are equal, so the pairs fill evenly. Same input, 12/12/12/12 with each old
+pair wholly on its own new pair.
+
+* `Link.location` names the locality group. It is filled from the old vIST
+  pair (`gx-a/gx-b`), which is free and usually exact — the new leaves
+  normally go where the old ones were. The **AixBOMS importer writes through
+  this one field** (R13/C5) and the allocator needs no change when it does;
+  a location already on a link is never overwritten.
+* Balancing only chooses which pair is **offered first**. Everything inside a
+  pair is untouched: dual-homed from port 1 up, single-homed from the last
+  access port down, A/B sides kept, media-aware. A locality group larger than
+  its share still falls through to the other pairs, so **no input that used to
+  be placeable becomes unplaceable** — asserted by a test.
+* Determinism is unchanged (D2): the share and the order are both computed
+  from the input, so a pinned re-plan still reproduces the plan.
+* It stands down on an odd number of new switches: the last "pair" is half a
+  pair, rotating the name list would re-pair it wrongly, and `make_plan`
+  already reports the unpaired switch.
+* The split is reported once as a hint naming which old switches landed on
+  which new pair — the one planning decision a human most wants to check
+  against the floor plan, and the cabling sheet shows it one row at a time.
+
+**Still open (R22 part 2):** `allocate` hands ONE `Layout` to every switch on
+`--new-switch`, and `PlanSettings` holds one global `ports`/`uplinks`/`media`,
+so two different models in one window are planned with the first model's port
+count and media map. Per-model layouts change the config schema and the
+`--new-ports`/`--new-uplinks` flags, so this waits on the user's answer to
+"are all the new switches the same model?".

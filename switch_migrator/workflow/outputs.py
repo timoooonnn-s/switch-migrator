@@ -27,7 +27,7 @@ class OutputOptions:
     title: str = "migration-audit"   # the workbook's name: <title>-<stamp>.xlsx
     excel: bool = True
     csv: bool = False
-    extract_config: bool = False     # config/<old switch>.cfg
+    extract_config: bool = False     # config/old-1to1/<old switch>.cfg
     commands: bool = False           # migration-commands-<stamp>.txt (with the sheets)
     new_switch: str = ""             # the target named in the commands file
 
@@ -93,9 +93,21 @@ def write_config_extracts(audits: list[SwitchAudit], output_dir: Path,
                           console: Console) -> list[Path]:
     """A migration-ready config per OLD switch (--extract-config): VOSS boxes
     are filtered/neutralized; ERS boxes are translated to VOSS flex-UNI with an
-    I-SID decision worksheet."""
+    I-SID decision worksheet.
+
+    Into `config/old-1to1/`, beside - not among - the planned configs in
+    `config/new/`. These are 1:1 extracts: they carry the OLD switch's port
+    numbers and say nothing about where the plan puts anything. A run with
+    `--extract-config --plan` used to write `config/s72.cfg` (1:1) next to
+    `config/new/leaf-01.cfg` (planned), plus an `.isid-decisions.txt` for each,
+    and the two worksheets can answer the same VLAN differently. The only
+    thing between the engineer and pasting old port numbers onto a new switch
+    was a comment line in the header, and that margin is thinnest on the
+    second night, when the folder is already familiar. A folder name costs
+    nothing and says which is which.
+    """
     written: list[Path] = []
-    out_dir = output_dir / "config"
+    out_dir = output_dir / "config" / "old-1to1"
     for a in audits:
         if not a.running_config:
             if a.reachable:

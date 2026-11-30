@@ -7,9 +7,15 @@ function of the collected state, so that state is worth keeping.
 
 A snapshot is that state - every SwitchAudit plus the FabricState - written as
 plain JSON. With one on disk you can re-run any report, try a different I-SID
-convention, or hand the file to a colleague, without touching a single switch
-again. It is also the record of what the network looked like before the
-migration.
+convention, fix a wrong `core_switch_patterns` or `unused_after_days`, or hand
+the file to a colleague, without touching a single switch again. It is also
+the record of what the network looked like before the migration.
+
+That promise only holds because the settings-dependent fields are re-derived
+on load rather than read back: a snapshot carries what the DEVICE said, and
+`usage.reclassify` applies this run's config on top of it. The fields are
+still written out - a snapshot is also a record, and reading one with an older
+build must not lose them - they are simply not believed.
 
 The format is deliberately boring: dataclasses in, dataclasses out, with the
 version of the tool that wrote it. Unknown fields are ignored on load and

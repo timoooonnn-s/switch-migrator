@@ -20,8 +20,6 @@ from switch_migrator.models import (
 )
 from switch_migrator.new_switch_config import (
     UNVERIFIED_CVID_MLT,
-    UNVERIFIED_LACP_MEMBERS,
-    UNVERIFIED_MLT_ENCAP,
     render_all,
 )
 from switch_migrator.plan import Layout, make_plan
@@ -133,12 +131,35 @@ def test_an_smlt_gets_the_same_4xx_on_both_peers_with_its_lacp_and_service():
         assert "encapsulation" not in block          # invalid input inside interface mlt
         assert "mlt 401 encapsulation dot1q" in text  # the form the switch prints
         assert "c-vid 2200 mlt 401" in _block(text, "i-sid 2502200 elan")
-        # lab round 4 (R4-2): this exact MLT came up with both members
-        assert UNVERIFIED_MLT_ENCAP not in configs[switch].unverified
-        # verified by the 9.4 lab6 build: LACP MLTs up, members from the port
-        assert UNVERIFIED_LACP_MEMBERS not in configs[switch].unverified
-        assert UNVERIFIED_CVID_MLT not in configs[switch].unverified   # tagged only
+        # this file is all tagged c-vids, so even the one surviving marker
+        # (untagged traffic on an MLT) must not appear
+        assert UNVERIFIED_CVID_MLT not in configs[switch].unverified
         assert "# UNVERIFIED" not in text
+
+
+def test_untagged_traffic_on_an_mlt_is_the_one_line_still_marked_unverified():
+    """The marker only means anything if it is rare: three of these were
+    listed, two of them long after the lab had answered them, and a list where
+    one entry in three is real gets read as boilerplate. This is the positive
+    test the set never had - the negative one above only proved the marker was
+    silent on a file of tagged c-vids."""
+    audit = _stack()
+    # the server LAG, untagged instead of tagged
+    untagged = [_b(SRV, 2502200, UNTAGGED)]
+    audit.mlts[0].bindings = untagged
+    for port in audit.ports:
+        if port.mlt_id == 1:
+            port.bindings = untagged
+    plan = make_plan([audit], ["leaf-a", "leaf-b"], Layout(ports=28, uplinks=4))
+    configs = {c.switch: c for c in render_all([audit], plan, _cfg())}
+
+    marked = [c for c in configs.values() if UNVERIFIED_CVID_MLT in c.unverified]
+    assert marked, "untagged traffic on an MLT has never been pasted on a switch"
+    for config in marked:
+        assert "untagged-traffic mlt" in config.text
+        assert "# UNVERIFIED" in config.text
+        # and it is the only one, so the engineer reads it
+        assert len(config.unverified) == 1, config.unverified
 
 
 def test_an_undecided_vlan_is_commented_out_and_asked_for():

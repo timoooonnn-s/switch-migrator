@@ -404,7 +404,13 @@ def spilled_cells(line: str, columns: list[tuple[int, re.Pattern[str] | None]]
             break
         nxt = columns[i + 1][0]
         if shape is TEXT:
-            end = max(nxt, at)
+            # the boundary is where the next column's value really starts on
+            # THIS line, not where its header sits: `_start_in`'s one-left
+            # shift applies here too. Using the raw offset pulled the first
+            # character of a shifted value into this cell - found by porting
+            # this function into fabric-weft, where every 9.4 `show lldp
+            # neighbor summary` row came back as 'fe-02         5'
+            end = max(_start_in(line, nxt), at)
             if MIN_SHIFTABLE_COLUMN <= end < len(line) \
                     and " " not in line[end - 2:end + 1]:
                 while end < len(line) and not line[end].isspace():

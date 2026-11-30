@@ -18,10 +18,21 @@ behind it, so a human can overrule the tool.
 
 from __future__ import annotations
 
+import fnmatch
+import logging
 import re
+from collections.abc import Iterable, Set
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from switch_migrator.models import MltState, PortState, SwitchAudit
+
+# for the annotation only: no runtime import, so config.py stays free to
+# import whatever it likes without a cycle through here
+if TYPE_CHECKING:
+    from switch_migrator.config import Config
+
+log = logging.getLogger(__name__)
 
 IN_USE = "IN USE"
 DEGRADED = "IN USE - degraded"
@@ -235,3 +246,142 @@ def classify_audit(audit: SwitchAudit, unused_after_days: int = 30,
         port.usage, port.usage_evidence = classify_port(
             port, mlt, unused_after_days=unused_after_days,
             uptime_days=uptime_days)
+
+
+# --------------------------------------------------------------------------
+# policy-dependent derivation
+# --------------------------------------------------------------------------
+# Everything below is a function of the collected facts AND of config.yaml.
+# It used to be computed once, inside the collector, and baked into the
+# snapshot - which made snapshot.py's promise ("re-run any report, try a
+# different I-SID convention ... without touching a single switch again")
+# true for I-SIDs and false for exactly the two settings people get wrong
+# first: `core_switch_patterns`, which decides whether a port is an uplink to
+# the core or an access port the planner may move a server onto, and
+# `unused_after_days`. Fixing a wrong pattern meant SSHing every old switch
+# again, inside the window, after the collection was the expensive part.
+#
+# So the policy loops live here, in one place, and `reclassify` runs them on
+# BOTH paths: from the collector right after the facts are read, and again
+# after `snapshot.load`. A snapshot now carries facts; the policy is applied
+# fresh every run.
+
+# the usage classes that mean "nothing is plugged in here"
+_DEAD = (LIKELY_UNUSED, UNUSED)
+
+
+def is_connected(port: PortState) -> bool:
+    """A port the DC techs actually have to re-patch.
+
+    Not just 'link is up right now': a momentarily-down member of a still
+    forwarding MLT, or a port that has passed traffic but is down at this
+    instant, is very much still cabled. When the usage classification ran it
+    is authoritative; otherwise fall back to the live signals.
+
+    It lives here because the planner and the cabling sheet each used to carry
+    a private copy, so the sheet and the plan could in principle disagree
+    about which ports are links - the one disagreement a migration night
+    cannot survive, because the sheet is what the installer holds.
+    """
+    if port.usage:
+        return port.usage not in _DEAD
+    return bool(port.oper_up or port.lldp_neighbor or port.lldp_neighbor_ip
+                or port.macs)
+
+
+def is_core_neighbor(sysname: str, patterns: Iterable[str]) -> bool:
+    """Does this LLDP SysName match one of `core_switch_patterns`?"""
+    return any(fnmatch.fnmatch(sysname.lower(), p.lower()) for p in patterns)
+
+
+def mark_uplinks(audit: SwitchAudit, patterns: Iterable[str]) -> None:
+    """Set `is_uplink` on every port and MLT from `core_switch_patterns`.
+
+    Uplink detection keys on the advertised name (a hostname); adapter models
+    and empty names simply never match. Recomputed in full, both ways: a
+    pattern REMOVED from the config has to un-mark the port it used to match,
+    or editing the config could only ever add uplinks.
+    """
+    patterns = list(patterns)
+    for port in audit.ports:
+        port.is_uplink = bool(port.lldp_neighbor) and is_core_neighbor(
+            port.lldp_neighbor, patterns)
+    uplink_ports = {p.port for p in audit.ports if p.is_uplink}
+    for mlt in audit.mlts:
+        mlt.is_uplink = any(m in uplink_ports for m in mlt.members)
+
+
+def mark_infrastructure_mlts(audit: SwitchAudit,
+                             excluded_vlans: Set[int]) -> None:
+    """Name the aggregations that carry the fabric rather than a device.
+
+    `MltState.is_ist` is set from the MLT's NAME or its admin/current state
+    saying 'ist'. On the real production box the vIST is `MLT001.svi.108.116`
+    with admin and current both `norm`, so neither fires - and the planner,
+    whose only infrastructure test was `is_ist`, moved it: the cabling sheet
+    told the installer to unplug both vIST DACs and patch them into access
+    port 1/3 of each new leaf.
+
+    Two signals the switch itself provides, either of which is conclusive:
+
+    * every VLAN on the MLT is an SPB backbone VLAN (`show vlan basic` TYPE
+      `spbm-bvlan`). A B-VLAN never reaches a UNI, so an MLT carrying nothing
+      else is an NNI or the vIST. This needs no configuration to be right.
+    * every VLAN on it is excluded in config.yaml AND one of them is the VLAN
+      `show virtual-ist` names as the IST VLAN. The second half matters: a
+      server trunk carrying only excluded VLANs is unusual but not fabric.
+
+    A single signal is deliberately not enough to call something the IST by
+    name, so the reason says which one fired. An MLT with no VLANs at all is
+    left alone - absence of data is not evidence of infrastructure.
+
+    The reason is cleared first: the second signal reads `excluded_vlans`, so
+    a VLAN taken OUT of that list must take the mark with it. The third signal
+    (every member facing this switch's own old pair peer) needs the whole run
+    to be known and so lives in `plan._mark_peer_facing_mlts`, which runs
+    after this on every planning pass.
+    """
+    bvlans = {v.vlan_id for v in audit.vlans if v.is_bvlan}
+    ist_vlan = audit.ist.vlan if audit.ist is not None else None
+    for mlt in audit.mlts:
+        mlt.infra_reason = ""
+        if mlt.is_ist or not mlt.vlans:
+            continue
+        on_mlt = set(mlt.vlans)
+        if bvlans and on_mlt <= bvlans:
+            mlt.infra_reason = (
+                f"carries only SPB backbone VLAN(s) "
+                f"{','.join(map(str, sorted(on_mlt)))} (show vlan basic: "
+                f"spbm-bvlan) - an NNI or the vIST, never a UNI")
+        elif (ist_vlan is not None and ist_vlan in on_mlt
+                and on_mlt <= excluded_vlans):
+            mlt.infra_reason = (
+                f"carries the IST VLAN {ist_vlan} that 'show virtual-ist' "
+                f"names, and nothing that is not excluded in config.yaml")
+        if mlt.infra_reason:
+            log.info("[%s] MLT %s (%s) is infrastructure: %s", audit.name,
+                     mlt.mlt_id, ",".join(mlt.members), mlt.infra_reason)
+
+
+def reclassify(audits: Iterable[SwitchAudit], cfg: Config,
+               now: datetime | None = None) -> None:
+    """Re-derive every policy-dependent field of already-collected state.
+
+    Safe to call twice and safe to call on a snapshot written by an older
+    build: it reads only facts the device reported.
+
+    The usage classification is re-run only for a switch that carried one
+    already. It is the collector's `--migration-sheets`/`--verify` reads that
+    earn it (interface counters, MAC tables, the box's uptime); running it on
+    a switch those reads skipped would invent a class out of an empty port
+    table, and `UNUSED` is what makes the planner leave a cable unpatched.
+    `last_change_days` stays as collected - the age of a state change is a
+    fact about the collection, not about today - so the answer does not drift
+    as the snapshot ages on disk.
+    """
+    for audit in audits:
+        mark_uplinks(audit, cfg.core_switch_patterns)
+        mark_infrastructure_mlts(audit, cfg.excluded_vlans)
+        if any(p.usage for p in audit.ports):
+            classify_audit(audit, unused_after_days=cfg.unused_after_days,
+                           uptime_days=audit.uptime_days, now=now)

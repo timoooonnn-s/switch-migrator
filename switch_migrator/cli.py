@@ -30,6 +30,7 @@ from switch_migrator import (
     mlt_generate,
     paths,
     standard,
+    usage,
     verify,
     version_check,
     window,
@@ -694,7 +695,7 @@ class _AfterInputs:
 
 
 def _after_inputs(args: argparse.Namespace, targets: list[SwitchTarget],
-                  console: Console) -> _AfterInputs:
+                  cfg: Config, console: Console) -> _AfterInputs:
     out = _AfterInputs(targets)
     if args.verify_migration:
         try:
@@ -719,6 +720,9 @@ def _after_inputs(args: argparse.Namespace, targets: list[SwitchTarget],
             before, _, _ = snapshot_mod.load(args.changes_since)
         except snapshot_mod.SnapshotError as exc:
             raise ConfigError(f"--changes-since: {exc}") from None
+        # under TODAY's config, so a drift report never shows a port that only
+        # "changed" because core_switch_patterns was edited in between
+        usage.reclassify(before, cfg)
         out.changes_since = (before, args.changes_since.name)
     return out
 
@@ -738,7 +742,7 @@ def _prepare(args: argparse.Namespace, console: Console) -> _Run:
             location.parse_group_args(args.location_group)
         except ValueError as exc:
             raise ConfigError(str(exc)) from None
-    inputs = _after_inputs(args, targets, console)
+    inputs = _after_inputs(args, targets, cfg, console)
     targets = inputs.targets
     _check_mac_args(args, from_snapshot, console)
     _check_verify_args(args)
@@ -831,6 +835,11 @@ def _collect_or_load(args: argparse.Namespace, run: _Run, opts: CollectOptions,
                       f"{snapshot_mod.describe(meta, audits)}")
         console.print("[yellow]No device was contacted: reporting from the "
                       "saved snapshot.[/yellow]")
+        # A snapshot carries facts; the policy on top of them is this run's.
+        # Without this, a wrong `core_switch_patterns` was only fixable by
+        # re-reading every old switch - inside the window, after the
+        # collection was the expensive part (see usage.reclassify).
+        usage.reclassify(audits, run.cfg)
         return Collected(audits, fabric)
 
     if args.no_fabric:

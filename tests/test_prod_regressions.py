@@ -22,6 +22,8 @@ from switch_migrator.compare import compare_switch
 from switch_migrator.config import Config, SshSettings, SwitchTarget
 from switch_migrator.connection import OfflineRunner
 from switch_migrator.models import CompStatus, FabricState, Platform
+from switch_migrator.new_switch_config import render_all
+from switch_migrator.plan import Layout, make_plan
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PROD = FIXTURES / "voss_prod"
@@ -193,3 +195,102 @@ def test_priv_mlts_fully_up_and_uplink_detected():
     assert by_id[35].is_uplink
     # single-port server MLTs are not uplinks
     assert not by_id[196].is_uplink
+
+
+# --- the production vIST is infrastructure, not a server LAG ------------------
+#
+# Found by running the DC path over this capture: MLT 1 is `MLT001.svi.108.116`
+# with admin/current `norm`, so neither the name heuristic nor the state said
+# 'ist' and the planner moved it. The cabling sheet told the installer to unplug
+# both vIST DACs and patch them into access port 1/3 of each new leaf; the
+# generated config made an `smlt` + `flex-uni` MLT for it and asked for an I-SID
+# for the SPB B-VLANs. The signals below are all in this very capture.
+
+VIST_MLT = 1
+VIST_MEMBERS = ("1/8", "1/16")
+BVLANS = (4051, 4052)
+
+
+def test_priv_vist_is_recognised_as_infrastructure_without_being_named_ist():
+    audit = _priv_audit()
+    by_id = {m.mlt_id: m for m in audit.mlts}
+    vist = by_id[VIST_MLT]
+    # the two heuristics that used to be the only ones both still say no
+    assert not vist.is_ist, "the capture's vIST is not named or stated as an IST"
+    assert vist.name == "MLT001.svi.108.116"
+    assert (vist.admin, vist.current) == ("norm", "norm")
+    # and it is infrastructure anyway, because of what it carries
+    assert vist.is_infrastructure
+    assert "backbone" in vist.infra_reason
+    assert list(vist.members) == list(VIST_MEMBERS)
+    # the B-VLAN type is read off `show vlan basic`
+    types = {v.vlan_id: v.vlan_type for v in audit.vlans}
+    for vid in BVLANS:
+        assert types[vid] == "spbm-bvlan"
+        assert next(v for v in audit.vlans if v.vlan_id == vid).is_bvlan
+    # an ordinary server MLT is untouched by the new rule
+    assert not by_id[196].is_infrastructure
+
+
+def test_priv_vist_ports_are_never_planned_onto_a_new_switch():
+    audit = _priv_audit()
+    plan = make_plan([audit], ["leaf-a", "leaf-b"], Layout(ports=28, uplinks=4))
+    for port in VIST_MEMBERS:
+        assert plan.move_for(audit.name, port) is None, (
+            f"{port} is a vIST member and must not be planned onto a new switch")
+    reasons = {n.link.old_port: n.reason for n in plan.not_moved}
+    for port in VIST_MEMBERS:
+        assert "infrastructure" in reasons[port]
+        assert "backbone" in reasons[port]
+    # no new MLT carries a backbone VLAN into a UNI
+    assert not [m for m in plan.moves if m.link.old_port in VIST_MEMBERS]
+
+
+# --- an MLT that collapses to a plain port keeps its services -----------------
+#
+# On this capture MLTs 196-200 have ONE member each and their VLANs live on the
+# MLT (`show mlt` VLAN IDS), not on the member port. Consolidation turns each
+# into a plain port, and the generated port used to come out flex-UNI enabled
+# and in NO I-SID - five live servers at once, link up, verification green, no
+# traffic. The services are now carried over, and loudly.
+
+SINGLE_MEMBER_MLTS = (196, 197, 198, 199, 200)
+
+
+def test_priv_single_member_mlts_have_their_services_on_the_mlt():
+    """The precondition for the bug: the member port carries nothing itself."""
+    audit = _priv_audit()
+    by_id = {m.mlt_id: m for m in audit.mlts}
+    by_port = {p.port: p for p in audit.ports}
+    for mlt_id in SINGLE_MEMBER_MLTS:
+        mlt = by_id[mlt_id]
+        assert len(mlt.members) == 1
+        assert mlt.vlans, f"MLT {mlt_id} should carry VLANs on the MLT itself"
+        assert not by_port[mlt.members[0]].bindings, (
+            f"{mlt.members[0]} is expected to have no bindings of its own - "
+            f"that is what made the services vanish")
+
+
+def test_priv_a_collapsed_mlt_carries_its_services_onto_the_new_port():
+    audit = _priv_audit()
+    plan = make_plan([audit], ["leaf-a", "leaf-b"], Layout(ports=28, uplinks=4))
+    by_id = {m.mlt_id: m for m in audit.mlts}
+    configs = {c.switch: c for c in render_all([audit], plan, _cfg_priv())}
+
+    checked = 0
+    for mlt_id in SINGLE_MEMBER_MLTS:
+        old_port = by_id[mlt_id].members[0]
+        move = plan.move_for(audit.name, old_port)
+        if move is None or move.new_mlt_id is not None:
+            continue          # not collapsed to a plain port in this plan
+        cfg_text = configs[move.new_switch].text
+        # the port is in at least one I-SID service, not bare
+        assert f"port {move.new_port}" in cfg_text, (
+            f"{move.new_port} (old {old_port}, was MLT {mlt_id}) is in no "
+            f"I-SID service - it would forward nothing")
+        # and the carry-over is stated, in the file and as a problem
+        assert f"carried over from {audit.name} MLT {mlt_id}" in cfg_text
+        assert any(f"MLT {mlt_id}" in p and "carried onto" in p
+                   for p in configs[move.new_switch].problems)
+        checked += 1
+    assert checked, "no single-member MLT collapsed to a plain port in this plan"

@@ -237,7 +237,7 @@ Key settings in `config.yaml` (see the example file for full comments):
 | Key | Purpose |
 |---|---|
 | `dvr_controllers` | The DvR controllers to read the fabric state from. Views of all DvR controllers are merged. |
-| `core_switch_patterns` | Case-insensitive globs matched against LLDP `SysName`; matching neighbors mark a port/MLT as **uplink**. |
+| `core_switch_patterns` | Case-insensitive globs matched against LLDP `SysName`; matching neighbors mark a port/MLT as **uplink** (an uplink is never planned onto a new switch). Applied fresh on every run, including `--from-snapshot`: get it wrong on the first read and you fix the config, not the switches. |
 | `isid_conventions.offsets` | All offsets in use (`I-SID = offset + VLAN`). |
 | `isid_conventions.explicit` | Per-VLAN overrides, e.g. `150: 90150`. |
 | `excluded_vlans` | VLANs to skip (default 1, B-VLANs 4048–4059, IST VLAN, …). |
@@ -462,6 +462,9 @@ switch-migrator -i switches.yaml --migration-sheets --new-switch new-sw-01 \
 switch-migrator -i switches.yaml --migration-sheets --save-snapshot
 switch-migrator --from-snapshot output/snapshot-20260812-140311.json \
                 --migration-sheets --csv
+# A snapshot holds what the devices said, not the config you read them with:
+# fix core_switch_patterns / unused_after_days / the I-SID offsets and re-run
+# the line above. No switch is touched and the plan changes accordingly.
 
 # The migration night
 switch-migrator -i switches.yaml --health-check          # before: go/no-go
@@ -652,8 +655,22 @@ follows `plan.mlt_name`), with a **Plan note** saying which rule placed it. It i
   planned. Uplinks to the core and the old vIST link do not move.
 * **Unused ports** are not planned but stay on the Cabling tab, shaded, with
   "check nothing is plugged in"; **uncertain** ports are planned and flagged.
-* `--new-switch A,B,C,D` fills the pair A,B first, then C,D. What fits nowhere
+* `--new-switch A,B,C,D` is **two pairs, and the work is split evenly across
+  them** — four old switches replaced by two new pairs put half on each.
+  The halves follow the **racks**, not the port numbers: the attachments are
+  walked in locality order and each pair takes its balanced share, so the
+  devices that hung off one old pair stay on one new pair and an installer
+  walks one rack at a time. The split is named once in *Plan notes* so it can
+  be checked against the floor plan. Locality is read from `Link.location`,
+  filled from the old vIST pair — right while the new leaves go where the old
+  ones were, and overridden by the end device's real rack once the AixBOMS
+  importer supplies it. The share is a preference, not a cap: a group too big
+  for its share still falls through to the other pairs, and what fits nowhere
   is reported, never squeezed in.
+* **One model per run.** `plan.ports` / `plan.uplinks` / `plan.media` apply to
+  every switch on `--new-switch`, so two different models in one window would
+  both be planned with the first one's port count and cages. `--preflight`
+  catches it against the real device, but only after the sheet is printed.
 * **Mixed media** (`plan.media`): the **module belongs to the end device**.
   A link that sat in a module - fibre, DAC, a copper SFP - gets an SFP port
   and the same module again (10G SR before, 10G SR after); a fixed copper
@@ -729,11 +746,14 @@ emit them. The single global line it does write is `lacp enable`, and only
 when the file has LACP MLTs.
 
 Lines a real switch has not confirmed yet are marked `[UNVERIFIED]` and listed
-in the file's header — today `mlt N encapsulation dot1q` on an LACP MLT
-(accepted, but not stored while the MLT has no members), `untagged-traffic mlt
-…`, and whether LACP members joined from the port side show up in `show mlt`. The rest was pasted on a 9.4
-lab switch (`tests/fixtures/voss_94_lab3`). Check the marked lines on the first
-switch. Ports whose old tagging
+in the file's header. There is **one** left: `untagged-traffic mlt …`. Its
+tagged counterpart `c-vid <vlan> mlt <id>` was accepted and stored by a 9.4
+switch in the lab, so what is missing is the paste, not the spelling. Check it
+on the first switch. (`mlt N encapsulation dot1q` on an LACP MLT and LACP
+members joining from the port side were both settled in the lab —
+`tests/fixtures/voss_94_lab3/r4_*` and the 9.4 lab6 build — and are no longer
+marked.) The rest was pasted on a 9.4 lab switch
+(`tests/fixtures/voss_94_lab3`). Ports whose old tagging
 is unknown, and a port that would get two untagged services, are named under
 PROBLEMS. Edit the sheet, re-plan with `--pins` (from the snapshot, no SSH) and
 the configs follow.
@@ -795,7 +815,7 @@ the health check and the verification stay whole.
 ### Config extraction (`--extract-config`, VOSS)
 
 Pulls each VOSS switch's `show running-config` and writes a **neutralized,
-migration-ready extract** to `<output>/config/<device>.cfg` for review before
+migration-ready extract** to `<output>/config/old-1to1/<device>.cfg` for review before
 you build the new device. It keeps the **port / MLT / VLAN / I-SID** banner
 sections verbatim and drops everything else, so:
 
@@ -1296,8 +1316,9 @@ Output goes to `./output/` by default:
   `--health-check`, **Verification Summary** / **Verification** with
   `--verify-migration`,
 * `migration-commands-<timestamp>.txt` with `--migration-sheets`,
-* `config/<device>.cfg` (+ `<device>.isid-decisions.txt` for ERS) with
-  `--extract-config`; `config/new/<new switch>.cfg` (+ decisions) with `--plan`; `config/mlt-blocks.cfg` with `--generate-mlt`,
+* `config/old-1to1/<device>.cfg` (+ `<device>.isid-decisions.txt` for ERS) with
+  `--extract-config` — **old** port numbers, for a 1:1 replacement on the same
+  model, never for a move; `config/new/<new switch>.cfg` (+ decisions) with `--plan`; `config/mlt-blocks.cfg` with `--generate-mlt`,
 * `csv-<timestamp>/*.csv` with `--csv` — one file per sheet,
 * `snapshot-<timestamp>.json` with `--save-snapshot`,
 * `manifest-<timestamp>.json` with `--manifest`,

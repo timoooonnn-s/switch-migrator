@@ -20,11 +20,13 @@ the fabric already uses -> a commented-out [REVIEW] block plus a decision worksh
 Nothing is guessed.
 
 Lines no real capture shows yet are marked [UNVERIFIED] and listed in the header, so
-the first box is where they get checked, not the hundredth.
+the first box is where they get checked, not the hundredth. There is one such line
+left - `untagged-traffic mlt <id>`; see UNVERIFIED_CVID_MLT.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from switch_migrator import standard
@@ -43,23 +45,25 @@ from switch_migrator.models import (
 from switch_migrator.parsers.common import port_sort_key
 from switch_migrator.plan import MigrationPlan, Move
 
-# what no capture has shown yet - named in the header of every file that uses it
-# What the 9.4 lab paste (tests/fixtures/voss_94_lab3) has not settled yet.
-# 'c-vid <vlan> mlt <id>' was accepted there; untagged traffic on an MLT was not
-# tried.
-UNVERIFIED_CVID_MLT = ("'untagged-traffic mlt <id>': not yet pasted on a switch "
-                       "('c-vid <vlan> mlt <id>' was accepted by 9.4)")
-# Settled by lab round 4 (R4-2): the generated LACP MLT with 'flex-uni enable' and a
-# 'c-vid ... mlt' came up with both members (tests/fixtures/voss_94_lab3/r4_*). Kept
-# for the record, no longer emitted.
-UNVERIFIED_MLT_ENCAP = ("flex-UNI c-vids on an LACP MLT: its tagging lines match a "
-                        "9.4 lab build whose LACP MLT came up tagged (a VLAN trunk); "
-                        "with flex-UNI c-vids on it, one has not been seen up yet")
-# Kept for the record and for older tests: LACP members joining from the port
-# side is verified - the 9.4 lab6 build's LACP MLTs came up with their members
-# and no `mlt N member` line (fabric-engine-parser fixtures, tests/fixtures/voss_94).
-UNVERIFIED_LACP_MEMBERS = ("LACP members join from the port side ('lacp key <id> "
-                           "aggregation enable', 'lacp enable')")
+# What no capture has shown yet, named in the header of every file that uses it.
+#
+# There were three of these. Two are settled and their constants are gone:
+# `mlt <id> encapsulation dot1q` on an LACP MLT came up in lab round 4 with
+# both members (tests/fixtures/voss_94_lab3/r4_*), and LACP members joining
+# from the port side is confirmed by the 9.4 lab6 build, whose LACP MLTs were
+# up with their members and no `mlt N member` line (D19). The README and this
+# header both went on listing all three long after the lab had answered two of
+# them, which costs the marker its meaning: a list of three where one is real
+# gets read as boilerplate, and then the real one is skipped too.
+#
+# This is the one that is left. Note what kind of evidence is missing: the
+# syntax is the documented counterpart of `c-vid <vlan> mlt <id>`, which a 9.4
+# switch accepted and stored in the lab - it is the PASTE that is missing, not
+# the spelling.
+UNVERIFIED_CVID_MLT = ("'untagged-traffic mlt <id>': the tagged form "
+                       "('c-vid <vlan> mlt <id>') was accepted and stored by a "
+                       "9.4 switch in the lab, the untagged form has never been "
+                       "pasted on one - check this line on the first switch")
 # global config an LACP SMLT needs that this file cannot know: the vIST pair's
 LACP_SMLT_SYS_ID = ("an LACP SMLT needs the same 'lacp smlt-sys-id' on both peers "
                     "(vIST pair setup - not in this file; a 9.4 switch warns about it "
@@ -134,6 +138,8 @@ class _Builder:
         self.lacp = False                       # any LACP MLT: LACP on globally
         self.decisions: dict[int, IsidDecision] = {}
         self.untagged_isid: dict[str, int] = {}   # target -> the I-SID it is untagged in
+        # new MLT id -> services pooled across both peers (see `peer_services`)
+        self.pooled: dict[int, list[VlanBinding]] = {}
 
     # -- bindings -> services ------------------------------------------------
     def bind(self, target: _Target, bindings: list[VlanBinding], where: str) -> bool:
@@ -248,8 +254,14 @@ def _comment_for(move: Move, port: PortState | None) -> list[str]:
 
 
 def render_switch(switch: str, plan: MigrationPlan, audits: list[SwitchAudit],
-                  cfg: Config) -> NewSwitchConfig:
+                  cfg: Config,
+                  pooled: Mapping[int, list[VlanBinding]] | None = None
+                  ) -> NewSwitchConfig:
     b = _Builder(switch, plan, audits, cfg)
+    # the services pooled across BOTH new peers of each MLT; computed once per
+    # run by `peer_services`. Defaulted here so a caller rendering one switch on
+    # its own still works - it then simply has nothing to pool.
+    b.pooled = dict(pooled or {})
     moves = sorted((m for m in plan.moves if m.new_switch == switch),
                    key=lambda m: port_sort_key(m.new_port))
     peer = next((f.peer for f in plan.fill if f.name == switch), "")
@@ -289,8 +301,20 @@ def _render_lag(b: _Builder, sec: _Sections, mlt_id: int, members: list[Move],
         problems.append("LACP unknown: the old aggregation's LACP state was not "
                         "read - add 'lacp enable key <id>' by hand if the far "
                         "end runs it")
-    bindings = (old_mlts[0].bindings if old_mlts and old_mlts[0].bindings else
-                [x for p in old_ports if p is not None for x in p.bindings])
+    own = _dedupe(old_mlts[0].bindings if old_mlts and old_mlts[0].bindings else
+                  [x for p in old_ports if p is not None for x in p.bindings])
+    bindings, added = _pooled_bindings(b, mlt_id, own)
+    if added:
+        # b.problems, not the MltPlan's: this has to reach the file's own
+        # "PROBLEMS - read these first" header, because a service added for the
+        # peer's sake is a decision the engineer must agree with before pasting
+        b.problems.append(
+            f"VLAN(s) {', '.join(map(str, added))} are on this SMLT's other peer "
+            f"but were NOT on the old leg that lands here. An SMLT must carry the "
+            f"same services on both peers (a Layer 2 VSN created on one vIST peer "
+            f"must exist on the other), so they have been added to MLT {mlt_id} "
+            f"here too. Usually one old trunk was missing a VLAN - check which "
+            f"old leg is right before pasting")
     target = _Target("mlt", str(mlt_id))
     tagged = b.bind(target, _dedupe(bindings), f"MLT {mlt_id}")
     if lacp:
@@ -328,16 +352,28 @@ def _render_plain_port(b: _Builder, sec: _Sections, move: Move) -> None:
     tagged traffic, phase II (flex-UNI) always."""
     port = b.ports.get(move.link.key)
     target = _Target("port", move.new_port)
-    tagged = b.bind(target, _dedupe(port.bindings if port else []),
-                    f"{move.new_port} (old {move.link.old_switch} {move.link.old_port})")
-    if port is None or not port.bindings:
-        b.problems.append(f"{move.new_port} <- {move.link.old_switch} "
-                          f"{move.link.old_port}: no VLAN on the old port - it gets "
-                          f"no service; check the old running-config was read")
+    where = f"{move.new_port} (old {move.link.old_switch} {move.link.old_port})"
+    bindings, carried = _plain_port_bindings(b, move, port)
+    tagged = b.bind(target, _dedupe(bindings), where)
+    notes: list[str] = []
+    if carried:
+        notes.append(f"# [!] services carried over from {carried}: the old port "
+                     f"had none of its own (on a flex-UNI/CVLAN BEB the c-vids "
+                     f"sit on the MLT, not on its member ports)")
+        b.problems.append(
+            f"{where}: the old port's services were configured on {carried}, "
+            f"which this link leaves behind - its c-vids have been carried onto "
+            f"the new port. Check they are the services this device needs")
+    elif not bindings:
+        b.problems.append(
+            f"{where}: no VLAN on the old port and none on any MLT it belonged "
+            f"to, so the port would be flex-UNI in NO I-SID and would forward "
+            f"nothing. Either the old running-config was not read, or this port "
+            f"really carried no service - decide before pasting")
     if tagged:
         sec.phase1 += ["", f"interface GigabitEthernet {move.new_port}",
                        "encapsulation dot1q", "exit"]
-    sec.phase2 += ["", *_comment_for(move, port),
+    sec.phase2 += ["", *_comment_for(move, port), *notes,
                    f"interface GigabitEthernet {move.new_port}", "default-vlan-id 0"]
     if port and port.name and b.name_ports:
         sec.phase2.append(f'name "{port.name}"')
@@ -348,6 +384,55 @@ def _render_plain_port(b: _Builder, sec: _Sections, move: Move) -> None:
     else:
         sec.phase2.append("no shutdown")
     sec.phase2 += [*list(b.cfg.plan.port_lines), "exit"]
+
+
+def _pooled_bindings(b: _Builder, mlt_id: int, own: list[VlanBinding]
+                     ) -> tuple[list[VlanBinding], list[int]]:
+    """This peer's services for `mlt_id`, widened to what both peers need.
+
+    Returns the bindings to emit and the VLAN ids that this peer's own old leg
+    did not have. See `peer_services` for why the union rather than a refusal.
+    """
+    pooled = b.pooled.get(mlt_id)
+    if not pooled:
+        return own, []
+    mine = {(x.vlan, x.tagging) for x in own}
+    extra = [x for x in pooled if (x.vlan, x.tagging) not in mine]
+    if not extra:
+        return own, []
+    added = sorted({x.vlan for x in extra if x.vlan is not None}
+                   - {x.vlan for x in own if x.vlan is not None})
+    return _dedupe([*own, *extra]), added
+
+
+def _plain_port_bindings(b: _Builder, move: Move, port: PortState | None
+                         ) -> tuple[list[VlanBinding], str]:
+    """The services a port that is NOT in a new LAG should carry, and where they
+    came from if they were not on the old port itself.
+
+    Bindings are collected from member ports UP onto their MLT; nothing pushes
+    an MLT's services DOWN onto its members. On a flex-UNI or CVLAN BEB the
+    services live on the MLT (`c-vid 695 mlt 197`, or the VLAN IDS column of
+    `show mlt`), so a member port's own binding list is empty. Consolidation
+    routinely turns an aggregation into a plain port - a one-live-leg MLT, an
+    SMLT whose peer is not in this run, a one-link MLT - and the port was then
+    rendered with no service at all: flex-UNI enabled, in no I-SID, forwarding
+    nothing, while the link came up and the verification passed it.
+
+    So when the old port has no bindings of its own and belonged to an old MLT
+    that does, the MLT's services are what the device was actually getting and
+    they are carried over - never silently: the caller names the source in the
+    config and raises a problem, because an aggregation becoming a single port
+    is a change the engineer has to agree with.
+    """
+    own = list(port.bindings) if port is not None else []
+    if own or port is None or move.link.old_mlt_id is None:
+        return own, ""
+    mlt = b.mlts.get((move.link.old_switch, move.link.old_mlt_id))
+    if mlt is None or not mlt.bindings:
+        return own, ""
+    label = f"{move.link.old_switch} MLT {mlt.mlt_id}"
+    return list(mlt.bindings), f"{label} ({mlt.name})" if mlt.name else label
 
 
 def _template_name(first_port: str, mlt_id: int, template: str) -> str:
@@ -461,7 +546,48 @@ def _service_lines(b: _Builder) -> list[str]:
     return services
 
 
+def peer_services(plan: MigrationPlan, audits: list[SwitchAudit]
+                  ) -> dict[int, list[VlanBinding]]:
+    """The services every new MLT must carry, pooled across BOTH new peers.
+
+    An SMLT is one object spanning two switches, but the config is rendered one
+    switch at a time, and each peer's MLT took its services from the old leg
+    that landed on THAT peer. Two old legs carrying different VLAN sets
+    therefore produced two different services on the two halves of one SMLT -
+    `leaf-a` with `c-vid 100 mlt 401`, `leaf-b` with `c-vid 100` and
+    `c-vid 300` - and nothing said so.
+
+    The platform does not complain: each config is locally valid and a switch
+    has no view of its peer's UNI table. The vendor forbids it anyway -
+
+        "if a Layer 2 VSN is created on one vIST Peer, it must also be created
+        on the other vIST peer"
+        -- Fabric Engine 9.1 User Guide, Configure SMLT Parameters for SPBM
+
+    - because frames the device hashes onto the leg without the I-SID arrive on
+    a (port, VID) pair with no Switched-UNI endpoint and are dropped at
+    ingress. Half of that VLAN's flows disappear, deterministically per flow,
+    with link-up, LACP-up and `show mlt` green on both peers. It passes
+    `--check-config` and it passes `--verify-migration`.
+
+    So the union is what the device needs and the union is what is emitted. The
+    caller names every VLAN it had to add, per peer, as a problem: almost always
+    one old trunk was missing a VLAN, which is a data defect somebody has to
+    look at, not a design.
+    """
+    mlts = {(a.name, m.mlt_id): m for a in audits for m in a.mlts}
+    pooled: dict[int, list[VlanBinding]] = {}
+    for move in plan.moves:
+        if move.new_mlt_id is None or move.link.old_mlt_id is None:
+            continue
+        old = mlts.get((move.link.old_switch, move.link.old_mlt_id))
+        if old is not None and old.bindings:
+            pooled.setdefault(move.new_mlt_id, []).extend(old.bindings)
+    return {mlt_id: _dedupe(bindings) for mlt_id, bindings in pooled.items()}
+
+
 def render_all(audits: list[SwitchAudit], plan: MigrationPlan,
                cfg: Config) -> list[NewSwitchConfig]:
     """One config per new switch of the plan."""
-    return [render_switch(f.name, plan, audits, cfg) for f in plan.fill]
+    pooled = peer_services(plan, audits)
+    return [render_switch(f.name, plan, audits, cfg, pooled) for f in plan.fill]

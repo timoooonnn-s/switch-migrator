@@ -60,7 +60,6 @@ DUAL = "dual-homed"
 SINGLE = "single-homed"
 PINNED = "pinned in the sheet"
 
-_DEAD = (usage.UNUSED, usage.LIKELY_UNUSED)
 
 
 @dataclass(frozen=True)
@@ -136,6 +135,18 @@ class Link:
     vlans: frozenset[int] = frozenset()   # what the old port carried
     plug: str = ""                    # optic / DAC the old port held
     cable: str = ""                   # RJ45 / SFP: the port it needs; '' unknown
+    # Where this link physically is, as well as anything currently knows. The
+    # allocator balances whole locality groups onto whole new pairs, so the
+    # devices that sat together keep sitting together: a technician walks one
+    # rack, and a pair of new leaves is cabled from the ports nearest it.
+    #
+    # Filled today from the OLD vIST pair the link hung off ('gx-a/gx-b'),
+    # which is a free and usually exact proxy - the new leaves normally go
+    # where the old ones were. It is NOT right when the new leaves sit
+    # somewhere else, and then the real answer is the END DEVICE's rack, which
+    # only AixBOMS knows (R13/C5). The importer fills this field; the
+    # allocator needs no change when it does.
+    location: str = ""
 
     @property
     def key(self) -> tuple[str, str]:
@@ -246,12 +257,6 @@ def _ranges(numbers: list[int]) -> str:
 # facts -> attachments
 # --------------------------------------------------------------------------
 
-def _connected(p: PortState) -> bool:
-    if p.usage:
-        return p.usage not in _DEAD
-    return bool(p.oper_up or p.lldp_neighbor or p.lldp_neighbor_ip or p.macs)
-
-
 def _link(audit: SwitchAudit, p: PortState) -> Link:
     flags = []
     if p.usage == usage.UNCERTAIN:
@@ -289,6 +294,28 @@ def old_peers(audits: list[SwitchAudit]) -> dict[str, str]:
             peers[a.name] = other
             peers[other] = a.name
     return peers
+
+
+def _mark_peer_facing_mlts(audit: SwitchAudit, peer: str,
+                           ports: Mapping[str, PortState]) -> None:
+    """An aggregation whose every member faces the switch's own old pair peer is
+    the peer link, whatever it is called.
+
+    The third and last signal for the vIST (the collector supplies the other
+    two from the SPB B-VLAN type and the IST VLAN). It lives here because it
+    needs `old_peers`, which only exists once the whole run is known. It fires
+    only when the peer is in the run and every member sees it: one member
+    facing the peer is an ordinary cross-connect, not an IST.
+    """
+    if not peer:
+        return
+    for mlt in audit.mlts:
+        if mlt.is_infrastructure or not mlt.members:
+            continue
+        seen = {ports[m].lldp_neighbor for m in mlt.members if m in ports}
+        if seen == {peer}:
+            mlt.infra_reason = (f"every member faces {peer}, this switch's own "
+                                f"old pair peer - the peer link")
 
 
 def _unit(platform: Platform, port: str) -> str:
@@ -330,16 +357,40 @@ def attachments(audits: list[SwitchAudit]) -> tuple[list[Attachment], list[NotMo
     """Every old link that moves, grouped into attachments; what does not move and
     why; and hints a human should look at."""
     scan = _Scan()
+    peers = old_peers(audits)
+    ports_by_switch = {a.name: {p.port: p for p in a.ports} for a in audits}
     for audit in sorted(audits, key=lambda a: a.name):
         if audit.reachable:
+            _mark_peer_facing_mlts(audit, peers.get(audit.name, ""),
+                                   ports_by_switch[audit.name])
             _scan_audit(scan, audit)
-    peers = old_peers(audits)
     _attach_lags(scan, peers, {a.name for a in audits})
     out = scan.out
+    _set_locations(out, peers)
     _set_sides([a for a in out if a.kind == SINGLE], peers)
     hints = _teaming_hints([a for a in out if a.kind == SINGLE])
     out.sort(key=lambda a: a.order)
     return out, scan.not_moved, hints
+
+
+def _set_locations(atts: list[Attachment], peers: Mapping[str, str]) -> None:
+    """Name the locality group of every link that does not already have one.
+
+    The old vIST pair, both members under one name, so the two legs of an SMLT
+    and every single-homed port of either old switch share a group: they are
+    the ports of one row of racks, and they should land on one new pair.
+
+    A link that already carries a location keeps it - that is the hook the
+    AixBOMS importer writes through, and a real end-device rack always beats
+    this inference.
+    """
+    for att in atts:
+        for link in att.links:
+            if link.location:
+                continue
+            peer = peers.get(link.old_switch, "")
+            link.location = ("/".join(sorted((link.old_switch, peer))) if peer
+                             else link.old_switch)
 
 
 def _scan_audit(scan: _Scan, audit: SwitchAudit) -> None:
@@ -348,13 +399,15 @@ def _scan_audit(scan: _Scan, audit: SwitchAudit) -> None:
     for p in sorted(audit.ports, key=lambda x: port_sort_key(x.port)):
         mlt = mlts.get(p.mlt_id) if p.mlt_id is not None else None
         link = _link(audit, p)
-        if mlt is not None and mlt.is_ist:
-            scan.not_moved.append(NotMoved(link, "vIST/IST peer link - the new pair has its own"))
+        if mlt is not None and mlt.is_infrastructure:
+            reason = mlt.infra_reason or "vIST/IST peer link"
+            scan.not_moved.append(NotMoved(
+                link, f"infrastructure, not moved: {reason} - the new pair has its own"))
             continue
         if p.is_uplink or (mlt is not None and mlt.is_uplink):
             scan.not_moved.append(NotMoved(link, "uplink to the core - the new switch has its own"))
             continue
-        if not _connected(p):
+        if not usage.is_connected(p):
             if p.usage or p.oper_up is not None:
                 scan.not_moved.append(NotMoved(
                     link, f"unused ({p.usage or 'down, nothing learned'}) - "
@@ -502,6 +555,87 @@ def _pairs(names: list[str]) -> list[tuple[str, str | None]]:
             for i in range(0, len(names), 2)]
 
 
+# --------------------------------------------------------------------------
+# which new PAIR an attachment goes to (R22, answered 2026-11-30)
+# --------------------------------------------------------------------------
+# Both placement functions used to walk `_pairs(order)` and return on the
+# first pair that fits, so pair 1 was filled to capacity before pair 2 saw a
+# single link: 40 links onto two pairs of 24-port leaves gave 20/20/0/0.
+# R8 authorised that ("several pairs are filled in order"), but R8 was
+# answered when the shape was "a move with consolidation" - and nobody buys a
+# second pair so that the first can run at 83%.
+#
+# The user's rule: four old switches replaced by two new pairs put half on
+# each pair - and the halves must follow the RACKS, not the port numbers,
+# because an installer walks one rack at a time and a leaf should be cabled
+# from the ports nearest it. Those two wants are one rule: walk the
+# attachments in locality order and hand each pair its balanced share. The
+# groups stay contiguous, so locality is preserved for free; the share is
+# equal, so the pairs fill evenly.
+#
+# This only chooses which pair to TRY FIRST. Everything about placement
+# inside a pair is unchanged (dual-homed from port 1 up, single-homed from the
+# last access port down, media-aware), and a group that does not fit still
+# falls through to the other pairs rather than overflowing - so no input that
+# used to be placeable becomes unplaceable.
+
+
+def _ports_needed(att: Attachment) -> int:
+    """Access ports this attachment consumes, counted across both peers."""
+    if att.kind == DUAL:
+        # the same port number is taken on both peers, even on an uneven side
+        return PAIR * max(len(att.sides[0]), len(att.sides[1]))
+    return 1
+
+
+def _locality_key(att: Attachment) -> tuple[str, str, tuple[int, tuple[int, ...], str]]:
+    first = min(att.links, key=lambda link: (link.old_switch,
+                                             port_sort_key(link.old_port)))
+    return (first.location, first.old_switch, port_sort_key(first.old_port))
+
+
+def _preferred_pair(atts: list[Attachment], pair_list: list[tuple[str, str | None]],
+                    switches: dict[str, _Switch]) -> dict[int, int]:
+    """id(attachment) -> the index of the new pair it should be offered first.
+
+    Empty when there is nothing to decide: one pair, no room, or an odd number
+    of new switches (the last 'pair' is then half a pair, `_pairs` would
+    re-pair a rotated list wrongly, and `make_plan` already reports it).
+    """
+    if len(pair_list) < PAIR or any(b is None for _, b in pair_list):
+        return {}
+    room = [sum(switches[n].fill.free for n in pair if n) for pair in pair_list]
+    total_room = sum(room)
+    demand = sum(_ports_needed(a) for a in atts)
+    if not total_room or not demand:
+        return {}
+    # each pair's share of the work, in proportion to the room it has: equal
+    # pairs get equal halves, and a pair that pins have already half-filled
+    # asks for less
+    target = [min(float(r), demand * r / total_room) for r in room]
+    used = [0.0] * len(pair_list)
+    at = 0
+    out: dict[int, int] = {}
+    for att in sorted(atts, key=_locality_key):
+        need = _ports_needed(att)
+        # move on once this pair has its share - but never skip a pair that is
+        # still empty, or one attachment larger than a share would step over it
+        while (at + 1 < len(pair_list) and used[at] > 0
+                and used[at] + need > target[at]):
+            at += 1
+        out[id(att)] = at
+        used[at] += need
+    return out
+
+
+def _order_from(pair_list: list[tuple[str, str | None]], first: int) -> list[str]:
+    """The new-switch names with pair `first` in front, the rest after it in
+    their configured order. Whole pairs are rotated, so `_pairs` rebuilds
+    exactly the same pairs and 'side 0' still means the same switch."""
+    rotated = [*pair_list[first:], *pair_list[:first]]
+    return [n for pair in rotated for n in pair if n]
+
+
 def allocate(atts: list[Attachment], new_switches: list[str], layout: Layout,
              mlt_name: str = standard.DEFAULT_MLT_NAME,
              pins: Pins | None = None
@@ -517,11 +651,20 @@ def allocate(atts: list[Attachment], new_switches: list[str], layout: Layout,
             switches[b] = _Switch(b, a, layout)
 
     remaining = _apply_pins(atts, pins, switches, layout, plan)
+    pair_list = _pairs(new_switches)
+    # one balanced decision over ALL of them, so a locality group's LAGs and
+    # its plain ports land on the same new pair
+    prefer = _preferred_pair(remaining, pair_list, switches)
+
+    def order_for(att: Attachment) -> list[str]:
+        at = prefer.get(id(att))
+        return new_switches if at is None else _order_from(pair_list, at)
+
     for att in [a for a in remaining if a.kind == DUAL]:
-        _place_dual(att, switches, new_switches, mlt_name, plan)
+        _place_dual(att, switches, order_for(att), mlt_name, plan)
     singles = [a for a in remaining if a.kind == SINGLE]
     for att in singles:
-        _place_single(att, switches, new_switches, plan)
+        _place_single(att, switches, order_for(att), plan)
 
     for s in switches.values():
         if layout.mixed:
@@ -534,7 +677,36 @@ def allocate(atts: list[Attachment], new_switches: list[str], layout: Layout,
             f"add another pair to --new-switch, or free ports by hand")
     if layout.mixed:
         _unknown_media_hint(plan)
+    _pair_split_hint(plan, pair_list)
     return plan
+
+
+def _pair_split_hint(plan: MigrationPlan, pair_list: list[tuple[str, str | None]]
+                     ) -> None:
+    """Say which old switches landed on which new pair, once, when it matters.
+
+    The split is the one planning decision a human most wants to sanity-check
+    against the floor plan, and the cabling sheet shows it only one row at a
+    time."""
+    if len(pair_list) < PAIR:
+        return
+    by_pair: dict[str, set[str]] = {}
+    for pair in pair_list:
+        names = [n for n in pair if n]
+        where = " + ".join(names)
+        for move in plan.moves:
+            if move.new_switch in names:
+                by_pair.setdefault(where, set()).add(move.link.old_switch)
+    if len(by_pair) < PAIR:
+        return
+    parts = [f"{where} <- {', '.join(sorted(olds))}"
+             for where, olds in sorted(by_pair.items())]
+    plan.hints.append(
+        "the work is split evenly across the new pairs, keeping the devices "
+        "of one old pair together: " + "; ".join(parts)
+        + ". Check it against the floor plan - the split follows the OLD "
+          "switches, which is right while the new leaves go where the old "
+          "ones were")
 
 
 def _unknown_media_hint(plan: MigrationPlan) -> None:

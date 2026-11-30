@@ -167,7 +167,7 @@ def test_config_extract_writes_when_running_config_present(env):
     M.action_collect(s, ScriptedConsole(["y", "n"]), _offline_creds)  # config yes
     assert s.collected_config
     M.action_config(s, ScriptedConsole([]))
-    assert (s.output_dir / "config" / "sw-voss.cfg").is_file()
+    assert (s.output_dir / "config" / "old-1to1" / "sw-voss.cfg").is_file()
 
 
 def test_settings_change_one_at_a_time(env):

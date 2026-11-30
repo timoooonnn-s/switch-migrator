@@ -69,19 +69,6 @@ def _uid_number(uid: str, prefix: str) -> int | None:
     return int(rest) if rest.isdigit() else None
 
 
-def _connected(p: PortState) -> bool:
-    """A port the DC techs actually have to re-patch.
-
-    Not just 'link is up right now': a momentarily-down member of a still
-    forwarding MLT, or a port that has passed traffic but is down at this
-    instant, is very much still cabled. When the usage classification ran it is
-    authoritative; otherwise fall back to the live signals.
-    """
-    if p.usage:
-        return p.usage not in (usage.LIKELY_UNUSED, usage.UNUSED)
-    return bool(p.oper_up or p.lldp_neighbor or p.lldp_neighbor_ip or p.macs)
-
-
 def _macs_cell(p: PortState) -> str:
     if not p.macs:
         return ""
@@ -225,7 +212,7 @@ def _sheet_rows(audits: list[SwitchAudit], plan: MigrationPlan | None) -> list[_
     for audit in sorted(audits, key=lambda a: a.name):
         mlt_by_id = {m.mlt_id: m for m in audit.mlts}
         for p in sorted(audit.ports, key=lambda x: port_sort_key(x.port)):
-            if not _connected(p) and not p.usage:
+            if not usage.is_connected(p) and not p.usage:
                 continue
             mlt = mlt_by_id.get(p.mlt_id) if p.mlt_id is not None else None
             kind = _kind(p, mlt)
@@ -488,7 +475,7 @@ def build_commands(audits: list[SwitchAudit], new_switch: str = "") -> str:
         "",
     ]
     for audit in sorted(audits, key=lambda a: a.name):
-        connected = [p for p in audit.ports if _connected(p)]
+        connected = [p for p in audit.ports if usage.is_connected(p)]
         if not connected:
             continue
         out.append(f"# --- from {audit.name} ---")

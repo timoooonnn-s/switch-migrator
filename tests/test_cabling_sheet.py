@@ -486,3 +486,114 @@ def test_the_workbook_opens_on_the_cabling_tab(tmp_path):
     path = tmp_path / "w.xlsx"
     write_excel([Table("Summary", ["A"]), build_cabling([a]), build_engineering([a])], path)
     assert load_workbook(path).active.title == "Cabling"
+
+
+# --------------------------------------------------------------------------- #
+# A workbook that lost the hidden stamp (F11)
+#
+# The decision "in a workbook of ours, only the Cabling tabs count" used to
+# rest on the presence of the hidden `_migrator` sheet. That is the first
+# thing a round trip through another spreadsheet program loses - a LibreOffice
+# re-save, or somebody deleting an odd-looking hidden tab - and when it went,
+# the guard went with it silently: the Verification tab, which repeats Port ID
+# / Old switch / Old port / NEW switch / NEW port, was read as cabling rows.
+# --verify-migration then reported 22 links for 11 and the window view doubled
+# how far the re-patching had got.
+# --------------------------------------------------------------------------- #
+
+VERIFICATION_HEADERS = ["Result", "Port ID", "Old switch", "Old port",
+                        "NEW switch", "NEW port", "Link", "Why"]
+
+
+def _workbook_with_a_verification_tab(tmp_path, *, stamp: bool) -> Path:
+    """One cabling link, written beside a Verification table of the same link."""
+    cabling = Table("Cabling", HEADERS)
+    cabling.add(_row(**{"Port ID": "P0001", "Old switch": "gx-01",
+                        "Old port": "1/7", "NEW switch": "leaf-01",
+                        "NEW port": "1/7", "Type": "single"}))
+    verification = Table("Verification", VERIFICATION_HEADERS)
+    verification.add(["PASS", "P0001", "gx-01", "1/7", "leaf-01", "1/7",
+                      "up", "an expected MAC reappeared"])
+    path = tmp_path / "sheets.xlsx"
+    write_excel([cabling, verification], path)
+    if not stamp:
+        wb = load_workbook(path)
+        del wb[STAMP_SHEET]             # what a LibreOffice re-save does
+        wb.save(path)
+    return path
+
+
+def test_the_verification_tab_is_not_read_as_cabling_rows(tmp_path):
+    path = _workbook_with_a_verification_tab(tmp_path, stamp=True)
+    sheet = CS.load(path)
+    assert sheet.sheets_read == ["Cabling"]
+    assert len(sheet.rows) == 1
+
+
+def test_the_verification_tab_is_still_excluded_without_the_stamp(tmp_path):
+    """The regression this fix is for: one link must count once, whatever the
+    workbook has been through. 'PASS 2 of 2' for one cable is a lie the
+    engineer has no way to see."""
+    path = _workbook_with_a_verification_tab(tmp_path, stamp=False)
+    assert STAMP_SHEET not in load_workbook(path).sheetnames
+    sheet = CS.load(path)
+    assert sheet.sheets_read == ["Cabling"], (
+        "the Verification tab says what it is in its own header ('Result'); "
+        "that evidence survives a re-save and the hidden stamp does not")
+    assert len(sheet.rows) == 1
+    assert len(sheet.moved) == 1
+
+
+def test_a_tab_named_verification_is_still_read_when_asked_for_by_name(tmp_path):
+    """--sheet NAME is a human overruling the tool; exclusion is for the
+    automatic sweep only."""
+    path = _workbook_with_a_verification_tab(tmp_path, stamp=False)
+    sheet = CS.load(path, sheet_name="Verification")
+    assert [r.old_port for r in sheet.rows] == ["1/7"]
+
+
+def test_a_repeated_link_is_counted_once_and_said_out_loud(tmp_path):
+    """The backstop below the header check: whatever produces a second row for
+    one old port - a copied tab, a hand-merged workbook - the installer still
+    patches that cable once."""
+    path = _csv(tmp_path, [
+        _row(**{"Port ID": "P0001", "Old switch": "gx-01", "Old port": "1/7",
+                "NEW switch": "leaf-01", "NEW port": "1/7"}),
+        _row(**{"Port ID": "P0001", "Old switch": "gx-01", "Old port": "1/7",
+                "NEW switch": "leaf-01", "NEW port": "1/7"}),
+    ])
+    sheet = CS.load(path)
+    assert len(sheet.rows) == 1
+    assert len(sheet.moved) == 1
+    assert any("repeat a link" in p for p in sheet.problems), sheet.problems
+    assert any("gx-01 1/7" in p for p in sheet.problems), sheet.problems
+
+
+def test_two_rows_for_one_old_port_that_disagree_are_named_as_a_conflict(tmp_path):
+    """Not the same thing as a duplicate at all: the sheet contains two
+    different instructions for one cable, and only a human can say which."""
+    path = _csv(tmp_path, [
+        _row(**{"Old switch": "gx-01", "Old port": "1/7",
+                "NEW switch": "leaf-01", "NEW port": "1/7"}),
+        _row(**{"Old switch": "gx-01", "Old port": "1/7",
+                "NEW switch": "leaf-02", "NEW port": "1/9"}),
+    ])
+    sheet = CS.load(path)
+    assert len(sheet.rows) == 1
+    conflict = [p for p in sheet.problems if "disagree" in p]
+    assert len(conflict) == 1, sheet.problems
+    assert "leaf-01 1/7" in conflict[0]
+    assert "leaf-02 1/9" in conflict[0]
+
+
+def test_a_row_with_no_old_port_is_never_treated_as_a_duplicate(tmp_path):
+    """Half-named rows are notes and spacers, not links: two of them are not
+    two copies of one cable."""
+    path = _csv(tmp_path, [
+        _row(**{"Old switch": "gx-01", "Old port": "1/7"}),
+        _row(**{"Old switch": "gx-01", "Notes": "spare module in the rack"}),
+        _row(**{"Old switch": "gx-01", "Notes": "and another"}),
+    ])
+    sheet = CS.load(path)
+    assert len(sheet.rows) == 3
+    assert not any("repeat a link" in p for p in sheet.problems), sheet.problems

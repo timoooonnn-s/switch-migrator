@@ -213,6 +213,9 @@ _TRUE = {"yes", "y", "true", "enable", "enabled", "on", "1", "x", "ok", "done",
          "\u2713", "\u2714", "ja", "j"}
 _FALSE = {"no", "n", "false", "disable", "disabled", "off", "0"}
 
+# how many repeated links a problem line names before it says '+N more'
+SHOW_DUPLICATES = 5
+
 _REQUIRED = ("old_switch", "old_port")
 # how the required columns are spelled on the sheet, for the error message
 _HEADER_NAMES = {"old_switch": "'Old switch'", "old_port": "'Old port'"}
@@ -383,6 +386,32 @@ def _is_engineering(name: str) -> bool:
     return name.lower().startswith(ENGINEERING_PREFIX)
 
 
+# Header keys that belong to a RESULTS table and never to a fill-in cabling
+# sheet. The tool writes several tables into one workbook, and Verification
+# repeats Port ID / Old switch / Old port / New switch / New port, so it looks
+# exactly like a cabling tab to `_looks_like_cabling`.
+_RESULT_HEADERS = {"result"}
+
+
+def _is_result_table(rows: list[list[object]]) -> bool:
+    """Does this worksheet's header row say it is one of our output tables?
+
+    This used to be decided by the presence of the hidden `_migrator` stamp:
+    with a stamp, only `Cabling*` tabs counted. The stamp is the wrong thing
+    to hang it on, because the stamp is the FIRST thing a round trip through
+    another tool loses - a LibreOffice re-save, or somebody deleting an
+    odd-looking hidden tab. The guard then vanished without a word and the
+    Verification tab was read as cabling rows, so `--verify-migration`
+    reported 22 links for 11 and `window.py` doubled how far the re-patching
+    had got. The header is the tab's own evidence and survives a re-save.
+    """
+    for row in rows:
+        if not any(_cell(c) for c in row):
+            continue                    # a leading blank row, as in _parse_table
+        return any(_key(c) in _RESULT_HEADERS for c in row)
+    return False
+
+
 def _rows_from_xlsx(path: Path,
                     sheet_name: str | None) -> tuple[_Tables, _Tables, dict[str, str]]:
     """Every worksheet that looks like a cabling sheet, in workbook order, and
@@ -419,6 +448,8 @@ def _rows_from_xlsx(path: Path,
             if name == STAMP_SHEET:
                 continue
             rows = [list(row) for row in wb[name].iter_rows(values_only=True)]
+            if not sheet_name and _is_result_table(rows):
+                continue        # a Verification tab, stamp or no stamp
             if sheet_name or _looks_like_cabling(rows):
                 out.append((name, rows))
         if not out:
@@ -533,6 +564,55 @@ def _apply_stamp(sheet: Sheet, stamp: dict[str, str]) -> None:
             f"matched by name, so check anything that looks wrong")
 
 
+def _drop_duplicate_links(sheet: Sheet) -> None:
+    """One old port is one cable: keep the first row that names it, loudly.
+
+    A backstop below `_is_result_table`, aimed at the SYMPTOM rather than at
+    any one cause. Whatever produces a second row for the same (old switch,
+    old port) - one of our own output tables read as cabling, a tab somebody
+    copied, a hand-merged workbook - the damage is the same and is all in the
+    counting: every link is verified twice, so `--verify-migration` reports
+    '22 of 22 PASS' for 11 links and the window view doubles how far the
+    re-patching got. The installer patches that cable once either way.
+
+    Dropping is safe because the duplicate adds no instruction; disagreement
+    between the copies is not, so it is named separately.
+    """
+    seen: dict[tuple[str, str], CablingRow] = {}
+    kept: list[CablingRow] = []
+    dupes: list[str] = []
+    for row in sheet.rows:
+        if not (row.old_switch and row.old_port):
+            kept.append(row)            # half-named: not a link, not a dupe
+            continue
+        key = (row.old_switch, row.old_port)
+        first = seen.get(key)
+        if first is None:
+            seen[key] = row
+            kept.append(row)
+            continue
+        where = f"{row.sheet} row {row.row_number}"
+        if (first.new_switch, first.new_port) != (row.new_switch, row.new_port):
+            sheet.problems.append(
+                f"{where}: {row.old_switch} {row.old_port} is also on "
+                f"{first.sheet} row {first.row_number}, and the two rows "
+                f"disagree about where it goes "
+                f"({first.new_switch} {first.new_port} vs {row.new_switch} "
+                f"{row.new_port}). The first was used - fix the sheet before "
+                f"anyone patches this cable")
+        else:
+            dupes.append(f"{row.old_switch} {row.old_port} ({where})")
+    sheet.rows = kept
+    if dupes:
+        shown = ", ".join(dupes[:SHOW_DUPLICATES])
+        more = (f" (+{len(dupes) - SHOW_DUPLICATES} more)"
+                if len(dupes) > SHOW_DUPLICATES else "")
+        sheet.problems.append(
+            f"{len(dupes)} row(s) repeat a link that is already in the sheet "
+            f"and were ignored, so the counts below are per cable: "
+            f"{shown}{more}")
+
+
 def load(path: Path, sheet_name: str | None = None) -> Sheet:
     """Read a filled-in cabling sheet (.xlsx or .csv).
 
@@ -558,5 +638,6 @@ def load(path: Path, sheet_name: str | None = None) -> Sheet:
         sheet.sheets_read.append(where)
     if not sheet.rows:
         raise SheetError(f"{path}: no data rows found below the header")
+    _drop_duplicate_links(sheet)
     _merge_engineering(sheet, engineering, path, partial=sheet_name is not None)
     return sheet

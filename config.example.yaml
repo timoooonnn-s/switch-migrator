@@ -47,11 +47,25 @@ core_switch_patterns:
 # candidates against the fabric AND additionally matches by the actual
 # VLAN(c-vid) attachment seen on the DvR controllers. Disagreements are flagged.
 #
-# candidate I-SID = offset + VLAN-ID   (e.g. offset 10000, VLAN 100 -> 10100)
+# candidate I-SID = offset + VLAN-ID
+#
+# The estate's convention is <prefix><VLAN zero-padded to 4>, which as an offset
+# is prefix * 10000: VLAN 695 in prod -> 2500695. The prefixes are the ones
+# `switch_migrator/standard.py` records (ISID_PREFIX_CANONICAL / _ACCEPTED):
+# 250/251 prod, 270/271 non-prod, 299 special. Within an environment the two
+# variants are equivalent and new services take the lower one.
+#
+# Keep this list and `standard.py` in step - `tests/test_standard.py` fails if an
+# offset here does not decompose under `standard.classify_isid`. Getting these
+# wrong does not break the run, it floods it: every I-SID the fabric really uses
+# is then reported as "not a convention I-SID for this VLAN", on every port.
 isid_conventions:
   offsets:
-    - 10000
-    - 20000
+    - 2500000    # prod
+    - 2510000    # prod, legacy variant
+    - 2700000    # non-prod
+    - 2710000    # non-prod, legacy variant
+    - 2990000    # special
   # Per-VLAN overrides win over the offsets (VLAN-ID: I-SID):
   explicit: {}
   #  150: 90150

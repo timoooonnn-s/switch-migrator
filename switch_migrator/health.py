@@ -179,7 +179,9 @@ def _check_uplinks(a: SwitchAudit) -> list[Finding]:
                         "no uplink port could be identified by LLDP",
                         "check core_switch_patterns in the config - without "
                         "it the sheets cannot tell an uplink from an access "
-                        "port")]
+                        "port, and the planner will move the uplink. Fix the "
+                        "config and re-run from the snapshot: no switch needs "
+                        "to be read again")]
     if up == 0:
         return [Finding(a.name, BLOCK, "uplinks",
                         f"none of the {total} uplink port(s) are up",

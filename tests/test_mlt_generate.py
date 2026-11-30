@@ -30,6 +30,16 @@ def _member(port: str, new_port: str, **kw) -> dict:
     return row
 
 
+def _peer_member(port: str, new_port: str, **kw) -> dict:
+    """The other leg of an SMLT: the OTHER old switch of the old pair.
+
+    One old port is one cable, so the two legs can never be the same (old
+    switch, old port) - `cabling_sheet._drop_duplicate_links` now says so.
+    """
+    return _member(port, new_port, **{"Old switch": "gx-02",
+                                      "NEW switch": "leaf-02", **kw})
+
+
 def test_an_old_mlt_becomes_one_block_with_its_members(tmp_path):
     result = G.plan(_sheet(tmp_path, [
         _member("1/1", "1/11"), _member("1/2", "1/12")]))
@@ -184,10 +194,10 @@ def test_three_neighbors_cannot_be_a_pair_and_is_a_fault(tmp_path):
 def test_an_smlt_on_only_one_peer_is_called_out(tmp_path):
     """The failure mode this exists for: an SMLT configured on one peer only
     is a single point of failure that looks redundant."""
-    rows = []
-    for leaf in ("leaf-01", "leaf-02"):        # MLT 35 correctly on both peers
-        rows += [_member("1/1", "1/11", **{"NEW switch": leaf}),
-                 _member("1/2", "1/12", **{"NEW switch": leaf})]
+    rows = [                                    # MLT 35 correctly on both peers
+        _member("1/1", "1/11"), _member("1/2", "1/12"),
+        _peer_member("1/1", "1/11"), _peer_member("1/2", "1/12"),
+    ]
     rows += [                                   # MLT 36 only on leaf-01
         {"Old switch": "gx-01", "Old port": "1/3", "NEW switch": "leaf-01",
          "NEW port": "1/13", "MLT ID": "36", "Type": "mlt"},
@@ -263,8 +273,7 @@ def test_no_smlt_emits_a_plain_mlt(tmp_path):
 def test_blocks_are_grouped_per_new_switch(tmp_path):
     result = G.plan(_sheet(tmp_path, [
         _member("1/1", "1/11"), _member("1/2", "1/12"),
-        _member("1/1", "1/11", **{"NEW switch": "leaf-02"}),
-        _member("1/2", "1/12", **{"NEW switch": "leaf-02"}),
+        _peer_member("1/1", "1/11"), _peer_member("1/2", "1/12"),
     ]))
     text = G.render(result)
     assert "===== leaf-01 =====" in text

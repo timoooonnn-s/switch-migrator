@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fnmatch
 import logging
 import re
 from collections.abc import Iterator
@@ -35,6 +34,7 @@ from switch_migrator.usage import (
     classify_audit,
     parse_release_and_model,
     parse_uptime_days,
+    reclassify,
 )
 
 # fallback cap on learned MACs kept per port; the configured value
@@ -45,10 +45,6 @@ log = logging.getLogger(__name__)
 
 # a per-port VOSS table row: the port, then at least one value
 MIN_PORT_ROW_FIELDS = 2
-
-
-def _is_core_neighbor(sysname: str, patterns: list[str]) -> bool:
-    return any(fnmatch.fnmatch(sysname.lower(), p.lower()) for p in patterns)
 
 
 @dataclass(frozen=True)
@@ -280,11 +276,13 @@ def _read_voss_vlans(audit: SwitchAudit, runner: CommandSource) -> None:
         audit.vlans = voss_parsers.parse_vlan_isid(out)
     out = _run(audit, runner, "show vlan basic", required=False)
     names = voss_parsers.parse_vlan_basic(out) if out else {}
+    types = voss_parsers.parse_vlan_types(out) if out else {}
     for vlan in audit.vlans:
         # the VLAN's own name; if 'show vlan basic' didn't cover it, fall back
         # to the I-SID name so the name column is never needlessly blank
         vlan.name = (full_vlan_name(vlan.name, names.get(vlan.vlan_id, ""))
                      or vlan.isid_name)
+        vlan.vlan_type = types.get(vlan.vlan_id, vlan.vlan_type)
     # configured port membership per VLAN (for the inventory report); optional
     # and quiet - not every release has it and it is never load-bearing
     out = _run(audit, runner, "show vlan members", required=False, absent_ok=True)
@@ -876,10 +874,6 @@ def _enrich(audit: SwitchAudit, runner: CommandSource, cfg: Config,
             port.lldp_neighbor = n.sysname
             port.lldp_neighbor_ip = n.ip
             port.lldp_sys_descr = n.sys_descr
-        # uplink detection keys on the advertised name (a hostname); adapter
-        # models / empty names simply never match the core patterns
-        port.is_uplink = bool(port.lldp_neighbor) and _is_core_neighbor(
-            port.lldp_neighbor, cfg.core_switch_patterns)
         port_oper[port.port] = bool(port.oper_up)
 
     for mlt in audit.mlts:
@@ -888,12 +882,16 @@ def _enrich(audit: SwitchAudit, runner: CommandSource, cfg: Config,
         mlt.members_up = (
             sum(1 for m in mlt.members if port_oper.get(m, False))
             if have_port_state else None)
-        mlt.is_uplink = any(
-            p.is_uplink for p in audit.ports if p.port in mlt.members)
+    # `is_uplink` and `infra_reason` are functions of config.yaml, not of the
+    # device, so they are derived by usage.py - the same code that re-derives
+    # them after `snapshot.load`. A wrong `core_switch_patterns` is then fixed
+    # by editing the config and re-running, not by SSHing every switch again.
+    reclassify([audit], cfg)
 
     _enrich_migration_fields(audit, runner, pull_macs=pull_macs,
                              mac_cap=cfg.mac_cap)
     _warn_ist_and_mlts(audit)
+
 
 
 def _read_lldp(audit: SwitchAudit, runner: CommandSource) -> dict[str, LldpNeighbor]:

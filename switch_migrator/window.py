@@ -197,12 +197,19 @@ def _configs(out: Path, state: WindowState) -> None:
             PLAN, "generated config per new switch", out / "config" / "new",
             max(_when(p) for p in new),
             f"{len(new)}: {', '.join(p.stem for p in new)}"))
-    old = sorted(p for p in (out / "config").glob("*.cfg"))
+    old = sorted((out / "config" / "old-1to1").glob("*.cfg"))
     if old:
         state.artefacts.append(Artefact(
-            PLAN, "config extract per old switch", out / "config",
-            max(_when(p) for p in old),
+            PLAN, "1:1 config extract per old switch (OLD port numbers)",
+            out / "config" / "old-1to1", max(_when(p) for p in old),
             f"{len(old)}: {', '.join(p.stem for p in old)}"))
+    blocks = out / "config" / "mlt-blocks.cfg"
+    if blocks.is_file():
+        # `--generate-mlt` writes it, and it used to be counted as a 'config
+        # extract per old switch' by a glob over config/*.cfg
+        state.artefacts.append(Artefact(
+            PLAN, "MLT blocks generated from the cabling sheet", blocks,
+            _when(blocks), ""))
 
 
 def _mac_checks(out: Path, state: WindowState) -> None:

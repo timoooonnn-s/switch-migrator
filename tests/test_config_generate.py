@@ -143,11 +143,11 @@ def test_cli_extract_config_ers_end_to_end(tmp_path):
         "-s", "ers-access-01:ers", "-o", str(out), "--no-excel", "--extract-config",
     ])
     assert rc in (0, 1)   # 0/1 = ran; the shared ERS fixture has a down MLT (not a crash)
-    cfg = (out / "config" / "ers-access-01.cfg").read_text()
+    cfg = (out / "config" / "old-1to1" / "ers-access-01.cfg").read_text()
     assert "GENERATED VOSS flex-UNI config from ERS" in cfg
     assert "untagged-traffic port 1/7-1/8" in cfg          # 695 servers -> UNI
     assert "1/49" not in cfg                               # uplink excluded
-    ws = (out / "config" / "ers-access-01.isid-decisions.txt").read_text()
+    ws = (out / "config" / "old-1to1" / "ers-access-01.isid-decisions.txt").read_text()
     assert "I-SID decision worksheet" in ws
     assert "isid_conventions:" in ws                       # paste-ready snippet
     assert "VLAN 695" in ws                                # needs a decision (no fabric)

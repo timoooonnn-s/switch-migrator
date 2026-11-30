@@ -7,6 +7,7 @@ column layout shifts between VOSS releases.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from typing import TypedDict
 
 from switch_migrator.models import IstState, MltState, PortIsidRow, PortState, VlanInfo
@@ -558,8 +559,8 @@ def parse_vlan_members(output: str) -> dict[int, list[str]]:
     return result
 
 
-def parse_vlan_basic(output: str) -> dict[int, str]:
-    """`show vlan basic` -> {vlan_id: name}. Used to fill in VLAN names.
+def _vlan_basic_rows(output: str) -> Iterator[tuple[int, str, str]]:
+    """The data rows of `show vlan basic` as (vlan_id, name, type).
 
     Lines: <vlan-id> <name> <type> <mstp-inst> ...
 
@@ -568,14 +569,31 @@ def parse_vlan_basic(output: str) -> dict[int, str]:
     ('39 out of 39 ...' would otherwise become VLAN 39 named 'out'), so footers
     are excluded explicitly and the MSTP instance column must be numeric.
     """
-    result: dict[int, str] = {}
     for line in output.splitlines():
         if re.search(r"\bout of\b", line, re.IGNORECASE):
             continue
         m = re.match(r"^\s*(\d{1,4})\s+(\S+)\s+(\S+)\s+(\d+)\b", line)
         if m and is_vlan_id(int(m.group(1))):
-            result[int(m.group(1))] = m.group(2)
-    return result
+            yield int(m.group(1)), m.group(2), m.group(3)
+
+
+def parse_vlan_basic(output: str) -> dict[int, str]:
+    """`show vlan basic` -> {vlan_id: name}. Used to fill in VLAN names."""
+    return {vid: name for vid, name, _ in _vlan_basic_rows(output)}
+
+
+def parse_vlan_types(output: str) -> dict[int, str]:
+    """`show vlan basic` -> {vlan_id: type}, as the switch spells it
+    ('byPort', 'spbm-bvlan', ...).
+
+    The TYPE column was parsed and discarded for a long time, which is how the
+    production vIST came to be planned as a server LAG: an MLT carrying nothing
+    but the SPB B-VLANs is infrastructure, and the only place the switch says
+    those VLANs ARE B-VLANs is this column. Kept as printed - a release may
+    extend the vocabulary, and a type nobody recognises must not read as
+    'ordinary'.
+    """
+    return {vid: vlan_type for vid, _, vlan_type in _vlan_basic_rows(output)}
 
 
 def parse_isid_local(output: str) -> dict[int, LocalIsid]:

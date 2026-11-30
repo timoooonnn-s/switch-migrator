@@ -213,6 +213,16 @@ class MltState:
     # where an ERS aggregation came from when `show mlt` did not list it: an
     # LACP key with no MLT bound, or a single-port SMLT (SLT) - see ers_config
     origin: str = ""
+    # why this aggregation belongs to the infrastructure and must never be
+    # planned onto a new access port, in words fit for a report. '' = it is an
+    # ordinary attachment. `is_ist` only catches an MLT the switch NAMES or
+    # states as an IST; the real production vIST (`MLT001.svi.108.116`,
+    # admin/current `norm`) does neither, so it was planned as a server LAG.
+    infra_reason: str = ""
+
+    @property
+    def is_infrastructure(self) -> bool:
+        return self.is_ist or bool(self.infra_reason)
 
     @property
     def members_total(self) -> int:
@@ -241,6 +251,16 @@ class VlanInfo:
     isid: int | None = None       # local VLAN<->I-SID binding (VOSS only)
     isid_name: str = ""           # the I-SID's name (from 'show vlan i-sid')
     members: list[str] = field(default_factory=list)  # configured port members
+    # the TYPE column of 'show vlan basic', as the switch spells it ('byPort',
+    # 'spbm-bvlan', ...). '' when that command was not read. An MLT carrying
+    # nothing but spbm-bvlan VLANs is infrastructure, not a server LAG, and
+    # this column is the only place the switch says so.
+    vlan_type: str = ""
+
+    @property
+    def is_bvlan(self) -> bool:
+        """An SPB backbone VLAN: it belongs to the fabric, never to a UNI."""
+        return "bvlan" in self.vlan_type.lower()
 
 
 class PortIsidRow(TypedDict):

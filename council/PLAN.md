@@ -89,8 +89,9 @@ export is either placed or listed as unplaced.
 
 `config/new/<switch>.cfg` from every `--plan`. Still open: the baseline check
 against a ZTP'd switch (C1), golden-file tests from a finished switch (C2) -
-which also settles the three [UNVERIFIED] line kinds - and the platform-VLAN
-form (R9).
+which also settles the one remaining [UNVERIFIED] line kind,
+`untagged-traffic mlt <id>` (the other two were settled in the lab; see D3) -
+and the platform-VLAN form (R9).
 
 ### Phase 3 — config per new switch (needs R9–R12, C1, C2) — original list
 

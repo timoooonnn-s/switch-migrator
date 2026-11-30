@@ -167,7 +167,8 @@ def _header(device_name: str, meta: dict[str, str], kept: list[str],
         "#",
         "# Port numbers are the OLD switch's: right for a 1:1 replacement on the",
         "# same model. For a move or a consolidation use --plan, which writes",
-        "# config/new/<switch>.cfg on the new port numbers.",
+        "# config/new/<switch>.cfg on the new port numbers. This file is in",
+        "# config/old-1to1/ for that reason - the folder name is the warning.",
     ]
     if ztp_owned:
         out.append("#")

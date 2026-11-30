@@ -158,7 +158,8 @@ def generate_voss_from_ers(ers: ErsModel, cfg: Config,
     src = f"Source switch : {device_name}" if device_name else "Source: ERS switch"
     numbering = (f"Stack unit 1's ports 1-{access_ports} keep their number as 1/N; "
                  f"other units and higher ports are\n#   flagged. For a move or "
-                 f"a consolidation use --plan (config/new/<switch>.cfg).")
+                 f"a consolidation use --plan (config/new/<switch>.cfg). "
+                 f"This file is in config/old-1to1/ for that reason.")
     if not layout_known:
         numbering += ("\n# Access ports ASSUMED 1-48: set plan.ports / plan.uplinks "
                       "in config.yaml for the real model.")
