@@ -35,6 +35,7 @@ from switch_migrator import (
     mac_check,
     mlt_generate,
     paths,
+    usage,
     verify,
 )
 from switch_migrator import handover as handover_mod
@@ -70,6 +71,7 @@ from switch_migrator.workflow.collect import (
     CollectContext,
     CollectOptions,
     collect,
+    collect_one_switch,
     make_runner,
     preview_commands,
     render_dry_run,
@@ -656,7 +658,40 @@ def action_inventory(s: Session, console: Console) -> None:
     _write_outputs(s, console, _UseCase("inventory-report"))
 
 
-def action_sheets(s: Session, console: Console) -> None:
+def _ask_in_service(s: Session, console: Console, creds_fn: CredsFn) -> dict[str, set[str]]:
+    """Read the new switches, for the case where they are already running.
+
+    Devices are sometimes moved onto a new switch that is already in service
+    with things plugged into it (R23); the plan then has to keep off the ports
+    in use. Asked rather than assumed, and a switch that cannot be read is
+    named and left out - a plan must work with no connection to them at all.
+    """
+    names = new_switch_names(s.new_switch)
+    if not names or not _yes(
+            console, f"Are {', '.join(names)} already in service? (read them, so "
+                     f"the plan keeps off the ports in use)", default=False):
+        return {}
+    targets = _targets_named(s, names)
+    creds, _ = creds_fn(s, console)
+    if creds is None:
+        return {}
+    in_use: dict[str, set[str]] = {}
+    with make_progress(console, len(targets)) as prog:
+        context = CollectContext(s.cfg, s.collect_options(), prog, None)
+        for target in targets:
+            audit = collect_one_switch(target, creds, context)
+            if not audit.reachable:
+                console.print(f"[yellow]{target.name} could not be read "
+                              f"({'; '.join(audit.errors) or 'no reason given'})[/yellow]"
+                              f" - planning without it")
+                continue
+            in_use[target.name] = usage.ports_in_use(audit)
+    for name, ports in sorted(in_use.items()):
+        console.print(f"  {name}: {len(ports)} port(s) already in use")
+    return in_use
+
+
+def action_sheets(s: Session, console: Console, creds_fn: CredsFn) -> None:
     if not s.collected_macs:
         console.print("[yellow]No MAC data in this session - the sheets will "
                       "have empty MAC columns. Re-collect (option 2) and answer "
@@ -666,6 +701,8 @@ def action_sheets(s: Session, console: Console) -> None:
     s.new_switch = _ask(console, "NEW switch(es), comma-separated (A,B = one vIST "
                                  "pair, A,B,C,D = two)", default=s.new_switch)
     plan = _ask_plan(s, console) if s.new_switch else None
+    if plan is not None and (in_use := _ask_in_service(s, console, creds_fn)):
+        plan = _replace(plan, in_use=in_use)
     _write_outputs(s, console, _UseCase("migration-sheets",
                                         no_fabric=not s.collected_fabric,
                                         migration_sheets=True, plan=plan))
@@ -1534,7 +1571,7 @@ def _menu_actions(s: Session, console: Console,
         "2": lambda: action_collect(s, console, creds_fn),
         "3": lambda: action_audit(s, console),
         "4": lambda: action_inventory(s, console),
-        "5": lambda: action_sheets(s, console),
+        "5": lambda: action_sheets(s, console, creds_fn),
         "6": lambda: action_config(s, console),
         "7": lambda: action_everything(s, console),
         "8": lambda: action_snapshot(s, console),

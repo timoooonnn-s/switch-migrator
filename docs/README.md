@@ -2,7 +2,7 @@
 
 | File | For whom | What |
 |---|---|---|
-| [MIGRATION-NIGHT.md](MIGRATION-NIGHT.md) | whoever runs a window | One migration in order, with the command and the menu key for each step, and what to do when a step says no |
+| [MIGRATION-NIGHT.md](MIGRATION-NIGHT.md) | whoever runs a window | One migration in order, in two phases - what is prep and what is window work - with the command and the menu key for each step, and what to do when a step says no |
 | [../README.md](../README.md) | everyone | Install, configuration, and every feature in detail |
 | [ANONYMIZING.md](ANONYMIZING.md) | whoever sends output out of the building | `anonymize`: what it replaces, what it keeps, how to read its review list, and what it cannot do |
 | [CAPTURE-REQUESTS.md](CAPTURE-REQUESTS.md) | whoever can reach a lab or production | The device output the tool still needs, what each piece unblocks, and the results of the lab rounds so far |

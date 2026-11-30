@@ -14,7 +14,14 @@ from switch_migrator.compare import compare_switch, resolve_binding_isids
 from switch_migrator.config import Config
 from switch_migrator.location import LocationRules
 from switch_migrator.models import FabricState, SwitchAudit, VlanComparison
-from switch_migrator.plan import Layout, MigrationPlan, Pins, PortKey, make_plan
+from switch_migrator.plan import (
+    Layout,
+    MigrationPlan,
+    Pins,
+    Placement,
+    PortKey,
+    make_plan,
+)
 from switch_migrator.report.migration import (
     assign_port_uids,
     build_cabling,
@@ -40,6 +47,9 @@ class PlanSetup:
     pins: Pins = field(default_factory=dict)
     # the Port IDs of the sheet the pins came from: kept, so they stay stable
     uids: dict[PortKey, str] = field(default_factory=dict)
+    # {new switch: ports that already have a device on them}, when the new
+    # switches were read. Empty means "not known", never "empty switch" (R23).
+    in_use: dict[str, set[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -163,8 +173,10 @@ def build_report(audits: list[SwitchAudit], fabric: FabricState, cfg: Config,
     if opts.migration_sheets:
         assign_port_uids(audits, keep=opts.plan.uids if opts.plan else None)
         if opts.plan is not None:
-            report.plan = make_plan(audits, opts.new_switches, opts.plan.layout,
-                                    mlt_name=cfg.plan.mlt_name, pins=opts.plan.pins)
+            report.plan = make_plan(
+                audits, opts.new_switches, opts.plan.layout,
+                Placement(mlt_name=cfg.plan.mlt_name, pins=opts.plan.pins,
+                          in_use=opts.plan.in_use))
             if console is not None:
                 print_plan(report.plan, console)
         sheets: list[Table] = []

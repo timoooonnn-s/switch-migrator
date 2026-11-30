@@ -137,7 +137,7 @@ def test_collect_once_then_multiple_outputs(env):
 
     # two different outputs from the SAME collected data - no re-collection
     M.action_inventory(s, ScriptedConsole([]))
-    M.action_sheets(s, ScriptedConsole(["new-01"]))
+    M.action_sheets(s, ScriptedConsole(["new-01"]), _offline_creds)
     assert s.collected_at == collected_at
 
     out = s.output_dir
@@ -257,7 +257,7 @@ def test_reports_from_a_loaded_snapshot_need_no_devices(env):
     fresh.offline_dir = None                    # no replay dir, no SSH, nothing
     M.action_snapshot(fresh, ScriptedConsole([str(snap)]))
     fresh.new_switch = "new-01"
-    M.action_sheets(fresh, ScriptedConsole([]))
+    M.action_sheets(fresh, ScriptedConsole([]), _offline_creds)
     assert list((tmp / "out").glob("migration-sheets-*.xlsx"))
 
 

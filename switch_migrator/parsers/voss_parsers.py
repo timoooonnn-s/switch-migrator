@@ -2,6 +2,14 @@
 formats). All parsers are deliberately tolerant: they anchor on stable tokens
 (port IDs, integer IDs, up/down keywords) instead of column positions, because
 column layout shifts between VOSS releases.
+
+This file is being emptied into fabric-weft, one record type at a time (D27).
+What has already moved is read by the collectors through that library and is
+gone from here: `show dvr interfaces`, `show interfaces gigabitEthernet
+auto-sense`, `show virtual-ist`, `show vlan basic` and - since February item F6
+made the library able to refuse a channel count it cannot know - `show mlt`,
+whose four tables the library merges into one record (its decisions 0020 and
+0022). The ERS/BOSS parsers next door never move: nothing else reads that gear.
 """
 
 from __future__ import annotations
@@ -9,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import TypedDict
 
-from switch_migrator.models import MltState, PortIsidRow, PortState, VlanInfo
+from switch_migrator.models import PortIsidRow, PortState, VlanInfo
 from switch_migrator.parsers.common import (
     MAC_RE,
     PORT_RE,
@@ -18,7 +26,6 @@ from switch_migrator.parsers.common import (
     expand_port_list,
     is_port_list,
     is_vlan_id,
-    name_says_ist,
     normalize_mac,
     parse_updown,
     spilled_cells,
@@ -66,7 +73,6 @@ def _phrase_columns(header: str, *phrases: str) -> list[tuple[int, int | None]] 
 # fields a data row of each table has at least, and the columns read by index
 MEDIA_COLUMN = 2            # Port Interface: PORT NUM | INDEX | DESCRIPTION
 ADMIN_AND_OPER = 2          # the two up/down tokens of a port row
-MIN_MLT_FIELDS = 3
 MIN_PORT_STATE_FIELDS = 3
 STATE_REASON_COLUMN = 3
 MIN_PORT_ISID_FIELDS = 5
@@ -95,7 +101,6 @@ _UPDOWN_TOKEN = re.compile(r"^(up|down|testing)$", re.IGNORECASE)
 
 
 _MAC_TOKEN = re.compile(r"^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}$")
-
 
 
 class LocalIsid(TypedDict):
@@ -165,189 +170,6 @@ def parse_ports(output: str) -> list[PortState]:
             oper_up=parse_updown(updown[-1]),
         ))
     return ports
-
-
-def parse_mlt(output: str) -> list[MltState]:
-    """`show mlt`
-
-    The plain command prints FOUR tables (Mlt Info, LACP, local/remote port
-    members, ENCAP) plus 'All N out of M ...' footers, and the trailing VLAN
-    IDS column wraps onto continuation lines for long VLAN lists. Only the
-    first table carries what we need, so rows are accepted only when they
-    show a TYPE (access/trunk) or ADMIN/CURRENT state (norm/smlt) token -
-    which the other tables, footers and wrapped continuation lines never do -
-    and each MLT id is kept once (first occurrence wins, Mlt Info comes
-    first). Member ports are the first port-list token containing '/'.
-
-    The third table ("WHICH PORTS PROGRAMMED IN DATA PATH") is parsed too and
-    used to set `in_datapath` on each MLT: LOCAL / REMOTE => the MLT has ports
-    forwarding, NONE => it does not. This is the only member-liveness signal we
-    have on boxes that reject every `show interfaces gigabitEthernet` variant.
-    """
-    datapath = _parse_mlt_datapath(output)
-    mlts: list[MltState] = []
-    seen: set[int] = set()
-    current: MltState | None = None   # last Mlt Info row, for VLAN continuations
-    for line in output.splitlines():
-        tokens = line.split()
-        # a line of bare VLAN ids continues the previous row's VLAN IDS column
-        if (current is not None and tokens
-                and all(t.isdigit() and is_vlan_id(int(t)) for t in tokens)):
-            current.vlans.extend(int(t) for t in tokens
-                                 if int(t) not in current.vlans)
-            continue
-        current = None
-        if len(tokens) < MIN_MLT_FIELDS or not tokens[0].isdigit():
-            continue
-        mlt_id = int(tokens[0])
-        rest = tokens[1:]
-        # optional IFINDEX column directly after the id
-        if rest and rest[0].isdigit():
-            rest = rest[1:]
-        if not rest:
-            continue
-        name = rest[0]
-        members: list[str] = []
-        members_at = None
-        for i, t in enumerate(rest[1:], start=1):
-            if "/" in t and is_port_list(t):
-                members = expand_port_list(t)
-                members_at = i
-                break
-        mlt_type = next((t for t in rest if t.lower() in ("access", "trunk")), "")
-        states = [t for t in rest if t.lower() in ("norm", "smlt", "ist")]
-        if (not mlt_type and not states) or mlt_id in seen:
-            continue
-        seen.add(mlt_id)
-        # everything after the PORT MEMBERS column is the VLAN IDS list
-        vlans = [int(t) for t in _vlan_ids_tail(rest, members_at)
-                 if t.isdigit() and is_vlan_id(int(t))]
-        mlt = MltState(
-            mlt_id=mlt_id,
-            name=name,
-            mlt_type=mlt_type,
-            admin=states[0] if states else "",
-            current=states[1] if len(states) > 1 else "",
-            members=members,
-            vlans=vlans,
-            in_datapath=datapath.get(mlt_id),
-            is_ist=name_says_ist(name) or "ist" in [s.lower() for s in states],
-        )
-        mlts.append(mlt)
-        current = mlt
-    return mlts
-
-
-def _vlan_ids_tail(rest: list[str], members_at: int | None) -> list[str]:
-    """The tokens of the VLAN IDS column of one Mlt Info row.
-
-    Normally everything after the PORT MEMBERS column. An MLT whose members
-    are all gone - or an LACP MLT whose ports are configured but not yet up -
-    prints an EMPTY members column, and keying off it dropped the VLAN IDS
-    too: the MLT reached the sheet carrying no VLANs, and `--generate-mlt`
-    would have recreated it empty. With no members column the list is still
-    the trailing run of VLAN-sized numbers; ORIGIN ('CONFIG') sits in front of
-    it and is a word, which is what ends the run.
-    """
-    if members_at is not None:
-        return rest[members_at + 1:]
-    tail: list[str] = []
-    for token in reversed(rest):
-        if not (token.isdigit() and is_vlan_id(int(token))):
-            break
-        tail.insert(0, token)
-    return tail
-
-
-def _is_header_line(line: str) -> bool:
-    """A column-title line: text, no leading id, not a rule or a footer."""
-    stripped = line.strip()
-    if not stripped or set(stripped) <= set("-=+ "):
-        return False
-    if "out of" in stripped.lower():
-        return False
-    return not stripped.split()[0].isdigit()
-
-
-def parse_mlt_lacp(output: str) -> dict[int, bool]:
-    """Parse the LACP table of `show mlt` -> {mlt_id: lacp_admin_enabled}.
-
-    Second table of the plain `show mlt` output, whose header spans two lines:
-                     DESIGNATED   LACP      LACP
-        MLTID IFINDEX  PORTS      ADMIN     OPER
-        197   6340     1/43       enable    up
-
-    The table is identified by looking BACKWARDS from the 'MLTID' line over the
-    title lines directly above it - never by remembering that the word 'LACP'
-    appeared somewhere earlier. That distinction matters: an MLT *named*
-    something with LACP in it appears as a data row in the Mlt Info and
-    data-path tables, and a forward-looking latch would then mistake the next
-    table (ENCAP DOT1Q, whose column is also enable/disable) for this one and
-    silently record the DOT1Q state as the LACP state.
-    """
-    lines = output.splitlines()
-    result: dict[int, bool] = {}
-    in_section = False
-    for i, line in enumerate(lines):
-        upper = line.upper()
-        if "MLTID" in upper and _is_header_line(line):
-            header = upper
-            for j in range(i - 1, max(i - 4, -1), -1):
-                if not _is_header_line(lines[j]):
-                    break
-                header = lines[j].upper() + " " + header
-            # both words are needed: the Mlt Info header also carries ADMIN,
-            # the data-path header neither
-            in_section = "LACP" in header and "ADMIN" in header
-            continue
-        if not in_section:
-            continue
-        if "OUT OF" in upper and "TOTAL" in upper:
-            in_section = False
-            continue
-        tokens = line.split()
-        if not tokens or not tokens[0].isdigit():
-            continue
-        admin = next((t.lower() for t in tokens
-                      if t.lower() in ("enable", "disable",
-                                       "enabled", "disabled")), None)
-        if admin is not None:
-            result[int(tokens[0])] = admin.startswith("enable")
-    return result
-
-
-def _parse_mlt_datapath(output: str) -> dict[int, bool]:
-    """Parse the "WHICH PORTS PROGRAMMED IN DATA PATH" table of `show mlt`.
-
-    Returns {mlt_id: is_programmed}. The last field of every data row is the
-    data-path state (LOCAL / REMOTE / 'LOCAL & REMOTE' / NONE); LOCAL or REMOTE
-    means the MLT is forwarding on at least one local/remote member, NONE means
-    it is not. Only rows inside this one table are read - the section is entered
-    on the 'IN DATA PATH' header and left on the next 'out of ... Total' footer
-    or the next table banner - so the LACP (up/down) and ENCAP (enable/disable)
-    tables can never be misread as data-path state.
-    """
-    result: dict[int, bool] = {}
-    in_section = False
-    for line in output.splitlines():
-        upper = line.upper()
-        if "IN DATA PATH" in upper:
-            in_section = True
-            continue
-        if not in_section:
-            continue
-        if "OUT OF" in upper and "TOTAL" in upper:
-            in_section = False
-            continue
-        tokens = line.split()
-        if not tokens or not tokens[0].isdigit():
-            continue
-        last = tokens[-1].upper()
-        if last in ("LOCAL", "REMOTE"):        # 'LOCAL & REMOTE' ends in REMOTE
-            result[int(tokens[0])] = True
-        elif last == "NONE":
-            result[int(tokens[0])] = False
-    return result
 
 
 def parse_port_state(output: str) -> list[PortState]:

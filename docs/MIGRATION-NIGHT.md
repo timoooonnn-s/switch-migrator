@@ -1,9 +1,17 @@
 # One migration, start to finish
 
-The order a DC migration window runs in, with the command (and the menu key)
-for each step and what to do when a step says no. Every step only reads from
-the switches; the one thing that changes a switch is the paste in step 5, done
-by a person.
+The order a DC migration runs in, with the command (and the menu key) for each
+step and what to do when a step says no. Every step only reads from the
+switches; the one thing that changes a switch is the paste in step 3, done by a
+person.
+
+**Two phases, and the line between them is the point.** Everything that can be
+ready before the window is **prep**: the plan, the sheet, the new switch's
+whole configuration, and the check that the configuration fits. The window
+itself is cables and `shut` / `no shut` - and, when something does not come up,
+troubleshooting and perhaps a parameter changed by hand. A window spent pasting
+configuration is a window spent on work that could have been done on a Tuesday
+afternoon.
 
 Lost the thread - who ran what, how far the re-patching got? `switch-migrator
 status` (menu `w`) reads the output folder and says which of the steps below it
@@ -17,7 +25,12 @@ can be left out.
 
 ---
 
-## 1. Days before: collect, plan, baseline
+# Prep — days before the window
+
+Nothing here needs the window. Steps 1-4 can run on any afternoon, and the
+more of them that are finished, the shorter the window is.
+
+## 1. Collect, plan, baseline
 
 ```bash
 switch-migrator -i old.yaml --plan --new-switch leaf-a,leaf-b \
@@ -44,6 +57,14 @@ they wrote, row for row by Port ID.
 * **The header of each `.cfg`**: PROBLEMS, DECISIONS NEEDED (I-SIDs, recorded
   under `isid_conventions.explicit`, then plan again) and `[UNVERIFIED]` lines.
 
+**A new switch that is already in service** - devices on it already, rather
+than fresh from ZTP - gets `--read-new-switch`. It reads the switches named by
+`--new-switch` and keeps the plan off the ports that already have something on
+them, so the sheet never sends an installer to a port with a cable in it. It is
+read-only and optional: without it, and for any switch that cannot be reached,
+the plan runs exactly as it does today and the Plan notes say which switch it
+could not read.
+
 Changed a NEW switch/port in the sheet? Plan again around it, from the
 snapshot, with no device contacted:
 
@@ -67,7 +88,37 @@ against its switch. **ERROR** means don't paste:
 * LACP is off globally while the file has LACP MLTs. A generated file sets
   `lacp enable` itself, so this one only fires on a hand-written file.
 
-## 3. Window opens: what changed, what is already broken?
+## 3. Paste the new switch's configuration — and check it
+
+**This is prep, not window work.** The new switch is configured, checked and
+left ready days before; nothing below needs the old switches to be touched, and
+a device plugged into a new port that is already configured simply comes up.
+
+Paste `config/new/<switch>.cfg` on each new switch (`enable`, `configure
+terminal`, paste, `end`). The file contains no line that asks a y/n question.
+
+```bash
+switch-migrator --check-config         # menu: k, then a
+```
+
+**MISSING** is a line the switch refused, or that was never pasted. Paste it
+by hand and check again. **EXTRA** is something on the switch the file didn't
+ask for: a leftover or a default. Take a look; it isn't an error.
+
+## 4. Print the Cabling tab
+
+Print the **Cabling** tab: A4 landscape, one page per old switch, ports in
+faceplate order, with the new switch and port, Done and Notes. It is the same
+tab the installer writes on, so what comes back from the floor is the file.
+
+# The window
+
+Cables, `shut` / `no shut`, and the checks that say whether what moved came
+back. If a link does not come up, this is where a parameter gets changed by
+hand - and a parameter changed here belongs in the plan afterwards, so the
+next window's prep carries it.
+
+## 5. Window opens: what changed, what is already broken?
 
 ```bash
 switch-migrator -i old.yaml --migration-sheets \
@@ -82,25 +133,6 @@ Menu: `2`, then `d` and `h`.
 * **Health**: **BLOCK** means stop. Typical causes: a degraded MLT (the first
   cable you pull is an outage), a split vIST, lost uplink redundancy, or VLANs
   with nowhere to land in the fabric.
-
-## 4. Print the Cabling tab
-
-Print the **Cabling** tab: A4 landscape, one page per old switch, ports in
-faceplate order, with the new switch and port, Done and Notes. It is the same
-tab the installer writes on, so what comes back from the floor is the file.
-
-## 5. Paste, then check the paste
-
-Paste `config/new/<switch>.cfg` on each new switch (`enable`, `configure
-terminal`, paste, `end`). The file contains no line that asks a y/n question.
-
-```bash
-switch-migrator --check-config         # menu: k, then a
-```
-
-**MISSING** is a line the switch refused, or that was never pasted. Paste it
-by hand and check again. **EXTRA** is something on the switch the file didn't
-ask for: a leftover or a default. Take a look; it isn't an error.
 
 ## 6. Re-patch, tick Done, verify
 

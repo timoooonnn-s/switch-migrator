@@ -1034,8 +1034,10 @@ So: engine first, parsers second.
 2. **The two missing parsers** (fabric-weft decision 0019): `show dvr
    interfaces` and `show interfaces gigabitEthernet auto-sense`. Nothing in
    `voss_parsers.py` now reads a table the library cannot.
-3. **Consumers, one record at a time.** Four done; the log, the order and what
-   is blocked are in `scratchpad/PARSER-MIGRATION.md`.
+3. **Consumers, one record at a time.** The log, the order and what each step
+   turned up are in [PARSER-MIGRATION.md](PARSER-MIGRATION.md) - in the
+   repository since 2026-11-30, because a scratch directory is cleared and the
+   order is what makes the next step safe.
 
 **The rule that makes this safe, and it is not optional:** before a consumer is
 switched, the local parser and the library's are run over **every capture in
@@ -1207,3 +1209,156 @@ The two suites are two runs, because this package's pyproject points pytest at
 reaches a PyPI mirror, so the first pip step is fine as it stands; vendoring the
 19 pinned wheels would be 11 MB for a 0.84 MB file. The bundle carries
 everything we wrote and nothing we did not.
+
+
+**`show mlt` as well, once February item F6 landed (2026-11-30).** It was the
+one record listed as blocked, and the block was real: the library guessed the
+channel count of a breakout range unconditionally, so moving the MLT reader
+would have put invented members on the one path that decides whether a
+re-patched link came back. F6 fixed that (fabric-weft 0020), and the move then
+found two more defects - one in the library (0022: 9.4 prints the `show mlt`
+data-path table with a blank line inside its header, so the whole table went
+missing, and with it the only member-liveness signal there is on a box that
+answers no `show interfaces` variant) and one in this repository's anonymiser
+(it was learning a name made of two columns and rewriting a TYPE column with
+it). Seven of the eleven VOSS parsers have now moved; `voss_parsers.py` is 557
+lines, from 893.
+
+**The compare rule gained a fifth step, from a mistake of mine.** The first
+`_read_mlts` dropped `is_ist`, and the comparison did not catch it because I
+wrote the field list by hand. The rule now says: diff **every** field of the
+record the consumer builds, read off the dataclass. All 36 `show mlt` captures
+agree on every field of `MltState`.
+---
+
+## D30. One `Layout` for a window, because preflight catches the exception (2026-11-30)
+
+**Decision.** `allocate` keeps handing one `Layout` to every switch on
+`--new-switch`, and `PlanSettings` keeps one global `ports`/`uplinks`/`media`.
+Per-model layouts are not built.
+
+**Why.** R22 part 2, answered by the user: the new switches of a window are the
+same model, "mostly" - the chance of a mixed window exists and has not
+happened, and every window currently being planned is single-model. Per-model
+layouts change the `plan:` schema and two flags, for a case that is not on the
+calendar.
+
+**Why that is safe rather than merely cheap.** A mixed window cannot pass
+silently in the direction that matters. `--preflight` reads each new switch and
+reports every planned port the switch does not have as an ERROR naming the
+port - "does not exist on this switch - another model, or the wrong switch?" -
+and that runs in **prep**, before a single line is pasted (D31). So a second
+model with fewer ports is caught by name, on the right day, by a check that
+already exists for a different reason.
+
+The other direction - a second model with MORE ports - is not caught, because
+every planned port exists on it. The plan then under-uses that switch. That
+costs ports, not a window, and the Plan tab's per-switch fill shows it.
+
+**What would change this.** A window where the models differ, planned ahead
+rather than discovered. Then the `plan:` schema takes a layout per new switch
+(or per pair) and `--new-ports`/`--new-uplinks` become per-switch, and this
+decision gets a successor.
+
+---
+
+## D31. Configuring the new switch is prep, not window work (2026-11-30)
+
+**The correction, from the person who runs the windows:** *"I don't configure
+the new switch during the migration night. That's prep work. I want everything
+ready that can be ready. Migration night should only be shut / no shut and
+eventually troubleshooting if something doesn't work and maybe then changing
+some parameters, but the rest is prep work definitely."*
+
+**What was wrong.** Only the documentation, which is the part a person reads at
+03:00. `docs/MIGRATION-NIGHT.md` numbered the steps 1-7 in one list and put
+"Paste, then check the paste" at step 5 - *after* "Window opens" at step 3. The
+tool's own model was already right: `window.py` orders the steps
+`collect, plan, preflight, paste, window, verify, handover`, with the paste
+before the window.
+
+**Now.** The document has two phases with a heading each:
+
+| Prep — days before the window | The window |
+|---|---|
+| 1. Collect, plan, baseline | 5. Window opens: what changed, what is already broken? |
+| 2. New switches racked: does the config fit? (`--preflight`) | 6. Re-patch, tick Done, verify |
+| 3. Paste the new switch's configuration, and check it | 7. Hand over |
+| 4. Print the Cabling tab | |
+
+and the window's own description says what it is: cables, `shut` / `no shut`,
+and the checks that say whether what moved came back - plus, when a link does
+not come up, a parameter changed by hand.
+
+**The consequence for the tool, stated so it is not forgotten:** a parameter
+changed by hand in the window is a parameter the next window's prep should
+carry. Nothing records that today. The verification run's handover bundles what
+the run wrote, not what somebody typed into a switch at 02:30, and
+`--check-config` after the fact would report it as EXTRA - "something on the
+switch the file didn't ask for" - with no way to say "and it should be in the
+file next time". That is a gap worth a feature, not a doc fix.
+
+**And the other half of the same message, which is a feature:** *"sometimes we
+move stuff from old switches to new switches, but the new switches are already
+running and have shit plugged in already."* The planner assumes a new switch
+fresh from ZTP and fills it from port 1 up. `--preflight` already WARNS about
+it per port ("already up, neighbour X - something is plugged in"; "already
+carries I-SID(s) ..."), so the detection exists - but it arrives after the
+sheet is printed, and the fix is a human re-planning with `--pins`. Open; the
+shape of it is in OPEN-QUESTIONS R23.
+
+---
+
+## D32. A new switch may already be in service, and the plan keeps off its ports (2026-11-30)
+
+**The requirement, from the person who runs the windows:** *"sometimes we move
+stuff from old switches to new switches, but the new switches are already
+running and have shit plugged in already."* (R23)
+
+**What was wrong.** The planner's model was one new switch fresh from ZTP:
+every access port empty, dual-homed filled from port 1 up, single-homed from
+the last access port down. On a switch that is already running, the sheet sends
+an installer to a port with a cable already in it. `--preflight` already warned
+about exactly that, per port - *"already up, neighbour X - something is plugged
+in"*, *"already carries I-SID(s) ..."* - but it runs after the sheet is
+printed, and the only fix then is a human re-planning with `--pins`.
+
+**Decision.** `plan.Placement.in_use` is `{new switch: ports that already have
+a device on them}`. `_Switch` seeds those port numbers into its "not
+available" set, which is all it takes: every placement rule already asks that
+set, so a dual-homed run that needs the same free port number on both peers
+steps over an occupied port on either of them, and a single-homed link walking
+down from the top does the same. `SwitchFill.occupied` counts them, so the Plan
+tab's Free column is right.
+
+**It is optional, and that is the point.** The user: *"It should be able to read
+them. But the plan step needs to work without connection to the new switch."*
+So:
+
+* `--read-new-switch` reads the named new switches and fills `in_use`;
+* without it, `in_use` is empty and the behaviour is exactly what it was;
+* a switch that cannot be read is named on the console **and** in the plan's
+  own hints - *"check: leaf-b was not read, so a device already plugged into it
+  is not known here"* - because silence about a switch nobody read would
+  otherwise be indistinguishable from "that switch is empty";
+* reading is read-only, isolated per switch (`collect_one_switch`), and a
+  failure costs the plan nothing.
+
+**One rule for what counts as in use.** `usage.ports_in_use` - a connected
+port (`usage.is_connected`), a port already carrying an I-SID, or a port
+auto-sense is holding. Those are the signals `--preflight` already warns on, so
+the plan and the preflight cannot disagree about which ports are taken. It
+lives in `usage.py` next to `is_connected` for the same reason that one does:
+two copies of this rule is the one disagreement a migration night cannot
+survive.
+
+**What was NOT built, and why.** Listing the already-plugged devices as rows in
+the sheet - the user chose "plan around them" over "plan around them and list
+them". And refusing to plan until a human confirms which ports are free: that
+turns a routine case into a manual step every time.
+
+**A signature change came with it.** `allocate` and `make_plan` were at five
+arguments and this would have been the sixth, so `mlt_name`, `pins` and
+`in_use` are now one `Placement` object. No test passed any of them, so the
+churn was one helper in `tests/test_plan.py` and one call in
+`workflow/report.py`.

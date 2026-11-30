@@ -196,9 +196,52 @@ field the AixBOMS importer writes through. Part 2 is still open.*
    (plan.py:525) and `PlanSettings` holds one global `ports`/`uplinks`/`media`
    (config.py:155-157). Two different models in one window are planned with
    the first model's port count and media map.
-*Still needs:* are all the new switches of a window the **same model**? Part 2
-(one global `Layout` for every switch on `--new-switch`) is the half that is a
-real defect rather than a policy choice - there is no way to express "pair 2
-is a different model" at all. Per-model layouts change the `plan:` schema and
-the `--new-ports`/`--new-uplinks` flags, so it is not February work unless the
-answer is "no, they differ".
+**Part 2 answered (2026-11-30):** *"All new switches in one window are the same
+model mostly. I'd say the chance is there for it to be different switches once
+but for the next windows we are planning it's always the same model."*
+
+So one global `Layout` stays. Per-model layouts would change the `plan:` schema
+and the `--new-ports`/`--new-uplinks` flags to serve a case that has not
+happened yet and is not planned.
+
+What matters is that the rare case cannot pass silently, and it cannot:
+`--preflight` reads each new switch and reports every planned port the switch
+does not have as **ERROR** - *"does not exist on this switch - another model, or
+the wrong switch?"* - before anything is pasted
+(`preflight.py:_port_findings`). A **smaller** second model is therefore caught
+in prep, by name and by port. A **larger** one is not caught, because every
+planned port does exist; it is simply under-used, which costs ports rather than
+a window. Written up as **D30**.
+
+### R23. A new switch that is already in service — **answered 2026-11-30**
+
+*"Sometimes, (at least the option for that is here and I already did it like
+that once) we move stuff from old switches to new switches, but the new
+switches are already running and have shit plugged in already."*
+
+The planner's model was a new switch fresh from ZTP: every access port empty,
+dual-homed filled from port 1 up, single-homed from the last access port down.
+On a switch that is already running, that sends an installer to a port with a
+cable already in it.
+
+**Answered, both halves, by the user:**
+
+1. *What should the plan do about an occupied port?* **Plan around it.** Not
+   "list it in the sheet as well" and not "refuse until told".
+2. *Where does the plan learn it from?* *"It should be able to read them. But
+   the plan step needs to work without connection to the new switch."*
+
+**Built as D32.** `Placement.in_use` is `{new switch: ports already in use}`
+and the allocator seeds it into the per-switch "not available" set, so every
+placement rule skips those ports already. `--read-new-switch` fills it by
+reading the named switches; without the flag, and for any switch that cannot
+be read, the plan runs exactly as before and says which switch it could not
+read. `usage.ports_in_use` is the one rule, shared with what `--preflight`
+already warns about per port.
+
+**Still open from the same message:** a parameter changed by hand during the
+window - the user's *"maybe then changing some parameters"* - is not carried
+back into the plan for the next window. `--check-config` would see it
+afterwards as EXTRA, "something on the switch the file didn't ask for", with no
+way to say "and it should be in the file next time". That is a feature, and
+nobody has asked for it yet.

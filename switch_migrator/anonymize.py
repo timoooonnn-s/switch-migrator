@@ -552,7 +552,7 @@ def _header_rows(lines: list[str]) -> list[tuple[str, list[str]]]:
 
 def _name_cells(text: str) -> list[str]:
     """Cells of the name columns of every table in `text`."""
-    values = []
+    values: list[str] = []
     for header, rows in _header_rows(text.splitlines()):
         words = [(m.start(), m.group()) for m in re.finditer(r"\S+", header)]
         for label in _NAME_COLUMNS:
@@ -560,16 +560,37 @@ def _name_cells(text: str) -> list[str]:
                               + r"(?!\S)", header, re.IGNORECASE)
             if not found:
                 continue
-            start = found.start()
             end = next((s for s, _ in words if s >= found.end()), None)
-            for row in rows:
-                stop = end
-                # a value longer than its column runs on to the next space
-                while stop is not None and stop < len(row) and not row[stop].isspace() \
-                        and not row[stop - 1].isspace():
-                    stop += 1
-                values.append(row[start:stop].strip())
+            values.extend(_cell_at(row, found.start(), end) for row in rows)
     return values
+
+
+def _cell_at(row: str, start: int, end: int | None) -> str:
+    """The value at a header column's span, taken as WHOLE words.
+
+    A data row is not always aligned with its own header - `show mlt` prints
+    NAME at column 14 of the header and column 10 of the row - so a slice taken
+    at the header's offsets can begin and end inside a word. Sliced, that is
+    learned as a name: this file once learned that `SRV      access` was a
+    device, and replacing it rewrote the TYPE column of the row it came from,
+    turning `access` into a six-letter nonsense word. The capture then still
+    looked fine and parsed differently, which is the one thing anonymising must
+    never do.
+
+    So: the word the column starts in, taken whole however far it runs (a value
+    longer than its column is normal), plus any later word that ends STRICTLY
+    before the next column begins - which is what a name with spaces in it
+    looks like. A word that ends exactly where the next column starts is flush
+    against it, and in a row this misaligned that is the tell: `show mlt` row
+    10 is `vIST-MLT trunk`, with `trunk` ending on the column of `TYPE`.
+    """
+    limit = len(row) if end is None else end
+    words = [(m.start(), m.end()) for m in re.finditer(r"\S+", row)]
+    at_start = [(a, b) for a, b in words if a <= start < b]
+    after = at_start[-1][1] if at_start else start
+    inside = [(a, b) for a, b in words if a >= after and b < limit]
+    chosen = at_start + inside
+    return row[chosen[0][0]:chosen[-1][1]] if chosen else ""
 
 
 # --------------------------------------------------------------------------

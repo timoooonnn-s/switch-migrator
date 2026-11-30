@@ -7,7 +7,12 @@ import pytest
 
 from captures import capture_set
 from switch_migrator import anonymize, cli, snapshot
-from switch_migrator.anonymize import Anonymizer, Summary, anonymize_tree
+from switch_migrator.anonymize import (
+    Anonymizer,
+    Summary,
+    _name_cells,
+    anonymize_tree,
+)
 from switch_migrator.collectors.switch import Reads, collect_switch
 from switch_migrator.config import Config, SshSettings, SwitchTarget
 from switch_migrator.connection import OfflineRunner
@@ -525,3 +530,43 @@ def test_the_login_in_a_path_is_a_name_too(tmp_path: Path) -> None:
     assert "tmueller" not in text
     assert text.count("/home/") == 2            # the shape of the path is kept
     assert len(text.splitlines()[0]) == len("config: /home/tmueller/switches.yaml")
+
+
+def test_a_misaligned_row_does_not_teach_it_a_name_made_of_two_columns() -> None:
+    """`show mlt` prints NAME at column 14 of its header and column 10 of its
+    rows. Sliced at the header's offsets, the cell read `SRV      access` - and
+    once that was learned as a name, replacing it rewrote the row's TYPE column
+    and `access` came out as a six-letter nonsense word. The capture then still
+    looked right and parsed differently, which is the one thing this must never
+    do.
+    """
+    header = "MLTID IFINDEX NAME      TYPE   ADMIN CURRENT    MEMBERS       IDS"
+    rows = [
+        "1   6144  vIST-MLT trunk   norm   norm     1/47-1/48         4000",
+        "2   6145  MLT002.s.1/1/2 trunk   smlt   smlt     1/1,1/2      100",
+        "10  6153  MLT-SRV      access  norm   norm     2/1/1             100",
+    ]
+    text = header + "\n" + "-" * 70 + "\n" + "\n".join(rows) + "\n"
+
+    assert _name_cells(text) == ["vIST-MLT", "MLT002.s.1/1/2", "MLT-SRV"]
+
+    anon = Anonymizer(KEY)
+    anon.learn_from(text)
+    out = anon.rewrite(text)
+    for row in out.splitlines()[2:]:
+        # the columns the parsers read are still the words the switch printed
+        assert row.split()[3] in ("trunk", "access"), row
+        assert row.split()[4:6] == ["norm", "norm"] or row.split()[4:6] == ["smlt", "smlt"]
+    assert "MLT-SRV" not in out                      # the name itself is gone
+    assert [len(x) for x in out.split("\n")] == [len(x) for x in text.split("\n")]
+
+
+def test_a_name_with_spaces_in_an_aligned_table_is_still_learned_whole() -> None:
+    """The reason the rule is not simply 'one word': a VLAN name may have
+    spaces, and in a row that IS aligned its words end before the next column
+    starts."""
+    text = ("VLAN                 MSTP\n"
+            "ID    NAME           TYPE         INST_ID\n"
+            + "-" * 50 + "\n"
+            "1     Two words name byPort       0\n")
+    assert "Two words name" in _name_cells(text)

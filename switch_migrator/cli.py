@@ -57,13 +57,14 @@ from switch_migrator.plan import Layout as PlanLayout
 from switch_migrator.plan import pins_from_sheet, uids_from_sheet
 from switch_migrator.report import console as console_report
 from switch_migrator.report.migration import new_switch_names
-from switch_migrator.report.progress import make_progress
+from switch_migrator.report.progress import NullProgress, make_progress
 from switch_migrator.workflow import recheck
 from switch_migrator.workflow.collect import (
     CollectContext,
     Collected,
     CollectOptions,
     collect,
+    collect_one_switch,
     make_runner,
     preview_commands,
     render_dry_run,
@@ -140,6 +141,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="the new switch(es): A,B for one vIST pair, "
                              "A,B,C,D for two. The cabling sheet offers them in "
                              "a dropdown; --plan fills them pair by pair.")
+    parser.add_argument("--read-new-switch", action="store_true",
+                        help="read the --new-switch switches too, and keep the "
+                             "plan off the ports that already have a device on "
+                             "them. For a new switch that is already in service "
+                             "rather than fresh from ZTP. Read-only, and "
+                             "optional: a switch that cannot be reached is named "
+                             "and the plan goes on without it.")
     parser.add_argument("--plan", action="store_true",
                         help="plan where every old link goes on the --new-switch "
                              "pair(s) and pre-fill the cabling sheet: dual-homed "
@@ -820,6 +828,44 @@ def _run_dry_run(args: argparse.Namespace, run: _Run, console: Console) -> int:
     return 0
 
 
+def _read_new_switches(args: argparse.Namespace, run: _Run, opts: CollectOptions,
+                       console: Console) -> None:
+    """Read the switches on --new-switch and record which ports are already in use.
+
+    For a new switch that is already running with devices plugged into it, not
+    one fresh from ZTP (R23): the planner otherwise fills it from port 1 up and
+    the sheet sends an installer to a port with a cable already in it.
+
+    Opt-in, and failure is not fatal. The plan has to work with no connection
+    to the new switches at all - that is the normal case, days before a window,
+    and often from a snapshot - so a switch that cannot be read is named here,
+    left out, and named again in the plan's own hints.
+    """
+    if run.plan is None or not args.read_new_switch:
+        return
+    names = new_switch_names(args.new_switch)
+    if not names:
+        return
+    console.print(f"--read-new-switch: reading {', '.join(names)} to find the "
+                  f"ports already in use [dim](assumed VOSS)[/dim]")
+    in_use: dict[str, set[str]] = {}
+    with NullProgress() as progress:
+        context = CollectContext(run.cfg, opts, progress, None)
+        for name in names:
+            audit = collect_one_switch(
+                SwitchTarget(name=name, host=name, platform=Platform.VOSS),
+                run.creds, context)
+            if not audit.reachable:
+                console.print(f"  [yellow]{name} could not be read "
+                              f"({'; '.join(audit.errors) or 'no reason given'})[/yellow] "
+                              f"- planning without it")
+                continue
+            in_use[name] = usage.ports_in_use(audit)
+            console.print(f"  {name}: {len(in_use[name])} port(s) already in use")
+    if in_use:
+        run.plan = replace(run.plan, in_use=in_use)
+
+
 def _collect_or_load(args: argparse.Namespace, run: _Run, opts: CollectOptions,
                      recorder: mac_check.SnapshotRecorder | None,
                      console: Console) -> Collected | int:
@@ -954,6 +1000,7 @@ def _run(args: argparse.Namespace, run: _Run, console: Console) -> int:
         return collected
     audits, fabric = collected.audits, collected.fabric
     _print_unreachable(audits, console)
+    _read_new_switches(args, run, opts, console)
 
     report = build_report(audits, fabric, run.cfg, _report_options(args, run.cfg, run),
                           console)

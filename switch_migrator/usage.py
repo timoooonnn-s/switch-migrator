@@ -270,6 +270,34 @@ def classify_audit(audit: SwitchAudit, unused_after_days: int = 30,
 _DEAD = (LIKELY_UNUSED, UNUSED)
 
 
+def ports_in_use(audit: SwitchAudit) -> set[str]:
+    """Ports of a NEW switch that already have something on them.
+
+    For the case the person who runs the windows described: devices are moved
+    onto a new switch that is already running, with things plugged into it. The
+    planner otherwise fills such a switch from port 1 up and the sheet sends an
+    installer to a port with a cable already in it (R23).
+
+    The signals are the ones `--preflight` already warns on per port, so the
+    plan and the preflight cannot disagree about which ports are taken:
+
+    * `is_connected` - a link, or a port that has passed traffic;
+    * an I-SID already configured on the port, which is a service even if
+      nothing is plugged in at this instant;
+    * auto-sense holding the port, which on a prepared switch should be off
+      (it runs during ZTP and is switched off by hand) but is decisive if not.
+
+    A port this does NOT name may still be in use: the switch may simply not
+    have been read. An empty answer means "nothing found", never "the switch is
+    empty" - which is why the plan says which new switches it could not read.
+    """
+    taken = {port.port for port in audit.ports if is_connected(port)}
+    taken |= {str(row["port"]) for row in audit.port_isid_rows}
+    taken |= {port for port, state in audit.auto_sense.items()
+              if state and state.upper() != "DOWN"}
+    return taken
+
+
 def is_connected(port: PortState) -> bool:
     """A port the DC techs actually have to re-patch.
 

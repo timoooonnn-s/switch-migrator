@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from fabric_weft import (
     WeftError,
+    parse_mlts,
     parse_port_auto_sense,
     parse_virtual_ist,
     parse_vlans,
@@ -32,6 +33,7 @@ from switch_migrator.models import (
 from switch_migrator.parsers import ers_config, ers_parsers, voss_config, voss_parsers
 from switch_migrator.parsers.common import (
     PORT_RE,
+    name_says_ist,
     parse_lldp_neighbors,
     parse_lldp_neighbors_summary,
     parse_mac_table,
@@ -250,12 +252,7 @@ def _collect_voss(audit: SwitchAudit, runner: CommandSource) -> None:
     _read_voss_ports(audit, runner)
     out = _run(audit, runner, "show mlt", required=True)
     if out:
-        audit.mlts = voss_parsers.parse_mlt(out)
-        # LACP admin state comes from the same output - parse it here rather
-        # than sending 'show mlt' a second time later
-        lacp = voss_parsers.parse_mlt_lacp(out)
-        for mlt in audit.mlts:
-            mlt.lacp = lacp.get(mlt.mlt_id)
+        audit.mlts = _read_mlts(audit, out)
     out = _run(audit, runner, "show virtual-ist", required=False)
     if out:
         audit.ist = _read_virtual_ist(audit, out)
@@ -265,6 +262,63 @@ def _collect_voss(audit: SwitchAudit, runner: CommandSource) -> None:
     out = _run(audit, runner, "show interfaces gigabitEthernet i-sid", required=False)
     if out:
         _merge_port_isids(audit, voss_parsers.parse_port_isid(out))
+
+
+def _read_mlts(audit: SwitchAudit, out: str) -> list[MltState]:
+    """`show mlt` -> MltState per MLT, read by fabric-weft.
+
+    The command prints four tables and the library merges all four into one
+    record, so what used to be two local parsers (`parse_mlt` for the Mlt Info
+    and data-path tables, `parse_mlt_lacp` for the LACP one) is one call.
+
+    This reader could not exist until fabric-weft could say what it does not
+    know: a channelized range that crosses parent ports ('1/17/1-1/18/4') does
+    not print how many channels each port has, and the library used to guess.
+    Guessed members are the one thing an MLT must never gain - an invented leg
+    reads as a degraded MLT on the check that says whether a re-patched link
+    came back - so the library now refuses unless the caller asks, and the
+    caller for members never does (its decision 0020).
+    """
+    mlts: list[MltState] = []
+    try:
+        result = parse_mlts(out)
+    except WeftError as exc:
+        audit.errors.append(f"'show mlt' could not be read: {exc}")
+        return mlts
+    for row in result:
+        mlts.append(MltState(
+            mlt_id=row.mlt_id,
+            name=row.name,
+            mlt_type=row.port_type,
+            admin=row.admin_type,
+            current=row.current_type,
+            members=list(row.members),
+            in_datapath=_programmed(row.programmed_on),
+            lacp=row.lacp_enabled,
+            vlans=list(row.vlan_ids),
+            # the name, or an ADMIN/CURRENT of 'ist' - the same two signals the
+            # local parser used. Only what the switch SAYS: the production vIST
+            # says neither, which is what `infra_reason` is for (D26).
+            is_ist=name_says_ist(row.name)
+            or "ist" in (row.admin_type.lower(), row.current_type.lower()),
+        ))
+    for skipped in result.skipped:
+        audit.errors.append(
+            f"'show mlt': a row could not be read ({skipped.reason}) - if it is "
+            f"an MLT, its members are missing from the comparison")
+    return mlts
+
+
+def _programmed(column: str | None) -> bool | None:
+    """The `PROGRAMMED IN DATA PATH` column -> has this MLT ports forwarding?
+
+    LOCAL, REMOTE or both => yes; NONE or anything else => no; the column
+    absent (a release that does not print that table) => unknown, which is NOT
+    the same as no and must never be rendered as '0 up'.
+    """
+    if column is None:
+        return None
+    return "LOCAL" in column.upper() or "REMOTE" in column.upper()
 
 
 def _read_voss_ports(audit: SwitchAudit, runner: CommandSource) -> None:

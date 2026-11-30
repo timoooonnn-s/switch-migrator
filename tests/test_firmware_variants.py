@@ -14,6 +14,7 @@ from pathlib import Path
 from fabric_weft import parse_vlans
 
 from captures import capture_set
+from mlt_reads import mlts_by_id
 from switch_migrator.parsers import common, ers_parsers, voss_parsers
 from switch_migrator.parsers.common import expand_port_list
 
@@ -251,18 +252,17 @@ def test_an_mlt_with_no_members_keeps_its_vlans():
     with an empty members column lost its VLANs entirely. An LACP MLT whose
     ports are configured but not up is exactly that shape - and it is not a
     dead MLT, it is one that has to be recreated carrying VLAN 50."""
-    mlts = {m.mlt_id: m for m in voss_parsers.parse_mlt(
-        _capture("show_mlt_members_not_up.txt"))}
+    mlts = mlts_by_id(_capture("show_mlt_members_not_up.txt"))
 
     assert mlts[10].members == []
     assert mlts[10].vlans == [50]
     assert mlts[10].in_datapath is False
-    assert voss_parsers.parse_mlt_lacp(_capture("show_mlt_members_not_up.txt")) == {10: True}
+    assert mlts[10].lacp is True
 
 
 def test_9x_mlt_with_members_is_unchanged():
     """The ORIGIN column 9.x inserts before VLAN IDS must not become a VLAN."""
-    mlts = {m.mlt_id: m for m in voss_parsers.parse_mlt(_capture("show_mlt.txt"))}
+    mlts = mlts_by_id(_capture("show_mlt.txt"))
 
     assert mlts[10].members == ["1/6", "1/7"]
     assert mlts[10].vlans == [50]

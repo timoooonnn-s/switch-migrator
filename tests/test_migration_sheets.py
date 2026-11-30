@@ -9,6 +9,7 @@ import pytest
 from rich.console import Console
 
 from captures import capture_set
+from mlt_reads import mlts_by_id, mlts_from
 from switch_migrator.collectors.switch import Reads, collect_switch
 from switch_migrator.config import Config, SshSettings, SwitchTarget
 from switch_migrator.connection import OfflineRunner
@@ -20,7 +21,6 @@ from switch_migrator.models import (
     VlanBinding,
 )
 from switch_migrator.parsers.common import normalize_mac, parse_mac_table, port_sort_key
-from switch_migrator.parsers.voss_parsers import parse_mlt, parse_mlt_lacp
 from switch_migrator.report import console as console_report
 from switch_migrator.report.migration import (
     assign_port_uids,
@@ -93,9 +93,9 @@ def test_parse_mac_table_ers_bare_ports_and_trunk():
     assert "mlt:1" in t                                # 'Trunk 1'
 
 
-def test_parse_mlt_lacp_two_line_header(fixture):
+def test_the_lacp_table_is_found_despite_its_two_line_header(fixture):
     # real VOSS header spans two lines ('... LACP LACP' then 'MLTID IFINDEX ...')
-    lacp = parse_mlt_lacp(fixture("voss", "show_mlt.txt"))
+    lacp = {mlt.mlt_id: mlt.lacp for mlt in mlts_from(fixture("voss", "show_mlt.txt"))}
     assert lacp, "LACP table must be found despite the two-line header"
     assert set(lacp.values()) <= {True, False}
 
@@ -261,13 +261,13 @@ def test_fdb_per_port_fallback_when_bare_form_rejected(tmp_path):
 
 
 def test_mlt_vlans_parsed_from_show_mlt_incl_continuation(fixture):
-    # the VLAN IDS column of the Mlt Info table, incl. lines that wrap
-    mlts = {m.mlt_id: m for m in parse_mlt(
-        "38  6181  s129  trunk  smlt  smlt  1/29   174 695 735\n"
-        "2246 2901 2952\n"
-        "2600\n")}
-    assert mlts[38].vlans == [174, 695, 735, 2246, 2901, 2952, 2600]
-    assert mlts[38].members == ["1/29"]
+    # the VLAN IDS column of the Mlt Info table, incl. lines that wrap: MLT 2
+    # of this capture carries 14 VLANs and the last two are on a line of their
+    # own. An MLT that reaches the sheet short of VLANs is recreated short.
+    mlts = mlts_by_id(fixture("voss", "show_mlt.txt"))
+    assert mlts[2].vlans == [100, 200, 300, 2200, 2201, 2230, 2232, 2233,
+                             2246, 2261, 2262, 2266, 2600, 2601]
+    assert mlts[2].members == ["1/1", "1/2"]
 
 
 def test_cabling_sheet_carries_mlt_and_port_vlans(tmp_path):

@@ -53,7 +53,8 @@ def _ers_stack():
 
 
 def _plan(audits, switches=("leaf-a", "leaf-b"), layout=LAYOUT, **kw):
-    return P.make_plan(audits, list(switches), layout, **kw)
+    """`kw` are Placement fields: mlt_name, pins, in_use."""
+    return P.make_plan(audits, list(switches), layout, P.Placement(**kw))
 
 
 def _where(plan):
@@ -342,7 +343,10 @@ def test_the_menu_plans_with_the_layout_it_asks_for(tmp_path):
         return Credentials("o", "o"), Credentials("o", "o")
     menu.action_collect(s, Scripted(["n", "y", "n"]), creds)
     # new switches, plan? yes, 28 ports, 4 uplinks, no pins
-    menu.action_sheets(s, Scripted(["leaf-a,leaf-b", "y", "28", "4", ""]))
+    # the last answer runs out before the "already in service?" question,
+    # which then takes its default: no, do not read the new switches
+    menu.action_sheets(s, Scripted(["leaf-a,leaf-b", "y", "28", "4", ""]),
+                       lambda _s, _c: (None, None))
     wb = load_workbook(next((tmp_path / "out").glob("migration-sheets-*.xlsx")))
     assert {"Cabling", "Engineering", "Plan", "Plan notes"} <= set(wb.sheetnames)
     assert not {"Port Info", "Not moved"} & set(wb.sheetnames)

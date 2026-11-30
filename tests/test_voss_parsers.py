@@ -1,5 +1,6 @@
 from fabric_weft import parse_dvr_interfaces, parse_virtual_ist, parse_vlans
 
+from mlt_reads import mlt_errors, mlts_by_id, mlts_from
 from switch_migrator.parsers import voss_parsers
 from switch_migrator.parsers.common import name_says_ist, parse_lldp_neighbors
 from switch_migrator.parsers.common import parse_lldp_neighbors as p
@@ -35,9 +36,9 @@ def test_parse_ports_without_section_banner(fixture):
     assert len(ports) == FIXTURE_PORTS
 
 
-def test_parse_mlt(fixture):
+def test_mlts_are_read_by_fabric_weft(fixture):
     # full real-world output: 4 tables, footers, wrapped VLAN IDS column
-    mlts = voss_parsers.parse_mlt(fixture("voss", "show_mlt.txt"))
+    mlts = mlts_from(fixture("voss", "show_mlt.txt"))
     # exactly one entry per MLT: the LACP / port-members / ENCAP tables and
     # the 'All N out of M' footers must not create extra or duplicate rows
     assert [m.mlt_id for m in mlts] == [1, 2, 10]
@@ -51,17 +52,13 @@ def test_parse_mlt(fixture):
     assert mlts[2].members == ["2/1/1"]
 
 
-def test_parse_mlt_wrapped_vlan_ids_continuation():
-    # a wrapped VLAN IDS continuation line must never become an MLT,
-    # regardless of how many VLAN ids it carries
-    output = (
-        "38  6181  s129         trunk   smlt   smlt     1/29              174 695 735\n"
-        "2246 2901 2952\n"
-        "2600\n"
-    )
-    mlts = voss_parsers.parse_mlt(output)
-    assert [m.mlt_id for m in mlts] == [38]
-    assert mlts[0].members == ["1/29"]
+def test_a_wrapped_vlan_ids_line_does_not_become_an_mlt(fixture):
+    """The VLAN IDS column of MLT 2 wraps onto a line of its own in this
+    capture ('2600 2601'). A line of bare numbers must not be read as another
+    MLT - and its VLANs belong to the row above."""
+    mlts = mlts_by_id(fixture("voss", "show_mlt.txt"))
+    assert sorted(mlts) == [1, 2, 10]
+    assert mlts[2].vlans[-2:] == [2600, 2601]
 
 
 def test_parse_port_state(fixture):
@@ -227,25 +224,23 @@ def test_parse_lldp_neighbors_captures_ip_name_and_descr():
 def test_parse_mlt_in_datapath(fixture):
     # the data-path table (LOCAL / LOCAL & REMOTE) is parsed onto each MLT so we
     # have a liveness signal even when no per-port state can be read
-    mlts = {m.mlt_id: m for m in
-            voss_parsers.parse_mlt(fixture("voss", "show_mlt.txt"))}
+    mlts = mlts_by_id(fixture("voss", "show_mlt.txt"))
     assert mlts[1].in_datapath is True    # LOCAL & REMOTE
     assert mlts[10].in_datapath is True   # LOCAL
 
 
-def test_parse_mlt_datapath_helper_reads_only_its_own_table():
+def test_a_data_path_row_alone_is_not_an_mlt():
+    """`show mlt` prints the same MLT id in four tables, and only the first
+    says the MLT exists. An id that appears in the data-path table and nowhere
+    else is reported, not invented - the four tables are merged, not summed."""
     out = (
         "MLTID NAME   CREATED    PORT MEMBERS   PORT MEMBERS   IN DATA PATH\n"
         "-------------------------------------------------------------------\n"
         "1    a  LOC & REM  1/1  1/1  LOCAL\n"
         "2    b  LOC ONLY   1/2  -    NONE\n"
-        "3    c  LOC & REM  1/3  1/3  LOCAL & REMOTE\n"
-        "\nAll 3 out of 3 Total Num of mlt displayed\n"
-        # a following table whose last column is up/down must NOT be misread
-        "MLTID IFINDEX PORTS ADMIN OPER\n"
-        "1  6144  1/1  enable  up\n"
     )
-    assert voss_parsers._parse_mlt_datapath(out) == {1: True, 2: False, 3: True}
+    assert mlts_from(out) == []
+    assert [e for e in mlt_errors(out) if "could not be read" in e]
 
 
 def test_parse_vlan_members(fixture):
@@ -309,12 +304,12 @@ def test_mlt_name_containing_lacp_does_not_make_the_encap_table_the_lacp_table()
     data-path tables. Remembering that the word appeared made the parser read
     the NEXT header (ENCAP DOT1Q, also enable/disable) as the LACP table, so
     the DOT1Q state was recorded as the LACP state - here exactly inverted."""
-    lacp = voss_parsers.parse_mlt_lacp(_MLT_TRICKY_NAMES)
-    assert lacp == {1: False, 196: True}
+    mlts = mlts_by_id(_MLT_TRICKY_NAMES)
+    assert {mlt_id: mlt.lacp for mlt_id, mlt in mlts.items()} == {1: False, 196: True}
 
 
 def test_mlt_name_containing_ist_is_not_an_ist_peer_link():
-    mlts = {m.mlt_id: m for m in voss_parsers.parse_mlt(_MLT_TRICKY_NAMES)}
+    mlts = mlts_by_id(_MLT_TRICKY_NAMES)
     assert mlts[196].name == "dist-uplink"
     assert not mlts[196].is_ist          # 'dist' is not 'ist'
     assert not mlts[1].is_ist

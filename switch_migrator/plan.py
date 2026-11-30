@@ -202,12 +202,39 @@ class SwitchFill:
     dual: int = 0                     # ports used from the bottom (dual-homed)
     single: int = 0                   # ports used from the top (single-homed)
     pinned: int = 0
+    # ports that already had a device on them before this migration: a new
+    # switch that is already in service, not one fresh from ZTP (R23)
+    occupied: int = 0
     # free ports per cage on a mixed model: {'rj45': 3, 'sfp': 10}
     free_by_media: dict[str, int] = field(default_factory=dict)
 
     @property
     def free(self) -> int:
-        return self.access_ports - self.dual - self.single - self.pinned
+        return (self.access_ports - self.dual - self.single - self.pinned
+                - self.occupied)
+
+
+@dataclass(frozen=True)
+class Placement:
+    """What a plan needs beyond the attachments, the new switch names and the
+    model: the MLT naming standard, the pins a human set in an edited sheet,
+    and which ports of a new switch already have a device on them.
+
+    `pins` is {(old switch, old port): (new switch, new port, new MLT id or
+    None, new MLT name)}.
+
+    `in_use` is {new switch: ports already in service}, for a new switch that
+    is NOT fresh from ZTP - the case where devices are moved onto a switch
+    that is already running with things plugged into it (R23). Those ports are
+    not planned onto, so the sheet never sends an installer to a port with a
+    cable already in it. Empty is the normal case and is exactly the behaviour
+    before it existed: a plan has to work with no connection to the new
+    switches at all, so this can only ever be an improvement on what is known,
+    never a requirement.
+    """
+    mlt_name: str = standard.DEFAULT_MLT_NAME
+    pins: Pins = field(default_factory=dict)
+    in_use: Mapping[str, set[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -530,9 +557,15 @@ def _teaming_hints(singles: list[Attachment]) -> list[str]:
 # --------------------------------------------------------------------------
 
 class _Switch:
-    def __init__(self, name: str, peer: str, layout: Layout):
+    def __init__(self, name: str, peer: str, layout: Layout,
+                 occupied: Iterable[int] = ()):
         self.fill = SwitchFill(name, peer, layout.access_ports)
-        self.used: set[int] = set()
+        # `used` is simply "not available", so a port that already has a device
+        # on it is seeded here and every placement rule skips it for free: a
+        # dual-homed run needs the same free port number on both peers, and an
+        # occupied port fragments that space exactly as it should.
+        self.used: set[int] = {n for n in occupied if 1 <= n <= layout.access_ports}
+        self.fill.occupied = len(self.used)
         self.access = layout.access_ports
         self.layout = layout
 
@@ -637,18 +670,19 @@ def _order_from(pair_list: list[tuple[str, str | None]], first: int) -> list[str
 
 
 def allocate(atts: list[Attachment], new_switches: list[str], layout: Layout,
-             mlt_name: str = standard.DEFAULT_MLT_NAME,
-             pins: Pins | None = None
-             ) -> MigrationPlan:
-    """Place every attachment. `pins` is {(old switch, old port): (new switch,
-    new port, new MLT id or None, new MLT name)} from a sheet a human edited."""
+             placement: Placement | None = None) -> MigrationPlan:
+    """Place every attachment onto the new switches."""
     plan = MigrationPlan(layout=layout)
-    pins = pins or {}
+    placement = placement or Placement()
+    mlt_name, pins = placement.mlt_name, placement.pins
+    taken = {name: _numbers(ports, layout)
+             for name, ports in placement.in_use.items()}
     switches: dict[str, _Switch] = {}
     for a, b in _pairs(new_switches):
-        switches[a] = _Switch(a, b or "", layout)
+        switches[a] = _Switch(a, b or "", layout, taken.get(a, set()))
         if b:
-            switches[b] = _Switch(b, a, layout)
+            switches[b] = _Switch(b, a, layout, taken.get(b, set()))
+    _in_use_hint(plan, switches, taken)
 
     remaining = _apply_pins(atts, pins, switches, layout, plan)
     pair_list = _pairs(new_switches)
@@ -679,6 +713,36 @@ def allocate(atts: list[Attachment], new_switches: list[str], layout: Layout,
         _unknown_media_hint(plan)
     _pair_split_hint(plan, pair_list)
     return plan
+
+
+def _numbers(ports: Iterable[str], layout: Layout) -> set[int]:
+    """Port names ('1/5') -> the numbers the layout counts in."""
+    out = set()
+    for port in ports:
+        number = layout.number(port)
+        if number is not None:
+            out.add(number)
+    return out
+
+
+def _in_use_hint(plan: MigrationPlan, switches: Mapping[str, _Switch],
+                 taken: Mapping[str, set[int]]) -> None:
+    """Say which new switches were planned around, and which were not read.
+
+    The second half matters more than the first: a new switch nobody could
+    read may be in service, and silence about it reads as "it is empty".
+    """
+    busy = sorted(name for name in switches if taken.get(name))
+    if busy:
+        plan.hints.append(
+            "already in service, so the plan keeps off the ports in use: "
+            + "; ".join(f"{name} ({switches[name].fill.occupied} port(s))"
+                        for name in busy))
+    if taken and (quiet := sorted(name for name in switches if name not in taken)):
+        plan.hints.append(
+            f"check: {', '.join(quiet)} was not read, so a device already "
+            f"plugged into it is not known here - --preflight names them per "
+            f"port before anything is pasted")
 
 
 def _pair_split_hint(plan: MigrationPlan, pair_list: list[tuple[str, str | None]]
@@ -901,13 +965,12 @@ def _place_single(att: Attachment, switches: dict[str, _Switch], order: list[str
 # --------------------------------------------------------------------------
 
 def make_plan(audits: list[SwitchAudit], new_switches: list[str], layout: Layout,
-              mlt_name: str = standard.DEFAULT_MLT_NAME,
-              pins: Pins | None = None) -> MigrationPlan:
+              placement: Placement | None = None) -> MigrationPlan:
     """The whole plan from the collected old switches."""
     if not new_switches:
         raise ValueError("a plan needs the new switch names (--new-switch A,B)")
     atts, not_moved, hints = attachments(audits)
-    plan = allocate(atts, new_switches, layout, mlt_name, pins)
+    plan = allocate(atts, new_switches, layout, placement)
     plan.not_moved = not_moved + plan.not_moved
     plan.hints = hints + plan.hints
     if len(new_switches) % 2:

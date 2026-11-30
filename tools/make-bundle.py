@@ -52,7 +52,6 @@ import subprocess
 import sys
 import tarfile
 import time
-from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -69,7 +68,6 @@ class Part:
     ship: str            # regex: which of its tracked files are shipped
     version_file: str    # holds its __version__
     leaves_home: str     # what `ship` keeps out, for the one line that says so
-    packages: tuple[str, ...]   # its importable packages: every .py in them must ship
 
 
 # --- what this bundle is (the only part that differs between the projects) ----------------
@@ -109,13 +107,11 @@ _MIGRATOR = rf"^(?!council/)(?!docs/lab/)(?!tests/fixtures/(?!(?:{_KEPT})/))"
 PARTS = (
     Part("switch-migrator", ROOT, "", _MIGRATOR, "switch_migrator/__init__.py",
          f"council/, docs/lab/, and every capture set but "
-         f"{', '.join(n + '/' for n in BUNDLED_CAPTURES)}",
-         ("switch_migrator", "migration_check")),
+         f"{', '.join(n + '/' for n in BUNDLED_CAPTURES)}"),
     Part("fabric-weft", WORK / "fabric-engine-parser", "vendor/fabric-weft/",
          _LIBRARY, "src/fabric_weft/__init__.py",
          "its docs, its tools, its council and every capture set but "
-         f"{', '.join(n + '/' for n in WEFT_CAPTURES)}",
-         ("src/fabric_weft",)),
+         f"{', '.join(n + '/' for n in WEFT_CAPTURES)}"),
 )
 # the site's own files: never packed, never overwritten, never removed by an update
 SITE_FILES = (
@@ -194,33 +190,33 @@ def part_files(part: Part) -> list[str]:
     return sorted(names)
 
 
-def missing_modules(part: Part, shipped: Iterable[str]) -> list[str]:
-    """Python files of the part's own packages that the bundle would NOT carry.
+def missing_modules(part: Part) -> list[str]:
+    """Python files that are not in git but that `ship` would carry if they were.
 
-    Worth its own check, because nothing else notices. A bundle is built from
-    git, so a module that is only on disk is left out - and the shipped test
-    suite does NOT catch it on a machine that has a checkout: `pip install -e`
-    puts a finder on sys.meta_path, which is consulted BEFORE sys.path, so the
-    unpacked copy's package borrows the missing submodule from the working tree
-    and every test passes. Measured, with `switch_migrator/identifiers.py`
-    untracked: `switch_migrator.__init__` came from the unpacked folder and
-    `switch_migrator.identifiers` from the developer's tree, 692 tests passed,
-    and the same folder on a server with no checkout is an ImportError on the
-    first command.
+    Worth its own check, because nothing else notices in time. A bundle is
+    built from git, so a module that is only on disk is left out - and the
+    shipped test suite does NOT catch a missing PACKAGE module on a machine
+    that has a checkout: `pip install -e` puts a finder on sys.meta_path, which
+    is consulted BEFORE sys.path, so the unpacked copy's package answers the
+    missing submodule from the working tree and every test passes. Measured
+    with `switch_migrator/identifiers.py` untracked: `switch_migrator.__init__`
+    loaded from the unpacked folder, `switch_migrator.identifiers` from the
+    developer's tree, 692 tests passed, and the same folder on the work server
+    is an ImportError on the first command.
+
+    A missing test HELPER is caught by running the shipped suite (nothing
+    shadows `tests/`), but by then it is four collection errors inside a
+    subprocess. Both are the same mistake, so both are refused here, by the
+    same rule: git does not have it, and `ship` says it should travel.
+
+    `ls-files --others --exclude-standard` is the right source: it honours
+    .gitignore, so `vendor/` and `.venv/` are out of the question, and it is
+    the same list the build already prints one line each for.
     """
-    have = set(shipped)
-    out = []
-    for package in part.packages:
-        folder = part.root / package
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.rglob("*.py")):
-            if "__pycache__" in path.parts:
-                continue
-            name = path.relative_to(part.root).as_posix()
-            if name not in have:
-                out.append(name)
-    return out
+    ship = re.compile(part.ship)
+    site = re.compile(SITE_FILES)
+    return [name for name in _git(part.root, "ls-files", "--others", "--exclude-standard")
+            if name.endswith(".py") and ship.search(name) and not site.search(name)]
 
 
 def part_version(part: Part) -> str:
@@ -295,17 +291,18 @@ def build(out_dir: Path, force: bool = False) -> Path:
     absent: list[str] = []
     for part in PARTS:
         versions.append((part.label, part_version(part)))
-        shipped = part_files(part)
-        absent += [f"  {part.label}: {n}" for n in missing_modules(part, shipped)]
-        files += [(part.root / n, part.prefix + n) for n in shipped]
+        absent += [f"  {part.label}: {n}" for n in missing_modules(part)]
+        files += [(part.root / n, part.prefix + n) for n in part_files(part)]
     if absent:
         raise BundleError(
-            "these Python files belong to a package the bundle ships, and the bundle "
-            "would NOT carry them:\n" + "\n".join(absent)
+            "these Python files would travel in this bundle and git does not have "
+            "them, so they would be missing from it:\n" + "\n".join(absent)
             + "\n`git add` them - tracked is enough, a commit is not needed - and build "
-              "again. Left out, they do not fail the shipped suite on this machine (an "
-              "editable install answers the import from this working tree), and on the "
-              "server they are an ImportError on the first command.")
+              "again. A missing module of a shipped PACKAGE does not fail the shipped "
+              "suite on this machine, because an editable install answers the import "
+              "from this working tree; on the server it is an ImportError on the first "
+              "command. A missing test helper fails the shipped suite, as four "
+              "collection errors inside a subprocess.")
     version = versions[0][1]
     name = "-".join([f"{FOLDER}-bundle-{version}",
                      *(f"{label}-{ver}" for label, ver in versions[1:])]) + ".py"

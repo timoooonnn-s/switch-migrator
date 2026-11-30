@@ -19,18 +19,22 @@ change board.
 | Weeks before | *(no extra flag)* | 3 | Does every VLAN on the old switches exist in the fabric? |
 | Days before | `--migration-sheets --plan --save-snapshot` | 5 | What moves where, what is on each port, and the config for each new switch |
 | New switches racked | `--preflight` | k | Does each generated config fit the switch it is for? |
+| After the paste *(still prep)* | `--check-config` | k | Did every line of the pasted config take? |
 | Window opens | `--changes-since SNAPSHOT` | d | What changed on the old switches since the plan? |
 | | `--health-check` | h | Is anything already broken that this would make worse? |
-| After the paste | `--check-config` | k | Did every line of the pasted config take? |
 | After the re-patch | `--verify-migration SHEET` | v | Did every link come back where it should? |
 | | `--verify-migration SHEET --verify-watch` | v | …and again every minute until it settles, without retyping it |
 | Handover | `--handover` | b | One folder, with an index, for a reviewer or the change record |
 | At any point | `switch-migrator status` | w | Which of these has already run here, and what is left? |
 
-**[docs/MIGRATION-NIGHT.md](docs/MIGRATION-NIGHT.md)** walks through one window
-in that order, with what to do when a step says no. Each step has its own
-section below. Running `switch-migrator` with no arguments opens an
-interactive menu that does all of it without flags.
+**[docs/MIGRATION-NIGHT.md](docs/MIGRATION-NIGHT.md)** walks through one
+migration in the two phases that matter: **prep** - plan, preflight, paste the
+new switch's configuration, print the sheet - and **the window**, which is
+cables, `shut` / `no shut` and the checks that say whether what moved came
+back. Everything that can be ready beforehand is prep, on purpose. Each step
+has its own section below, with what to do when it says no. Running
+`switch-migrator` with no arguments opens an interactive menu that does all of
+it without flags.
 
 The three steps every migration has also exist as verbs, shorthands for the
 flags that do them (every flag still works on its own):
@@ -667,10 +671,24 @@ follows `plan.mlt_name`), with a **Plan note** saying which rule placed it. It i
   importer supplies it. The share is a preference, not a cap: a group too big
   for its share still falls through to the other pairs, and what fits nowhere
   is reported, never squeezed in.
+* **A new switch that is already in service** — devices on it already, rather
+  than fresh from ZTP — is planned around with `--read-new-switch`. It reads
+  the switches named by `--new-switch` and treats a port that already has
+  something on it as unavailable, exactly like a reserved uplink, so the sheet
+  never sends an installer to a port with a cable in it. The Plan tab's Free
+  column counts them and *Plan notes* names the switches it planned around.
+  A port counts as in use when it is connected, already carries an I-SID, or
+  auto-sense is holding it — the same signals `--preflight` warns about per
+  port, so the two cannot disagree. It is read-only and **optional**: without
+  the flag, and for any switch that cannot be reached, the plan is exactly what
+  it was, and *Plan notes* says which switch it could not read rather than
+  letting silence read as "that one is empty".
 * **One model per run.** `plan.ports` / `plan.uplinks` / `plan.media` apply to
-  every switch on `--new-switch`, so two different models in one window would
-  both be planned with the first one's port count and cages. `--preflight`
-  catches it against the real device, but only after the sheet is printed.
+  every switch on `--new-switch`. The new switches of a window are the same
+  model, so this is the shape of the work rather than a limitation; a second,
+  **smaller** model would be caught by `--preflight` against the real device,
+  by port name, in prep and before any paste. A larger one is not caught: every
+  planned port exists on it, and it is simply under-used.
 * **Mixed media** (`plan.media`): the **module belongs to the end device**.
   A link that sat in a module - fibre, DAC, a copper SFP - gets an SFP port
   and the same module again (10G SR before, 10G SR after); a fixed copper

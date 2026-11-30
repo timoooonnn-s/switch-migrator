@@ -9,6 +9,7 @@ from pathlib import Path
 from fabric_weft import parse_port_auto_sense, parse_vlans
 
 from captures import capture_set, needs
+from mlt_reads import mlts_by_id, mlts_from
 from switch_migrator import cabling_sheet, config_check, preflight, verify
 from switch_migrator.collectors.switch import Reads, collect_switch, full_vlan_name
 from switch_migrator.config import Config, SshSettings, SwitchTarget
@@ -192,8 +193,7 @@ def test_an_lacp_mlts_tagging_is_set_but_not_printed() -> None:
 def test_lacp_is_off_globally_on_a_fresh_node() -> None:
     """Without `lacp enable` in global config no port runs LACP: MLT 403 had a
     partner and stayed 'enable down', with no members."""
-    mlts = {m.mlt_id: m for m in voss_parsers.parse_mlt(
-        _read("r3_node-a_show_mlt_lacp_no_partner.txt"))}
+    mlts = mlts_by_id(_read("r3_node-a_show_mlt_lacp_no_partner.txt"))
     assert mlts[403].members == []
     running = config_check.statements(_read("r3_node-a_show_running_config.txt"))
     assert "lacp enable" not in running[""]
@@ -282,10 +282,10 @@ def test_a_generated_lacp_flex_uni_mlt_with_a_c_vid_comes_up() -> None:
     """R4-2: the MLT exactly as the generator writes it (LACP, flex-UNI, a
     c-vid on the MLT) formed with both members against an LACP partner."""
     out = _read("r4_node-a_show_mlt_lacp_flex_uni_up.txt")
-    (mlt,) = voss_parsers.parse_mlt(out)
+    (mlt,) = mlts_from(out)
     assert (mlt.mlt_id, mlt.members, mlt.current) == (403, ["1/3", "1/4"], "norm")
     assert mlt.in_datapath is True
-    assert voss_parsers.parse_mlt_lacp(out) == {403: True}
+    assert mlt.lacp is True
     model = voss_config.parse_voss_config(_read("r4_node-a_show_running_config.txt"))
     assert [(b.vlan, b.isid, b.tagging) for b in voss_config.mlt_bindings(model)[403]] \
         == [(100, 30200, "t")]
