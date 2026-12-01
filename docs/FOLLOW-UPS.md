@@ -17,6 +17,11 @@ cabling sheet's `VLAN -> I-SID` column, or `--isid-map VLAN=ISID`. The header an
 a NON-LOCAL row are real; the LOCAL row is doc-derived. When C5 arrives: add it as
 a fabric-weft fixture and to `tests/test_mac_flex_uni.py`, and fix whatever differs.
 
+Since 2026-12-01 the **collection** reads that table through the same library
+call (`collectors/switch.py:_read_isid_fdb`, D27), so one capture now settles
+both paths. Its `learned` + `LOCAL` filter is the part no capture has proved:
+six of the seven captures are empty or NON-LOCAL.
+
 ## 2. ERS aggregation from a real config
 
 **Waits on:** B1 (an ERS IST pair's running-config with SMLT, SLT and LACP).
@@ -49,4 +54,9 @@ reconcile against LLDP, and list unplaced rows instead of dropping them.
   the default. Waits on C4.7 (the company standard).
 * **Old VOSS baselines for the MAC check** (D9): a `--save-raw` folder of old
   VOSS switches holds `fdb-entry`, which `migration_check` does not read.
-  `--mac-snapshot` is the way today.
+  `--mac-snapshot` is the way today. fabric-weft has no parser for
+  `show interfaces gigabitEthernet fdb-entry` either, so reading those folders
+  means writing one; we hold two captures of it
+  (`voss_94_lab3/*show_interfaces_gigabitethernet_fdb_entry.txt`).
+  `tools/weft-sweep.py` lists it, and `show spanning-tree mstp port-role`, on
+  every run: two captures the library cannot read because nothing asks it to.

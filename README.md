@@ -167,10 +167,15 @@ needs no network at all. On an update the steps are printed again only when
 * **Damage is caught.** The payload carries a SHA-256; a mangled attachment stops
   before anything is written.
 * **What goes in:** every file git tracks, as it is on disk (uncommitted edits
-  are listed while building; untracked files are listed and left out), minus
-  `council/`; of fabric-weft only `pyproject.toml`, `README.md`, `LICENSE` and
-  `src/`. `migration_check/` and its decision records are switch-migrator's own
-  files and go in with the rest. Commit first to ship a new file.
+  are listed while building), minus `council/`; of fabric-weft its
+  `pyproject.toml`, `README.md`, `LICENSE`, `src/`, **its test suite and six of
+  its capture sets** (`WEFT_CAPTURES`) - since D27 the library reads the whole
+  migration-night path, so `pytest` in `vendor/fabric-weft` is the only way to
+  prove the parser on the server. `migration_check/` and its decision records
+  are switch-migrator's own files and go in with the rest. **A file git does not
+  have stops the build**, named, rather than being quietly left out: the shipped
+  suite would otherwise fail on the server over a module or a fixture that only
+  exists on this machine.
 * **What stays home: the capture archive.** `tests/` ships — running the suite
   in the unpacked copy is how an install is proved on a machine nobody can log
   into — but of `tests/fixtures/` only the base sets `ers/` and `voss/`
@@ -179,15 +184,43 @@ needs no network at all. On an update the steps are printed again only when
   weight for the site that gets the tool by mail — captures also should not
   leave the building twice. The tests that read one of them **skip and say
   which set is missing** (`tests/captures.py`), so the shipped suite passes:
-  586 of 698 tests run from an unpacked bundle, the other 112 report what they
-  could not prove. `tests/test_make_bundle.py` pins all three facts, the
-  unpacked run included.
+  most of it runs from an unpacked bundle and the rest report what they could
+  not prove. `tests/test_make_bundle.py` pins all three facts by building,
+  unpacking and running it, which is also the only honest way to count them -
+  so no count is written down here to go stale.
 * **One name, one content.** The name carries both `__version__`s, each of
   which must match its `pyproject.toml`. Building the same contents again is a
   no-op; different contents under an existing name are refused until you bump
   a version (`--force` overrides).
 * fabric-engine-parser has a bundle of its own, for using it on its own;
   switch-migrator does not need it.
+
+### Can the parser read our captures? (`tools/weft-sweep.py`)
+
+Every VOSS table this tool reads comes from fabric-weft (D27). This sweep runs
+the library over every Fabric Engine capture in `tests/fixtures/` - in strict
+mode, where a skipped line is a finding - and lists what it cannot read:
+
+```bash
+python3 tools/weft-sweep.py            # only what needs a look; exit 1 if anything does
+python3 tools/weft-sweep.py --all      # every capture, with its record count
+python3 tools/weft-sweep.py tests/fixtures/voss_prod
+```
+
+Run it when captures arrive. The suites on both sides pass over the captures
+each *expects*; this is the only check that asks what the library makes of the
+ones nobody tried. The first run found two defects on captures that had sat here
+for days (fabric-weft decisions 0024 and 0025) - a `show lacp interface` title
+spelled `Extention` on some 9.4 builds, which cost that command's whole answer,
+and four shapes of `show running-config verbose` that made 5257 readable lines
+unreadable in strict mode.
+
+It reports rather than fails, because "fabric-weft has no parser for this" is a
+legitimate state: today `show interfaces gigabitEthernet fdb-entry` and
+`show spanning-tree mstp port-role` are captures nothing asks the library for.
+Point it at any folder - `../fabric-engine-parser/tests/fixtures` sweeps the
+library's own 746 captures, which come back with no parse error and 57 commands
+it has no parser for yet.
 
 ## Configuration
 

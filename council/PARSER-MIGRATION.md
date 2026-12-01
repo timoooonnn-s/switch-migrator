@@ -269,6 +269,17 @@ learned rows is still request A1 in `docs/CAPTURE-REQUESTS.md`. What the move
 did buy is that the three-field filter (`learned`, `LOCAL`, a MAC) is now
 written against named fields of a record rather than against token positions.
 
+### A sixth thing the move turned up, in the bundle builder
+
+The new capture arrived with a test that reads it **by name**, and the bundle
+ships only the capture sets on a curated list. So the shipped suite would have
+failed on the server with a test that cannot find its fixture - while passing
+here. `tools/make-bundle.py:missing_modules` existed for exactly this class of
+mistake ("git does not have it, and `ship` says it should travel") but only
+looked at `.py` files. It is `missing_files` now and looks at every file the
+ship regex would carry; the capture is in both bundle lists, and
+`test_the_shipped_suite_passes_from_an_unpacked_copy` covers it.
+
 ### The third hand-made header
 
 `test_parse_isid_local_unknown_type_and_vlanid_column` had no header **at
@@ -298,6 +309,34 @@ What a future move would be, if anyone wants it:
 **Never moves:** `ers_parsers.py` (239 lines) and `ers_config.py` (328) are
 ERS/BOSS. Nothing else reads that gear, and fabric-weft is a Fabric Engine
 parser.
+
+## After the migration: the captures nobody had run through the library
+
+The five-step rule compares the records the **collector** builds, over the captures
+that carry them. That is its strength and its limit: it said nothing about
+`show lacp interface`, `show running-config`, `show isis spbm` or any other command
+on any capture nobody had tried. Both suites were green over the captures they each
+expect, which is not the same question.
+
+`tools/weft-sweep.py` asks the other one: every fabric-weft parser over all 150
+Fabric Engine captures in `tests/fixtures/`, in strict mode, with the command taken
+from each file's name. Two defects, within an hour, on captures that had been in
+this tree for days:
+
+| found | where | what it cost |
+|---|---|---|
+| `LACP Extention`, the switch's own typo, on some 9.4 builds | fabric-weft (0024) | `show lacp interface` needs all five of its per-port tables or it yields nothing: every port's LACP state, its selected aggregator and its timers. `timeout-time` is in that table and C4.7 asks what the company sets it to - the answer would have read as an empty list |
+| four shapes of `show running-config verbose`: a context restated in another case, an opener switching context with no `exit`, config mode stepped out of for one command, and three unknown openers (`router bfd`, `router vrrp`, `application`) | fabric-weft (0025, correcting 0016) | 5257 readable lines came back incomplete with 33 reported lines - and in **strict** mode, the one an exact pre/post check uses, nothing at all. Now: 3945 records, nothing skipped |
+
+Two commands stay unread, and nothing asks for them: `show interfaces
+gigabitEthernet fdb-entry` (mentioned in FOLLOW-UPS #4) and `show spanning-tree
+mstp port-role`. The sweep prints them every run rather than hiding them, which is
+why it is a tool with an exit code and not a test: "the library has no parser for
+this" is a legitimate state, and a red suite over it would get silenced.
+
+What the sweep does **not** do is check that a record is *right* - only that the
+library reads the capture without skipping a line. Being right is what the
+compare-first rule and the golden files are for.
 
 ## What the rule caught, in one place
 

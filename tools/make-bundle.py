@@ -85,7 +85,7 @@ WORK = ROOT.parent                      # the sibling checkout of the one librar
 # repository, pinned against the other by test_make_bundle.py.
 WEFT_CAPTURES = ("prod-vsp7254-voss8.10", "fe-9.4-gns3-lab6-fe-01",
                  "fe-9.4-gns3-lab6-fe-04", "fe-9.4-gns3-r5-node-a",
-                 "fe-9.4-gns3-factory")
+                 "fe-9.4-gns3-factory", "fe-9.4-gns3-r1-after-paste")
 _WEFT_KEPT = "|".join(re.escape(n) for n in WEFT_CAPTURES)
 _LIBRARY = (r"^(pyproject\.toml|README\.md|LICENSE|src/"
             # everything of its suite except the tests for ITS OWN bundling: a
@@ -190,8 +190,8 @@ def part_files(part: Part) -> list[str]:
     return sorted(names)
 
 
-def missing_modules(part: Part) -> list[str]:
-    """Python files that are not in git but that `ship` would carry if they were.
+def missing_files(part: Part) -> list[str]:
+    """Files that are not in git but that `ship` would carry if they were.
 
     Worth its own check, because nothing else notices in time. A bundle is
     built from git, so a module that is only on disk is left out - and the
@@ -209,6 +209,13 @@ def missing_modules(part: Part) -> list[str]:
     subprocess. Both are the same mistake, so both are refused here, by the
     same rule: git does not have it, and `ship` says it should travel.
 
+    It is not only about Python. A FIXTURE a shipped test reads by name is the
+    same mistake with the same shape - the dev tree has it, the bundle does
+    not, and the failure happens on the server. `tests/fixtures/
+    fe-9.4-gns3-r1-after-paste/` was exactly that: the only capture anywhere
+    with an MLT range in an I-SID binding, added together with the test that
+    reads it, and this check said nothing because it only looked at `.py`.
+
     `ls-files --others --exclude-standard` is the right source: it honours
     .gitignore, so `vendor/` and `.venv/` are out of the question, and it is
     the same list the build already prints one line each for.
@@ -216,7 +223,7 @@ def missing_modules(part: Part) -> list[str]:
     ship = re.compile(part.ship)
     site = re.compile(SITE_FILES)
     return [name for name in _git(part.root, "ls-files", "--others", "--exclude-standard")
-            if name.endswith(".py") and ship.search(name) and not site.search(name)]
+            if ship.search(name) and not site.search(name)]
 
 
 def part_version(part: Part) -> str:
@@ -291,18 +298,19 @@ def build(out_dir: Path, force: bool = False) -> Path:
     absent: list[str] = []
     for part in PARTS:
         versions.append((part.label, part_version(part)))
-        absent += [f"  {part.label}: {n}" for n in missing_modules(part)]
+        absent += [f"  {part.label}: {n}" for n in missing_files(part)]
         files += [(part.root / n, part.prefix + n) for n in part_files(part)]
     if absent:
         raise BundleError(
-            "these Python files would travel in this bundle and git does not have "
+            "these files would travel in this bundle and git does not have "
             "them, so they would be missing from it:\n" + "\n".join(absent)
             + "\n`git add` them - tracked is enough, a commit is not needed - and build "
               "again. A missing module of a shipped PACKAGE does not fail the shipped "
               "suite on this machine, because an editable install answers the import "
               "from this working tree; on the server it is an ImportError on the first "
               "command. A missing test helper fails the shipped suite, as four "
-              "collection errors inside a subprocess.")
+              "collection errors inside a subprocess, and a missing fixture as "
+              "a test that cannot find its capture.")
     version = versions[0][1]
     name = "-".join([f"{FOLDER}-bundle-{version}",
                      *(f"{label}-{ver}" for label, ver in versions[1:])]) + ".py"

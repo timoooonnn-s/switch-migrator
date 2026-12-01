@@ -151,7 +151,7 @@ def test_the_shipped_suite_passes_from_an_unpacked_copy(bundle: tuple[ModuleType
     assert "skipped" in summary, summary      # the sets that stayed home, reported
 
 
-def test_a_python_file_the_bundle_would_carry_but_git_has_not_is_refused(
+def test_a_file_the_bundle_would_carry_but_git_has_not_is_refused(
         tmp_path: Path) -> None:
     """The one thing running the shipped suite cannot prove.
 
@@ -165,25 +165,31 @@ def test_a_python_file_the_bundle_would_carry_but_git_has_not_is_refused(
     developer's tree, 692 tests passed, and the same folder on the work server
     is an ImportError on the first command. So the builder checks the files
     instead of trusting the imports.
+
+    Not only Python: a FIXTURE a shipped test reads by name fails the same way
+    and in the same place, which is why this check is about every file `ship`
+    would carry.
     """
     mb = _load()
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     part = mb.Part("thing", tmp_path, "", r"^(pkg/|tests/)", "pkg/__init__.py", "nothing")
-    for folder in ("pkg", "tests", "docs"):
+    for folder in ("pkg", "tests", "tests/fixtures", "tests/fixtures/cap", "docs"):
         (tmp_path / folder).mkdir()
     for name in ("pkg/__init__.py", "pkg/gone.py", "tests/helper.py",
-                 "docs/notes.py", "pkg/notes.md"):
+                 "docs/notes.py", "pkg/notes.md",
+                 "tests/fixtures/cap/show_thing.txt"):
         (tmp_path / name).write_text("")
 
-    missing = mb.missing_modules(part)
-    # a package module and a test helper are the same mistake and both are named
-    assert missing == ["pkg/__init__.py", "pkg/gone.py", "tests/helper.py"]
-    # what `ship` keeps out anyway is not missing, and nor is a non-Python file
+    missing = mb.missing_files(part)
+    # a package module and a test helper are the same mistake and both are
+    # named - and so is a fixture a shipped test reads by name
+    assert missing == ["pkg/__init__.py", "pkg/gone.py", "pkg/notes.md",
+                       "tests/fixtures/cap/show_thing.txt", "tests/helper.py"]
+    # what `ship` keeps out anyway is not missing
     assert "docs/notes.py" not in missing
-    assert "pkg/notes.md" not in missing
 
     subprocess.run(["git", "-C", str(tmp_path), "add", "pkg", "tests"], check=True)
-    assert mb.missing_modules(part) == []
+    assert mb.missing_files(part) == []
 
 
 def test_the_library_ships_the_capture_sets_its_own_bundle_ships() -> None:
