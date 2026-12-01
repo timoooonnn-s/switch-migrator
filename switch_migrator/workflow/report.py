@@ -233,4 +233,7 @@ def _add_checks(report: Report, audits: list[SwitchAudit], opts: ReportOptions) 
         by_name = {a.name: a for a in audits}
         report.preflight = [preflight.check(name, text, by_name.get(name))
                             for name, text in sorted(opts.preflight.items())]
+        # the one check no single switch can answer: both peers of a vIST pair
+        # need the same 'lacp smlt-sys-id' (C4.1)
+        preflight.check_pair(report.preflight, audits)
         report.sections["preflight"] = [build_preflight(report.preflight)]

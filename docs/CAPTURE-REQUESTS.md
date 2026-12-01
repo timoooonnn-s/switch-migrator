@@ -1,7 +1,45 @@
 # What the tool still needs from you
 
-Every item names the finding or feature it unblocks. Captures are **text**, not
-screenshots.
+**Everything open, in one list — 2026-11-30.** Nothing below is blocking the
+work; each item unblocks one thing that is currently a guess. The decisions take
+a sentence each and need no device, so they are first.
+
+## Decisions — no device, no capture, one line each
+
+| # | The question | What it unblocks |
+|---|---|---|
+| C4.4 | ERS servers with LACP: is the **LACP key** an MLT id, or free-form? | idea 3 |
+| C4.5 | How many days before a window is the plan made, and is a fresh read of the old switches allowed on the night? | `--changes-since` and how stale a snapshot may be |
+| R9 | On a flex-UNI DC leaf, is it ever **VLAN** config rather than an I-SID? | the renderer's I-SID-by-default choice |
+| R18 | Which RHEL, and is the package index PyPI or an internal mirror? | a mirror could serve `fabric-weft` by name and close D13's dependency-confusion gap |
+| R14–R17 | AixBOMS columns: the exact shape of `switch(unit)x(port)`; one row per fibre strand or per link; do patch panels get their own rows; who updates it after a migration | the importer's design, before the export arrives |
+
+## Captures from work — one folder per switch, anonymised first
+
+| # | What | What it unblocks |
+|---|---|---|
+| **C4.7** | The LACP standard, which needs a real switch to read rather than an answer from memory: on a finished leaf, `show running-config` of one **LACP member port** (is `lacp timeout-time short` there?) and the **global** `lacp enable` line. C2 below carries both if its MLT is an LACP one | every LACP line the generator writes - today `timeout-time` is left at the default and the file sets `lacp enable` itself |
+| **C2** | A finished production leaf with an LACP server MLT: `show running-config` (MLT, port and I-SID sections) plus `show lacp` | your standard by example, instead of reconstructed from one port |
+| **C6** | One finished access port's config block, verbatim — `interface gigabitEthernet 1/x` through `exit`, plus the MLT block if it is a LAG member | **R21**: every line of `plan.port_lines` is a guess today, including whether `slpp-guard` and `spanning-tree mstp edge-port` are inert and whether `bpduguard` belongs there |
+| **C1** | A new FE switch fresh from your ZTP: `show running-config`, `show sys-info`, `show interfaces gigabitEthernet state`, `show isis interface`, `show interfaces gigabitEthernet auto-sense` | the baseline to subtract, and which ports are NNI |
+| **C5** | One production flex-UNI leaf's I-SID MAC table: `show i-sid mac-address-entry`, `show interfaces gigabitEthernet i-sid`, `show mlt` | the `LOCAL` FDB row the GNS3 image cannot produce |
+| **C3** | AixBOMS export of one switch or one rack, CSV **and** Excel | the importer, and `Link.location` for locality-aware balancing (D26) |
+| **B1–B3** | ERS from work: one ERS in an IST pair with an LACP/SMLT server, a standalone ERS access switch, and `show interfaces gbic-info` | no production ERS capture exists at all, and ERS is the main source platform |
+
+**Answered on 2026-11-30, nothing more needed:** C4.1 (ZTP sets
+`lacp smlt-sys-id`, so the generated file only names it and `--preflight` now
+checks it, on each switch and across the pair), C4.3 (an off-convention I-SID is
+reused and marked `[!]` - today's behaviour, confirmed), R6 (a downstream switch
+is planned like any other link and flagged, `downstream_switch_patterns`), R22
+part 2 (one model per window) and R23 (a new switch already in service).
+
+Also in `council/OPEN-QUESTIONS.md`, with the analysis behind each: the R-items
+above, and the ones already answered (R18–R23).
+
+---
+
+Every item below names the finding or feature it unblocks. Captures are
+**text**, not screenshots.
 
 * **Lab output (section A): paste it into this file**, into the empty `text`
   block under each item. Paste the terminal as it is, prompts included, so each

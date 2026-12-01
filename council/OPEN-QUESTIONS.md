@@ -39,6 +39,17 @@ Inferred by the council, **please confirm or correct**:
 
 ## Round 2 — still open
 
+> **Most of this section is now answered, by the round-2 table above or by what
+> was built since** (2026-11-30). The allocator exists: R1 (the last N ports
+> are the uplinks) is `--new-uplinks`; R2 (old switch, then old port) is the
+> order; R3, R4, R5, R7, R8, R10, R11 and R12 are answered in the table and
+> built as D2/D10/D21/D26, and R8's "filled in order" was superseded by D26's
+> balanced split. What is genuinely still open here is **R6** (downstream
+> switches), the second half of **R9** (is it ever VLAN config on a flex-UNI DC
+> leaf), and all of **AixBOMS: R13-R17**. Those three are in the one list at the
+> top of [../docs/CAPTURE-REQUESTS.md](../docs/CAPTURE-REQUESTS.md); the finer
+> questions below are kept because they say what the answers have to cover.
+
 ### The port allocator (blocks phase 1)
 
 **R1. Ports the allocator must never use on a new switch.** Which ports are
@@ -143,6 +154,10 @@ for the next weeks is the next window rather than a backlog (D25).
 
 ## Capture requests (still wanted)
 
+> The user-facing version of this list, in priority order and with the
+> decisions that need no device separated out, is at the top of
+> [../docs/CAPTURE-REQUESTS.md](../docs/CAPTURE-REQUESTS.md).
+
 Text output, not screenshots. Blurring is fine, but **replace names with
 substitutes of the same length** (e.g. `gx-11-s72-p1` → `aa-00-a00-a0`) —
 some tables are parsed by column position.
@@ -245,3 +260,17 @@ back into the plan for the next window. `--check-config` would see it
 afterwards as EXTRA, "something on the switch the file didn't ask for", with no
 way to say "and it should be in the file next time". That is a feature, and
 nobody has asked for it yet.
+
+
+### Answered 2026-11-30 (see D33)
+
+* **C4.1** `lacp smlt-sys-id` — *ZTP sets it; only check it.* Built: two
+  `--preflight` checks, per switch and across the pair.
+* **C4.3** an off-convention I-SID — *reuse it, keep the `[!]` mark.* Today's
+  behaviour, confirmed.
+* **R6** downstream switches — *flag them, same placement.* Built:
+  `PortState.downstream`, `downstream_switch_patterns`, a sheet note and one
+  line in Plan notes.
+* **C4.7** the LACP standard — *not answered on purpose:* "I need to check
+  that. Don't want to give you fake news." Now a capture request: one LACP
+  member port's config and the global `lacp enable`, read off a finished leaf.

@@ -290,6 +290,11 @@ def _link(audit: SwitchAudit, p: PortState) -> Link:
         flags.append("uncertain: was down - check a device is really there")
     elif p.usage == usage.DEGRADED:
         flags.append("down leg of a live MLT - check the cable")
+    if p.downstream:
+        # planned like any other attachment, flagged because its port config is
+        # not a server's (R6, answered 2026-11-30)
+        flags.append(f"downstream switch - check the port config by hand "
+                     f"({p.downstream})")
     return Link(audit.name, p.port, p.uid, p.usage,
                 p.lldp_neighbor or p.lldp_neighbor_ip or p.name, p.mlt_id, flags,
                 unit=_unit(audit.platform, p.port),
@@ -712,7 +717,19 @@ def allocate(atts: list[Attachment], new_switches: list[str], layout: Layout,
     if layout.mixed:
         _unknown_media_hint(plan)
     _pair_split_hint(plan, pair_list)
+    _downstream_hint(plan)
     return plan
+
+
+def _downstream_hint(plan: MigrationPlan) -> None:
+    """Name the ports whose neighbour is another switch, once, for the notes."""
+    where = sorted({f"{m.link.old_switch} {m.link.old_port}" for m in plan.moves
+                    if any(f.startswith("downstream switch") for f in m.link.flags)})
+    if where:
+        plan.hints.append(
+            f"check: {len(where)} port(s) have another switch on them, not an end "
+            f"device - {', '.join(where)}. They are planned like any other link; "
+            f"their port config is the part to look at by hand.")
 
 
 def _numbers(ports: Iterable[str], layout: Layout) -> set[int]:

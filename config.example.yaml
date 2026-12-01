@@ -41,6 +41,19 @@ core_switch_patterns:
   - "core-*"
   - "agg-*"
 
+# --- Downstream switches --------------------------------------------------------
+# LLDP sysnames of switches that hang BELOW the old switches, rather than above
+# them. Unlike a core uplink these are migrated like any other link - same port,
+# same placement - but they are flagged in Plan notes and in the sheet's note
+# column, because a switch's port config is not a server's: the spanning-tree
+# and bpdu-guard lines an access port gets are the part to look at by hand.
+# A neighbour whose LLDP SysDescr names a switch family (VSP, VOSS, Fabric
+# Engine, Ethernet Routing Switch, Baystack, EXOS, Summit, or simply the word
+# "Switch") is flagged without being listed here; this is for everything else.
+downstream_switch_patterns: []
+#  - "acc-sw-*"
+#  - "tor-*"
+
 # --- VLAN <-> I-SID convention ---------------------------------------------------
 # Used to derive the EXPECTED I-SID for a VLAN. Because your I-SIDs use
 # different possible prefixes, list every offset in use; the tool checks all

@@ -8,10 +8,18 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from fabric_weft import (
+    DeviceError,
     WeftError,
+    parse_isid_mac_entries,
+    parse_isids,
     parse_mlts,
     parse_port_auto_sense,
+    parse_port_interfaces,
+    parse_port_isids,
+    parse_port_states,
     parse_virtual_ist,
+    parse_vlan_isids,
+    parse_vlan_members,
     parse_vlans,
 )
 
@@ -30,7 +38,7 @@ from switch_migrator.models import (
     VlanInfo,
     tagging_summary,
 )
-from switch_migrator.parsers import ers_config, ers_parsers, voss_config, voss_parsers
+from switch_migrator.parsers import ers_config, ers_parsers, voss_config
 from switch_migrator.parsers.common import (
     PORT_RE,
     name_says_ist,
@@ -41,6 +49,7 @@ from switch_migrator.parsers.common import (
 )
 from switch_migrator.usage import (
     classify_audit,
+    format_last_change,
     parse_release_and_model,
     parse_uptime_days,
     reclassify,
@@ -261,7 +270,102 @@ def _collect_voss(audit: SwitchAudit, runner: CommandSource) -> None:
     # `show vlan i-sid` may not list
     out = _run(audit, runner, "show interfaces gigabitEthernet i-sid", required=False)
     if out:
-        _merge_port_isids(audit, voss_parsers.parse_port_isid(out))
+        _merge_port_isids(audit, _read_port_isids(audit, out))
+
+
+def _read_vlan_isids(audit: SwitchAudit, out: str) -> list[VlanInfo]:
+    """`show vlan i-sid` -> the VLAN/I-SID spine, read by fabric-weft.
+
+    This is the one read the whole plan hangs off: which VLAN carries which
+    service. 9.x prints the VLAN's OWN name between the two, and a release read
+    as the other glued two names into one cell - which then travelled into
+    every sheet's name column and into the fabric's I-SID names. The library
+    cuts by column with the overflow tolerance, so a VLAN name longer than its
+    column pushes the I-SID name right instead of bleeding into it
+    (fabric-weft decision 0018).
+
+    `vlan_type` is deliberately not set here: it comes from `show vlan basic`
+    a few lines later, and this table does not print it.
+    """
+    vlans: list[VlanInfo] = []
+    try:
+        result = parse_vlan_isids(out)
+    except WeftError as exc:
+        audit.errors.append(f"'show vlan i-sid' could not be read: {exc}")
+        return vlans
+    for row in result:
+        vlans.append(VlanInfo(vlan_id=row.vlan_id, isid=row.isid,
+                              name=row.vlan_name or "",
+                              isid_name=row.isid_name or ""))
+    for skipped in result.skipped:
+        audit.errors.append(
+            f"'show vlan i-sid': a row could not be read ({skipped.reason}) - "
+            f"that VLAN's I-SID is missing, and the plan is built on this table")
+    return vlans
+
+
+def _read_vlan_members(audit: SwitchAudit, out: str) -> dict[int, list[str]]:
+    """`show vlan members` -> {vlan: configured member ports}, by fabric-weft.
+
+    A VLAN the table lists with NO members is left OUT of the answer rather
+    than mapped to an empty list, which is what the local parser did and what
+    the one caller needs: it writes `vlan.members = members.get(id, what it
+    had)`, so an empty list would WIPE a membership another source knew. On a
+    flex-UNI box that is the normal case - membership is per I-SID there and
+    this table is legitimately empty - and the read is documented as "never
+    load-bearing". Absence of data must not overwrite data.
+
+    The library reads the wrapped PORT MEMBER column (a long list broken after
+    a comma) and guesses a breakout range's channel count, which is right here:
+    membership is joined against the real port table, so a port that does not
+    exist is dropped there, while one left out silently loses its VLAN
+    (fabric-weft decision 0020).
+    """
+    members: dict[int, list[str]] = {}
+    try:
+        result = parse_vlan_members(out)
+    except WeftError as exc:
+        audit.warnings.append(f"'show vlan members' could not be read: {exc}")
+        return members
+    for row in result:
+        if row.ports:
+            members[row.vlan_id] = list(row.ports)
+    for skipped in result.skipped:
+        audit.warnings.append(
+            f"'show vlan members': a row could not be read ({skipped.reason}) - "
+            f"that VLAN's port membership is missing from the report")
+    return members
+
+
+def _read_port_isids(audit: SwitchAudit, out: str) -> list[PortIsidRow]:
+    """`show interfaces gigabitEthernet i-sid` -> the rows the collector keeps.
+
+    Read by fabric-weft; the shape stays the collector's own, so nothing
+    downstream of `audit.port_isid_rows` changes. The library's record carries
+    more than this (the I-SID type, its name, the origin flags, BPDU,
+    mac-suni); only the three fields the sheets and the preflight read are
+    taken, and the rest waits for a consumer that wants it.
+
+    The VLAN is VLANID, falling back to C-VID: a switched-UNI row prints
+    'N/A' for the platform VLAN because a flex-UNI box has none, and the c-vid
+    is then the VLAN the service actually carries.
+    """
+    rows: list[PortIsidRow] = []
+    try:
+        result = parse_port_isids(out)
+    except WeftError as exc:
+        audit.errors.append(f"'show interfaces gigabitEthernet i-sid' could not "
+                            f"be read: {exc}")
+        return rows
+    for row in result:
+        vlan = row.vlan_id if row.vlan_id is not None else row.customer_vid
+        rows.append({"port": row.port, "isid": row.isid, "vlan": vlan})
+    for skipped in result.skipped:
+        audit.errors.append(
+            f"'show interfaces gigabitEthernet i-sid': a row could not be read "
+            f"({skipped.reason}) - if it is a port's I-SID, that port's service "
+            f"is missing from the plan and from the comparison")
+    return rows
 
 
 def _read_mlts(audit: SwitchAudit, out: str) -> list[MltState]:
@@ -321,6 +425,87 @@ def _programmed(column: str | None) -> bool | None:
     return "LOCAL" in column.upper() or "REMOTE" in column.upper()
 
 
+def _read_port_states(audit: SwitchAudit, out: str) -> list[PortState]:
+    """`show interfaces gigabitEthernet state` -> the preferred port-state
+    source, read by fabric-weft.
+
+    The shape stays the collector's own: `state_reason` is a string ('' where
+    the switch printed '--'), and `last_change` the DATE column as text, which
+    is what the sheets and `usage.reclassify` already read. The library returns
+    a real `datetime` for it and REFUSES a row whose DATE is in a shape it
+    cannot read, instead of leaving the stamp in REASON and reporting the port
+    as never having changed state (its decision 0005).
+
+    A refused row means that port is not in this answer at all, so it is a
+    warning naming the row. The `interface` variant below is read next and
+    appends a port this table lost, with its admin/oper state but no date -
+    and if that variant is refused too, the port is missing from the sheet
+    with the warning saying so. That is the trade decision 0005 makes: a port
+    nobody can see is looked at, while a port that claims it has never changed
+    state since boot reads as decommissioned and gets planned as unused.
+    """
+    states: list[PortState] = []
+    try:
+        result = parse_port_states(out)
+    except DeviceError as exc:
+        # this release does not know the variant - the caller tries the next
+        log.info("[%s] %s", audit.name, exc)
+        return states
+    except WeftError as exc:
+        audit.warnings.append(
+            f"'show interfaces gigabitEthernet state' could not be read ({exc})")
+        return states
+    for row in result:
+        states.append(PortState(
+            port=row.port, admin_up=row.admin_up, oper_up=row.oper_up,
+            state_reason=row.reason or "",
+            last_change=format_last_change(row.changed_at)))
+    for skipped in result.skipped:
+        audit.warnings.append(
+            f"'show interfaces gigabitEthernet state': a row could not be read "
+            f"({skipped.reason}) - that port is left out of the port state; "
+            f"check it by hand: {skipped.line.strip()!r}")
+    return states
+
+
+def _read_port_interfaces(audit: SwitchAudit, out: str) -> list[PortState]:
+    """`show interfaces gigabitEthernet [interface]` -> port state and the
+    media type, read by fabric-weft.
+
+    Second in the fallback chain, and the only source of `media` (the
+    DESCRIPTION column: '10GbSR', 'Gbic1000BaseT'). The library's record also
+    carries the ifindex, LINK TRAP, PORT LOCK, MTU and the port's own MAC;
+    nothing reads those yet.
+
+    What the local parser did and this does not: read a capture with no header
+    at all, by scanning every line for a port id followed by two up/down
+    tokens. That fallback had no caller - the collector feeds it the output of
+    a real command, which always prints its header first - and it was not
+    harmless: given a Port STATE table it read the PORTSTATE column as the
+    media type and reported every port's media as 'up'. The library says "no
+    table with the columns INDEX DESCRIPTION MTU" instead, which is the honest
+    answer.
+    """
+    ports: list[PortState] = []
+    try:
+        result = parse_port_interfaces(out)
+    except DeviceError as exc:
+        log.info("[%s] %s", audit.name, exc)
+        return ports
+    except WeftError as exc:
+        audit.warnings.append(
+            f"'show interfaces gigabitEthernet interface' could not be read ({exc})")
+        return ports
+    for row in result:
+        ports.append(PortState(port=row.port, media=row.description,
+                               admin_up=row.admin_up, oper_up=row.oper_up))
+    for skipped in result.skipped:
+        audit.warnings.append(
+            f"'show interfaces gigabitEthernet interface': a row could not be "
+            f"read ({skipped.reason}): {skipped.line.strip()!r}")
+    return ports
+
+
 def _read_voss_ports(audit: SwitchAudit, runner: CommandSource) -> None:
     # Port-state fallback chain: which variants exist differs across 8.x
     # releases. First command that yields ports wins. The plain
@@ -330,17 +515,17 @@ def _read_voss_ports(audit: SwitchAudit, runner: CommandSource) -> None:
     # session. Both variants below are one narrow row per port and carry the
     # ADMIN/OPER state we actually need.
     port_sources = (
-        ("show interfaces gigabitEthernet state", voss_parsers.parse_port_state),
-        ("show interfaces gigabitEthernet interface", voss_parsers.parse_ports),
+        ("show interfaces gigabitEthernet state", _read_port_states),
+        ("show interfaces gigabitEthernet interface", _read_port_interfaces),
     )
-    for command, parser in port_sources:
+    for command, read in port_sources:
         # once we already have the port state, a later variant only adds the
         # media type - its absence on this release is not worth a warning
         out = _run(audit, runner, command, required=False,
                    absent_ok=bool(audit.ports))
         if not out:
             continue
-        parsed = parser(out)
+        parsed = read(audit, out)
         if not parsed:
             continue
         if not audit.ports:
@@ -413,7 +598,7 @@ def _read_vlan_basic(audit: SwitchAudit,
 def _read_voss_vlans(audit: SwitchAudit, runner: CommandSource) -> None:
     out = _run(audit, runner, "show vlan i-sid", required=True)
     if out:
-        audit.vlans = voss_parsers.parse_vlan_isid(out)
+        audit.vlans = _read_vlan_isids(audit, out)
     out = _run(audit, runner, "show vlan basic", required=False)
     names, types = _read_vlan_basic(audit, out) if out else ({}, {})
     for vlan in audit.vlans:
@@ -426,7 +611,7 @@ def _read_voss_vlans(audit: SwitchAudit, runner: CommandSource) -> None:
     # and quiet - not every release has it and it is never load-bearing
     out = _run(audit, runner, "show vlan members", required=False, absent_ok=True)
     if out:
-        members = voss_parsers.parse_vlan_members(out)
+        members = _read_vlan_members(audit, out)
         for vlan in audit.vlans:
             vlan.members = members.get(vlan.vlan_id, vlan.members)
 
@@ -526,10 +711,59 @@ def _collect_fdb(audit: SwitchAudit, runner: CommandSource
     # verification on the new switches found no MAC on any of them
     out = _run(audit, runner, "show i-sid mac-address-entry", required=False,
                absent_ok=True)
-    for key, entries in (voss_parsers.parse_isid_mac_table(out) if out else {}).items():
+    for key, entries in (_read_isid_fdb(audit, out) if out else {}).items():
         known = {mac for mac, _ in table.get(key, [])}
         table.setdefault(key, []).extend(e for e in entries if e[0] not in known)
     return table
+
+
+# the I-SID FDB prints an MLT by id ('MLT-401') or by its name; a front port is
+# 'Port-1/7', and 'Port-cpp' is the CPU, which is nobody's access port
+_FDB_MLT = re.compile(r"^MLT-(\d+)$", re.IGNORECASE)
+
+
+def _read_isid_fdb(audit: SwitchAudit, out: str
+                   ) -> dict[str, list[tuple[str, int | None]]]:
+    """`show i-sid mac-address-entry` -> {interface: [(mac, None)]}, by
+    fabric-weft, in the shape `parse_mac_table` returns.
+
+    Flex-UNI (Switched UNI) MACs live in the I-SID FDB, not the VLAN FDB
+    (decision 0007), and every port the new-switch config writes is flex-UNI.
+
+    Only `learned` + `LOCAL` rows are a port of THIS switch: a NON-LOCAL row
+    was learned over the fabric, so its interface is the uplink, and an
+    IST_PEER row sits on the vIST peer's leg. Counting either would put the
+    whole fabric's MACs on one uplink port and make a re-patched link look
+    alive wherever it landed.
+
+    No VLAN is returned with the MAC (the `None`): this table names the I-SID,
+    and the VLAN a c-vid maps to is the sheets' business, not the FDB's.
+    """
+    found: dict[str, list[tuple[str, int | None]]] = {}
+    try:
+        result = parse_isid_mac_entries(out)
+    except WeftError as exc:
+        audit.warnings.append(
+            f"'show i-sid mac-address-entry' could not be read ({exc}) - the "
+            f"MACs of every flex-UNI port are missing from this collection")
+        return found
+    for row in result:
+        if row.status.lower() != "learned" or row.entry_type.upper() != "LOCAL":
+            continue
+        mlt = _FDB_MLT.match(row.interface)
+        if row.port:
+            key = row.port
+        elif mlt:
+            key = f"mlt:{mlt.group(1)}"      # fanned out to the members later
+        else:
+            key = f"name:{row.interface}"    # real VOSS prints the MLT's NAME
+        found.setdefault(key, []).append((row.mac, None))
+    for skipped in result.skipped:
+        audit.warnings.append(
+            f"'show i-sid mac-address-entry': a row could not be read "
+            f"({skipped.reason}) - that MAC is missing from the port it was "
+            f"learned on: {skipped.line.strip()!r}")
+    return found
 
 
 def _collect_vlan_fdb(audit: SwitchAudit, runner: CommandSource
@@ -806,6 +1040,38 @@ def _enrich_migration_fields(audit: SwitchAudit, runner: CommandSource,
             required=False, absent_ok=True))
 
 
+def _read_isid_mlt_endpoints(audit: SwitchAudit, out: str) -> dict[int, set[int]]:
+    """`show i-sid` -> {MLT id: the I-SIDs it is an endpoint of}, by fabric-weft.
+
+    Per-port tables do not list MLT endpoints at all (`show interfaces
+    gigabitEthernet i-sid` prints '4 out of 6'), so this is the only place an
+    MLT's services are read on a switch whose config was not.
+
+    Both kinds of membership count: an MLT named in a binding (`c2200:401-402`
+    or `u:403` - c-vid and untagged-traffic) and an MLT that is a plain member
+    of a CVLAN I-SID's VLAN, which 9.x prints without a prefix. The holder is
+    the same MLT and the service is the same service; which of the two it was
+    is a question nothing downstream asks.
+    """
+    endpoints: dict[int, set[int]] = {}
+    try:
+        result = parse_isids(out)
+    except WeftError as exc:
+        audit.warnings.append(f"'show i-sid' could not be read ({exc}) - an MLT's "
+                              f"services could not be compared")
+        return endpoints
+    for row in result:
+        for mlt_id in ({b.mlt_id for b in row.mlt_bindings}
+                       | set(row.vlan_member_mlts)):
+            endpoints.setdefault(mlt_id, set()).add(row.isid)
+    for skipped in result.skipped:
+        audit.warnings.append(
+            f"'show i-sid': a row could not be read ({skipped.reason}) - if that "
+            f"service is on an MLT, the check that says whether a re-patched "
+            f"link came back does not know about it: {skipped.line.strip()!r}")
+    return endpoints
+
+
 def _read_mlt_services(audit: SwitchAudit, runner: CommandSource) -> None:
     """The I-SIDs of each MLT, from `show i-sid`, when no config was read.
 
@@ -815,7 +1081,7 @@ def _read_mlt_services(audit: SwitchAudit, runner: CommandSource) -> None:
     out = _run(audit, runner, "show i-sid", required=False, absent_ok=True)
     if not out:
         return
-    endpoints = voss_parsers.parse_isid_mlt_endpoints(out)
+    endpoints = _read_isid_mlt_endpoints(audit, out)
     for mlt in audit.mlts:
         # as bindings, so the I-SID survives the report's resolution step
         # (which rebuilds every holder's I-SID list from its bindings)

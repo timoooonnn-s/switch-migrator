@@ -47,6 +47,20 @@ _DATE_FORMATS = ("%m/%d/%y %H:%M:%S", "%m/%d/%Y %H:%M:%S",
                  "%m/%d/%y", "%m/%d/%Y")
 
 
+def format_last_change(when: datetime | None) -> str:
+    """A last-change stamp in the spelling `parse_last_change_days` reads.
+
+    The DATE column is collected by fabric-weft, which returns a `datetime`;
+    `PortState.last_change` is a string, because the age in days is computed
+    against the age of the RUN and not of the collection. The pair lives here
+    so the two spellings cannot drift apart: whatever this writes, the parser
+    below reads. It is the spelling every real capture prints
+    (`11/22/26 11:51:53`), so a switch's own output and a re-formatted one look
+    the same on a sheet.
+    """
+    return when.strftime(_DATE_FORMATS[0]) if when is not None else ""
+
+
 def parse_last_change_days(raw: str, now: datetime | None = None) -> int | None:
     """Age in days of a `MM/DD/YY HH:MM:SS` last-change stamp, or None."""
     raw = (raw or "").strip()
@@ -339,6 +353,49 @@ def mark_uplinks(audit: SwitchAudit, patterns: Iterable[str]) -> None:
         mlt.is_uplink = any(m in uplink_ports for m in mlt.members)
 
 
+# SysDescr words that mean the neighbour is network gear, not an end device.
+# Deliberately short: the families this estate has, plus the word any switch
+# puts in its description. Anything else goes in `downstream_switch_patterns`,
+# and a wrong guess here costs an engineer one glance, not a wrong plan.
+SWITCH_DESCR_WORDS = ("vsp", "voss", "fabric engine", "fabricengine", "ethernet "
+                      "routing switch", "baystack", "exos", "summit", "switch")
+
+
+def mark_downstream_ports(audit: SwitchAudit, patterns: Iterable[str]) -> None:
+    """Name the ports whose neighbour is another switch rather than a device.
+
+    The user's answer to R6 (2026-11-30): *flag them, same placement.* A
+    downstream switch is migrated exactly like a server - same port, same
+    placement rules - but its port config is not a server's: spanning-tree and
+    the bpdu-guard set an access port gets are the lines someone has to look at
+    by hand. So this marks, and nothing more.
+
+    Two signals, either of which is enough for a flag:
+
+    * the neighbour's sysname matches `downstream_switch_patterns` from
+      config.yaml, the same mechanism `core_switch_patterns` uses for uplinks;
+    * its SysDescr names a switch family (`SWITCH_DESCR_WORDS`). A switch says
+      what it is in its own description, and this tool already reads those
+      descriptions to tell platforms apart.
+
+    An uplink is left alone: it is already excluded from the plan, and calling
+    it "downstream" would be wrong as well as useless.
+    """
+    globs = list(patterns)
+    for port in audit.ports:
+        port.downstream = ""
+        if port.is_uplink:
+            continue
+        name = port.lldp_neighbor
+        if name and any(fnmatch.fnmatch(name.lower(), g.lower()) for g in globs):
+            port.downstream = f"neighbour {name} matches downstream_switch_patterns"
+            continue
+        descr = port.lldp_sys_descr.lower()
+        if descr and any(word in descr for word in SWITCH_DESCR_WORDS):
+            port.downstream = (f"neighbour says it is network gear: "
+                               f"{port.lldp_sys_descr!r}")
+
+
 def mark_infrastructure_mlts(audit: SwitchAudit,
                              excluded_vlans: Set[int]) -> None:
     """Name the aggregations that carry the fabric rather than a device.
@@ -409,6 +466,8 @@ def reclassify(audits: Iterable[SwitchAudit], cfg: Config,
     """
     for audit in audits:
         mark_uplinks(audit, cfg.core_switch_patterns)
+        # after the uplinks: an uplink is never also 'downstream'
+        mark_downstream_ports(audit, cfg.downstream_switch_patterns)
         mark_infrastructure_mlts(audit, cfg.excluded_vlans)
         if any(p.usage for p in audit.ports):
             classify_audit(audit, unused_after_days=cfg.unused_after_days,

@@ -1260,6 +1260,27 @@ SNMP users and SPB identity the config itself contains. Only
 `--extract-config`, which exists to produce a neutralized version of it, keeps
 the original.
 
+### What will it put on a switch? (`explain-config`)
+
+```bash
+switch-migrator explain-config
+```
+
+Prints every line the config generator can emit, with the `config.yaml` keys
+that change each part. Needs no config, no credentials and no device.
+
+It is **the real generator**, run over one old switch built to carry every
+shape it has a branch for: a port with a tagged and an untagged service, a VLAN
+whose I-SID did not resolve, a port whose tagging the old switch never said, an
+LACP aggregation with one leg per old unit, an admin-down port, and a
+downstream switch. So it cannot drift from what the tool actually writes — a
+document of the lines would, and that is why there is no template file to read
+instead. The parts that vary from site to site are in `config.yaml`
+(`plan.port_lines`, `plan.mlt_name`, `isid_conventions`, `excluded_vlans`,
+`downstream_switch_patterns`); everything else is the flex-UNI model itself or
+is decided per port, and both live in Python because `ruff` and `mypy --strict`
+read Python and because `config_check.py` parses the same statements back.
+
 ### Anonymising captures (`anonymize`)
 
 ```bash
@@ -1665,7 +1686,6 @@ switch_migrator/        # the migrator; `switch-migrator` on the command line
 │   ├── switch.py       # legacy switch collection (VOSS + ERS)
 │   └── dvr.py          # DvR fabric-state collection + merge
 ├── parsers/
-│   ├── voss_parsers.py # VOSS/Fabric Engine CLI parsers
 │   ├── voss_config.py  # VOSS running-config -> per-port VLAN/I-SID + tagging
 │   ├── ers_parsers.py  # ERS/BOSS CLI parsers
 │   ├── ers_config.py   # ERS running-config -> L2 model + tagging

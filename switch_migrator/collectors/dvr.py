@@ -18,11 +18,16 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from fabric_weft import WeftError, parse_dvr_interfaces
+from fabric_weft import (
+    WeftError,
+    parse_dvr_interfaces,
+    parse_isids,
+    parse_spbm_isids,
+    parse_vlan_isids,
+)
 
 from switch_migrator.connection import CommandError, CommandSource
 from switch_migrator.models import FabricState
-from switch_migrator.parsers import voss_parsers
 
 log = logging.getLogger(__name__)
 
@@ -93,37 +98,92 @@ def _merge_dvr_interfaces(name: str, out: str, fabric: FabricState) -> None:
 
 
 def _merge_fabric_isids(name: str, out: str, fabric: FabricState) -> None:
-    for announced in voss_parsers.parse_isis_spbm_isid(out):
-        rec = fabric.get_or_create(announced["isid"])
-        rec.sources.add(announced["type"])
+    """`show isis spbm i-sid all` -> which I-SIDs the fabric advertises.
+
+    Read by fabric-weft. HOST_NAME is the node ADVERTISING the service, and it
+    is the one field here that has to be exact: a truncated switch name matches
+    nothing in the comparison, so the I-SID reads as advertised by nobody. That
+    is what it did until the library's SPBM table was opted into the
+    column-overflow tolerance (its decision 0018, corrected 2026-11-30).
+
+    The B-VLAN column is deliberately not read: it is the fabric's own
+    transport VLAN, not a customer VLAN, and nothing here wants it.
+    """
+    try:
+        result = parse_spbm_isids(out)
+    except WeftError as exc:
+        fabric.dvr_errors.append(
+            f"{name}: 'show isis spbm i-sid all' could not be read: {exc}")
+        return
+    for announced in result:
+        rec = fabric.get_or_create(announced.isid)
+        rec.sources.add(announced.origin.lower())
         rec.seen_on.add(name)
-        if announced["host"]:
-            rec.hosts.add(announced["host"])
+        if announced.host_name:
+            rec.hosts.add(announced.host_name)
+    for line in result.skipped:
+        fabric.dvr_errors.append(
+            f"{name}: a 'show isis spbm i-sid all' row could not be read "
+            f"({line.reason}) - if it is an advertised I-SID, the fabric "
+            f"comparison does not know about it: {line.line.strip()!r}")
 
 
 def _merge_local_isids(name: str, out: str, fabric: FabricState) -> None:
-    for isid, info in voss_parsers.parse_isid_local(out).items():
-        rec = fabric.get_or_create(isid)
+    """`show i-sid` on a controller -> the services configured on it, by
+    fabric-weft.
+
+    Only three things are kept of the library's record: the I-SID, the c-vids
+    attached to it here, and its name. A c-vid is a c-vid wherever it was
+    printed - a port binding, an MLT binding, or the VLANID column of a 9.x
+    CVLAN I-SID - because what the comparison asks is "which customer VLAN
+    reaches this service", not "through which interface".
+    """
+    try:
+        result = parse_isids(out)
+    except WeftError as exc:
+        fabric.dvr_errors.append(f"{name}: 'show i-sid' could not be read: {exc}")
+        return
+    for row in result:
+        rec = fabric.get_or_create(row.isid)
         rec.seen_on.add(name)
         rec.sources.add("local")
-        rec.cvids.update(info["cvids"])
-        if info["name"]:
-            rec.names.add(info["name"])
+        rec.cvids.update(b.customer_vid for b in row.port_bindings
+                         if b.customer_vid is not None)
+        rec.cvids.update(b.customer_vid for b in row.mlt_bindings
+                         if b.customer_vid is not None)
+        if row.vlan_id is not None:
+            rec.cvids.add(row.vlan_id)
+        if row.name:
+            rec.names.add(row.name)
+    for line in result.skipped:
+        fabric.dvr_errors.append(
+            f"{name}: a 'show i-sid' row could not be read ({line.reason}) - "
+            f"that service's c-vids and name are missing from the fabric "
+            f"comparison: {line.line.strip()!r}")
 
 
 def _merge_vlan_isids(name: str, out: str, fabric: FabricState) -> None:
-    for vlan in voss_parsers.parse_vlan_isid(out):
+    """`show vlan i-sid` on a controller -> which VLANs carry which I-SID."""
+    try:
+        result = parse_vlan_isids(out)
+    except WeftError as exc:
+        fabric.dvr_errors.append(f"{name}: 'show vlan i-sid' could not be read: {exc}")
+        return
+    for vlan in result:
         if vlan.isid is None:
             continue
         rec = fabric.get_or_create(vlan.isid)
         rec.seen_on.add(name)
         rec.cvids.add(vlan.vlan_id)
         # the I-SID's name, not the VLAN's: this read is keyed on the I-SID.
-        # `VlanInfo.name` is the VLAN's own name and `parse_vlan_isid` only
-        # fills it where the release prints a VLAN NAME column, so testing it
-        # here silently collected nothing on 8.x.
+        # `VlanIsid.vlan_name` is the VLAN's own and only 9.x prints it, so
+        # testing that here silently collected nothing on 8.x.
         if vlan.isid_name:
             rec.names.add(vlan.isid_name)
+    for line in result.skipped:
+        fabric.dvr_errors.append(
+            f"{name}: a 'show vlan i-sid' row could not be read ({line.reason}) "
+            f"- that VLAN's I-SID is missing from the comparison")
 
 
 # the one read that makes a controller authoritative: every I-SID fabric-wide

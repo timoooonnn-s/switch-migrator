@@ -28,9 +28,82 @@ One record type at a time, each in the same five steps:
 | `show virtual-ist` | `collectors/switch.py:_read_virtual_ist` | 23 | none |
 | `show vlan basic` (names **and** types, two local parsers) | `collectors/switch.py:_read_vlan_basic` | 33 | none |
 | `show mlt` (Mlt Info, LACP, data path, ENCAP — four tables, two local parsers) | `collectors/switch.py:_read_mlts` | 36 | **1 - see below** |
+| `show interfaces gigabitEthernet i-sid` | `collectors/switch.py:_read_port_isids` | 58 | none |
+| `show isis spbm i-sid all` | `collectors/dvr.py:_merge_fabric_isids` | 25 | **2 - see below** |
+| `show vlan members` | `collectors/switch.py:_read_vlan_members` | 24 | **1, by design — see below** |
+| `show vlan i-sid` (the VLAN↔I-SID spine, two consumers) | `collectors/switch.py:_read_vlan_isids`, `collectors/dvr.py:_merge_vlan_isids` | 25 | none, on every field of `VlanInfo` |
+| `show interfaces gigabitEthernet state` | `collectors/switch.py:_read_port_states` | 48 | none (the DATE column: see below) |
+| `show interfaces gigabitEthernet [interface]` (Port Interface) | `collectors/switch.py:_read_port_interfaces` | 18 | none |
+| `show i-sid` (two local parsers: the fabric's c-vids and names, and the MLT endpoints) | `collectors/dvr.py:_merge_local_isids`, `collectors/switch.py:_read_isid_mlt_endpoints` | 56 | **1 - see below** |
+| `show i-sid mac-address-entry` (the flex-UNI FDB) | `collectors/switch.py:_read_isid_fdb` | 7 | none |
 
-`voss_parsers.py`: 893 -> 557 lines. Seven parsers, three private helpers, one
-TypedDict and five constants gone. Nine parsers left (listed under "Next").
+`voss_parsers.py`: 893 lines -> **the file is deleted**. Sixteen parsers, nine
+private helpers, two TypedDicts and every constant gone. What stays in
+`parsers/` is `ers_parsers.py`, `ers_config.py`, `voss_config.py` and
+`common.py`: ERS/BOSS gear, and two readers of a running-config, which is a
+config file and not a table.
+
+### `show vlan members`: the difference that stays
+
+The library reports a VLAN with no members as an entry with an empty port list;
+the local parser left it out of the answer entirely. The consumer is why that
+matters: it writes `vlan.members = members.get(id, what it had)`, so an empty
+list **wipes** a membership another source knew - and on a flex-UNI box an empty
+table is the normal case, because membership is per I-SID there. The read is
+documented as "never load-bearing", and absence of data must not overwrite data.
+
+So `_read_vlan_members` drops the empty entries, which is the "keep the
+collector's own shape" half of step 2. With that, all 24 captures agree at the
+consumer's level. Two tests changed their question from "an empty list" to
+"left out, so it cannot wipe", which is the thing that was always being relied
+on.
+
+One test had to be rebuilt: it carried a hand-made three-column header
+(`VLAN / PORT / ACTIVE`) that no switch prints, and the library rightly refused
+to recognise it as the Vlan Port table. It now edits the real capture's VLAN 300
+row into a twice-wrapped one, at the real column offsets.
+
+### The port tables: the DATE column, and a fallback with no caller
+
+Both tables agreed on every field of every capture, but two things about the
+answer changed, and both are worth having.
+
+**The DATE column is now a `datetime`.** `show interfaces gigabitEthernet
+state` prints when the port last changed state, which is the single best
+evidence for "is this port actually used" - down since May is decommissioned,
+down since ten minutes ago is a link flap. The local parser kept the cell as
+text and `usage.parse_last_change_days` re-parsed it with a list of four
+spellings; the library returns a real `datetime`.
+
+`PortState.last_change` stays a string, because the age in days is computed
+against the age of the RUN and not of the collection (`usage.reclassify` takes
+a `now`, and its tests freeze it). So the datetime is formatted back - and the
+formatter now lives in `usage.py` beside the parser that reads it, as
+`format_last_change`, so the two spellings cannot drift. If they ever do, every
+port's age becomes `None` at once, which silently widens every usage verdict
+instead of failing. `test_port_reads.py` pins the round trip and fails if the
+spelling changes.
+
+Over 48 captures the only difference was the year: every real switch prints
+`11/22/26`, which is what `_DATE_FORMATS[0]` writes, so the string is now
+byte-identical to what the switch printed.
+
+**A row whose DATE it cannot read, the library refuses** (its decision 0005).
+It used to land in REASON - `reason='--   11/22/2026 11:51:53'`,
+`changed_at=None`, nothing reported - and a port whose last state change was
+never recorded reads as "never changed since boot", which is how a live port
+gets planned as unused. The refusal costs that port its row in this table, so
+it is a warning naming the row; the `interface` variant is read next and
+appends the port without its date.
+
+**And one fallback that went away.** `parse_ports` scanned a header-less
+capture for anything that looked like a port row: a port id followed by two
+up/down tokens. It had no caller - the collector feeds it the output of a real
+command, which prints its header first - and it was not harmless. Given the
+Port STATE table it read the PORTSTATE column as the media type and reported
+every port's media as `up`, for all 30 state captures in both trees. The
+library says "no table with the columns INDEX DESCRIPTION MTU" instead. The
+test that pinned the fallback now pins the refusal.
 
 ### The one difference, and why step 1 exists
 
@@ -124,17 +197,122 @@ replaced) is what turned it into real corruption — and the stronger fidelity
 test, added the same day, is what caught it. Name cells are now taken as whole
 words.
 
+## `show isis spbm i-sid all` (2026-11-30) — the library truncated a switch name
+
+Two of 25 captures differed, and the library was wrong: `HOST_NAME` is 31
+characters wide on 9.x and
+`gx-11-s72-p1-core-distribution-01` came back as
+`gx-11-s72-p1-core-distribution-`. HOST_NAME is the node that **advertises**
+the I-SID, so a truncated name matches no switch and the service reads as
+advertised by nobody.
+
+The cause is the one decision 0018 exists for: the table was cut at the next
+column's start, and it had never been opted into the overflow tolerance.
+"The whole migration-night path is opted in" was a list written by reading the
+parsers, and this is the table that list missed.
+
+**The two repositories knew different things.** switch-migrator had already
+found this defect in its own parser and had two tests for it, by name, with the
+same 33-character switch name -
+`test_a_long_host_name_is_not_cut_at_the_isid_name_column` and
+`test_9x_lets_a_long_host_name_run_into_the_next_column`. fabric-weft could not
+have found it: 561 of its golden rows carry a host name and the longest is 21
+characters. The comparison is what moved the knowledge across, and the two
+tests moved with it onto the library's answer.
+
+Fixed in fabric-weft (0018's correction of 2026-11-30), no golden file moved,
+pinned by a reconstruction of the real 9.4 header in its
+`tests/test_column_overflow.py`.
+
+## `show i-sid` (2026-12-01) — a range of MLTs, and a defect worth the whole rule
+
+Two local parsers read this one table, and a third read the I-SID FDB beside
+it. All three agreed with the library - once the library could read the table
+at all on one capture.
+
+`int('401-402')`. An MLT binding may name a **range**:
+
+```
+2502200  ELAN  N/A  -  c2200:401-402  C  ---  -  ---  -  -  --  ISID-2502200
+```
+
+`c-vid 2200` on MLT 401 **and** MLT 402, which is what `c-vid <vlan> mlt <id>`
+on two MLTs prints. The library raised on the cell and `build_each` dropped the
+whole row: the I-SID's name, its c-vid and every port endpoint, gone over two
+MLTs it could have placed.
+
+Consequence had it shipped: `_read_mlt_services` is the ONLY place an MLT's
+services are read on a switch whose config was not read - the per-port I-SID
+table does not list MLT endpoints at all. So the MLT would have had no services
+at all, and the check that says whether a re-patched link came back on a
+migration night would have had nothing to compare it with.
+
+Fixed in fabric-weft as `values.id_list`, recorded as a correction to its
+decision **0020**: that decision is about a channel count the output does not
+print, and an MLT id, a VLAN id and an I-SID are single flat numbers, so
+`401-402` can only mean 401 and 402 - there is nothing to guess and no caller
+choice to make. It still refuses a descending range or one wider than the
+widest flat id space Fabric Engine has, because that is how a cell cut in the
+wrong place shows up.
+
+**The capture moved with the fix**, as `fe-9.4-gns3-r1-after-paste/`: the only
+output in either tree with that shape, and also the only one with a two-word
+I-SID name (`Onboarding I-SID`). Nothing in the library's 840 tests had either.
+
+### The FDB: a compare the corpus limits
+
+`show i-sid mac-address-entry` has 7 captures and only ONE with `learned` +
+`LOCAL` rows - the documented example (KB 000121112). The other six are empty
+or carry a NON-LOCAL row, which both readers correctly exclude. So the compare
+is as strong as the evidence allows and no stronger; a capture with real
+learned rows is still request A1 in `docs/CAPTURE-REQUESTS.md`. What the move
+did buy is that the three-field filter (`learned`, `LOCAL`, a MAC) is now
+written against named fields of a record rather than against token positions.
+
+### The third hand-made header
+
+`test_parse_isid_local_unknown_type_and_vlanid_column` had no header **at
+all** - three bare data lines. The question it asked is a good one (an unknown
+TYPE must anchor its own I-SID, the 9.x VLANID column is a c-vid, and a name
+starting with `c` is a name and not a binding), so it was rebuilt by editing
+the 9.4 capture's own VLAN-60 row. That is the third time in this migration;
+see the note at the end of D27.
+
 ## Next, in order
 
-| local parser | library | note |
-|---|---|---|
-| `parse_port_isid` | `parse_port_isids` | 1 call site, shape differs (`PortIsidRow` vs `PortIsid`) |
-| `parse_isis_spbm_isid` | `parse_spbm_isids` | 1 call site, in `collectors/dvr.py` |
-| `parse_vlan_members` | `parse_vlan_members` | |
-| `parse_vlan_isid` | `parse_vlan_isids` | the VLAN↔I-SID spine: carefully |
-| `parse_ports`, `parse_port_state` | `parse_port_interfaces`, `parse_port_states` | **the big one**: 79 `PortState(` constructions across 13 test files depend on the local shape |
-| `parse_isid_local`, `parse_isid_mac_table`, `parse_isid_mlt_endpoints` | `parse_isids`, `parse_isid_mac_entries` | |
+**Nothing.** The VOSS half of D27 is finished: there is no local VOSS table
+parser left to move.
+
+The port tables were billed as "the big one" because 79 `PortState(`
+constructions across 13 test files depend on its shape. They were not: those
+build the model directly, and step 2 keeps the model. Only the four places that
+called the two parsers moved, onto `tests/port_reads.py`.
+
+What a future move would be, if anyone wants it:
+
+| what | why it has not moved |
+|---|---|
+| `voss_config.py` | reads a running-**config**, not a table. fabric-weft has `parse_running_config`, but this one answers a different question: per-port VLAN/I-SID bindings with their tagging, assembled across contexts |
+| `ers_parsers.py`, `ers_config.py` | ERS/BOSS. Nothing else reads that gear, and fabric-weft is a Fabric Engine parser |
 
 **Never moves:** `ers_parsers.py` (239 lines) and `ers_config.py` (328) are
 ERS/BOSS. Nothing else reads that gear, and fabric-weft is a Fabric Engine
 parser.
+
+## What the rule caught, in one place
+
+Five defects in the library, one in the anonymiser, and three mistakes of mine.
+Every one of them was found by running both parsers over every capture and
+diffing the record the consumer builds - not by reading code, and not by the
+test suites, which passed on both sides throughout.
+
+| found | where | what it would have cost on a migration night |
+|---|---|---|
+| auto-sense rows after a page break | fabric-weft | 14 of 26 ports read as "auto-sense off", which lets a paste go ahead; an auto-sense port refuses to become an MLT member |
+| the 9.4 `show mlt` data-path table | fabric-weft | the only member-liveness signal on boxes that reject every per-port read |
+| a 33-character host name cut at the column | fabric-weft | an advertised I-SID attributed to a BEB that does not exist |
+| `c2200:401-402` | fabric-weft | an MLT with no services, on the check that says whether a re-patched link came back |
+| a memberless VLAN as an empty list | the consumer, by design | a membership another source knew, wiped |
+| `_name_cells` reading `SRV      access` | the anonymiser | a capture that still looks fine and parses differently |
+| a field list written by hand (`is_ist`) | me | the rule's fifth step exists because of it |
+| three hand-made headers no switch prints | me | tests that proved nothing about a parser that reads headers |

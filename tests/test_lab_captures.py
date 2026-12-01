@@ -9,14 +9,18 @@ from pathlib import Path
 from fabric_weft import parse_port_auto_sense, parse_vlans
 
 from captures import capture_set, needs
+from isid_reads import isid_fdb, isid_mlt_endpoints, local_isids
 from mlt_reads import mlts_by_id, mlts_from
+from port_isid_reads import port_isids_from
+from spbm_reads import hosts_in
 from switch_migrator import cabling_sheet, config_check, preflight, verify
 from switch_migrator.collectors.switch import Reads, collect_switch, full_vlan_name
 from switch_migrator.config import Config, SshSettings, SwitchTarget
 from switch_migrator.connection import OfflineRunner
 from switch_migrator.models import FabricState, Platform, PortState, SwitchAudit
-from switch_migrator.parsers import voss_config, voss_parsers
+from switch_migrator.parsers import voss_config
 from switch_migrator.workflow.report import ReportOptions, build_report
+from vlan_isid_reads import vlan_isids_from
 
 LAB = Path(__file__).parent / "fixtures" / "voss_94_lab3"
 pytestmark = needs("voss_94_lab3")
@@ -38,7 +42,7 @@ def _auto_sense(name: str) -> dict[str, str]:
 def test_9x_cuts_a_long_vlan_name_with_a_tilde() -> None:
     """VLAN NAME does not spill into I-SID NAME on 9.4: it is cut at 31
     characters and marked '~'. The I-SID name next to it stays whole."""
-    vlans = {v.vlan_id: v for v in voss_parsers.parse_vlan_isid(_read("show_vlan_i_sid.txt"))}
+    vlans = {v.vlan_id: v for v in vlan_isids_from(_read("show_vlan_i_sid.txt"))}
     assert vlans[77].name == "dc1-servers-production-backend-~"
     assert vlans[77].isid == 20077
     assert vlans[77].isid_name == "ISID-20077"
@@ -59,14 +63,13 @@ def test_9x_lets_a_long_host_name_run_into_the_next_column() -> None:
     space to the right. Cut at the header it named a BEB that does not exist."""
     long_name = "gx-11-s72-p1-core-distribution-01"
     for capture in ("show_isis_spbm_i_sid_all.txt", "fe-02_show_isis_spbm_i_sid_all.txt"):
-        rows = voss_parsers.parse_isis_spbm_isid(_read(capture))
-        hosts = {r["host"] for r in rows}
+        hosts = hosts_in(_read(capture))
         assert long_name in hosts
         assert all(h in {long_name, "fe-02", "fe-03", "fe-04"} for h in hosts)
 
 
 def test_a_c_vid_port_range_in_show_i_sid() -> None:
-    isids = voss_parsers.parse_isid_local(_read("show_i_sid.txt"))
+    isids = local_isids(_read("show_i_sid.txt"))
     assert isids[30100] == {"cvids": {102}, "name": "ISID-30100"}
     assert isids[15999999]["name"] == "Onboarding I-SID"
 
@@ -138,7 +141,7 @@ def test_mlt_endpoints_are_not_in_the_per_port_isid_table() -> None:
     """`show interfaces gigabitEthernet i-sid` lists port endpoints only: '4 out
     of 6' - the two `c-vid 2200 mlt N` endpoints are not there. Untagged and a
     c-vid of two different I-SIDs on one port (1/20) are fine."""
-    rows = voss_parsers.parse_port_isid(
+    rows = port_isids_from(
         _read("r2_after_paste_show_interfaces_gigabitethernet_i_sid.txt"))
     assert sorted((r["port"], r["isid"], r["vlan"]) for r in rows) == [
         ("1/18", 2500695, 695), ("1/19", 2500695, None), ("1/20", 2500695, None),
@@ -212,11 +215,11 @@ def test_the_isid_fdb_keeps_only_macs_learned_on_this_switchs_ports() -> None:
     """LOCAL rows on a port or an MLT; NON-LOCAL (learned over the fabric),
     IST_PEER (the vIST peer's leg) and the switch's own 'self' MACs are not
     on a port of this switch."""
-    table = voss_parsers.parse_isid_mac_table(
+    table = isid_fdb(
         (capture_set("voss_94_doc") / "show_i_sid_mac_address_entry.txt").read_text())
     assert table == {"1/2": [("00:50:79:66:68:01", None)],
                      "mlt:403": [("00:50:79:66:68:03", None)]}
-    assert voss_parsers.parse_isid_mac_table(_read("show_i_sid_mac_address_entry.txt")) == {}
+    assert isid_fdb(_read("show_i_sid_mac_address_entry.txt")) == {}
 
 
 def test_a_flex_uni_mac_reaches_the_port_and_passes_verification(tmp_path: Path) -> None:
@@ -245,10 +248,10 @@ def test_a_flex_uni_mac_reaches_the_port_and_passes_verification(tmp_path: Path)
 def test_mlt_services_come_from_show_i_sid() -> None:
     """`c-vid 2200 mlt 401` and `mlt 402` print as 'c2200:401-402' (9.4 lab);
     the per-port table does not list them at all."""
-    endpoints = voss_parsers.parse_isid_mlt_endpoints(_read("after_paste_show_i_sid.txt"))
+    endpoints = isid_mlt_endpoints(_read("after_paste_show_i_sid.txt"))
     assert endpoints == {401: {2502200}, 402: {2502200}}
     eight = (capture_set("voss") / "show_i_sid.txt").read_text()
-    assert voss_parsers.parse_isid_mlt_endpoints(eight) == {2: {10100, 10200}}
+    assert isid_mlt_endpoints(eight) == {2: {10100, 10200}}
 
 
 def test_an_mlt_member_port_verifies_by_its_mlts_isid(tmp_path: Path) -> None:
@@ -308,13 +311,13 @@ def test_an_access_port_prints_no_default_vlan_id_and_is_untagged() -> None:
 
 
 def test_an_untagged_flex_uni_port_has_no_vlan_in_the_port_isid_table() -> None:
-    rows = voss_parsers.parse_port_isid(
+    rows = port_isids_from(
         _read("r4_node-a_show_interfaces_gigabitethernet_i_sid_untag.txt"))
     assert rows == [{"port": "1/2", "isid": 30100, "vlan": None}]
 
 
 def test_an_empty_isid_fdb_reads_as_empty() -> None:
-    assert voss_parsers.parse_isid_mac_table(
+    assert isid_fdb(
         _read("r4_node-a_show_i_sid_mac_address_entry_empty.txt")) == {}
 
 
@@ -332,7 +335,7 @@ def test_the_real_isid_fdb_header_is_the_one_the_parser_was_built_on() -> None:
 
     assert header(real) == header(doc)
     assert "NON-LOCAL" in real
-    assert voss_parsers.parse_isid_mac_table(real) == {}
+    assert isid_fdb(real) == {}
 
 
 def test_a_trunk_reports_its_default_vlan_and_its_other_vlans() -> None:

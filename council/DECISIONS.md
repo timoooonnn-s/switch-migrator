@@ -1103,6 +1103,33 @@ the run exits non-zero with `DO NOT SEND`. Free text that was *masked* is
 checked too but only softly, onto the review list: a sys-location of `site` is
 an ordinary word, and the same letters in a VLAN name are nobody's address.
 
+**Correction (2026-11-30, same day): the check then found a real leak, and I
+had called the risk measured.** I reported "132 runs with random keys over all
+eleven capture sets report nothing". That was a sample, and the event it was
+looking for happens about once in 130 runs - the next sweep hit it.
+
+The leak: a port named `to-core-01` and the switch `core-01` are both learned
+names. Names are matched longest-first, so `to-core-01` is substituted as a
+unit - and `core` is a KEEP_WORD, so only `t`, `o` and the two digits change.
+When the digits landed on themselves, which is one key in a hundred, the output
+read `mz-core-01` and the real switch name was in the copy, in plain sight, on
+the line it came from. The read-back caught it exactly as designed; what was
+wrong was my confidence in a sample.
+
+**The fix is a rule, not a patch: a replaced character is never the one it
+replaced.** `_unlike` picks from the alphabet minus the original, for every
+letter, digit, IPv4 octet and MAC hex digit. A name with at least one
+non-kept character therefore always changes, so a shorter learned name cannot
+survive inside a longer one; no octet of a real address is left standing; and
+the host half of a MAC differs in every digit. The cost is one value in ten,
+or one letter in twenty-six. Measured after: the embedded name survives in
+**0 of 2000** keys, and **1500** random-key runs over the capture set that
+failed report nothing.
+
+It is pinned by tests that loop over 200 keys rather than using the suite's
+fixed one - the MAC test passed with the fix reverted when it used a single
+key, which is a test that pins nothing.
+
 **Position is what makes the check mean anything, and the first version of it
 did not have that.** It asked "is this original anywhere in the output", which
 also finds the case where a random substitute happens to spell some other
@@ -1362,3 +1389,189 @@ arguments and this would have been the sixth, so `mlt_name`, `pins` and
 `in_use` are now one `Placement` object. No test passed any of them, so the
 churn was one helper in `tests/test_plan.py` and one call in
 `workflow/report.py`.
+
+
+**Two more records (2026-11-30): `show interfaces gigabitEthernet i-sid` and
+`show isis spbm i-sid all`.** The first agreed on all 58 captures. The second
+disagreed on 2 of 25, and the library was wrong: it truncated a 33-character
+switch name in the HOST_NAME column, which is the node that advertises the
+I-SID - so the service would have read as advertised by nobody. The table had
+never been opted into fabric-weft's column-overflow tolerance (its 0018),
+because that opt-in list was written by reading the parsers. switch-migrator
+already had two tests for exactly this defect in its own parser; fabric-weft's
+561 golden rows could not show it, because its longest captured host name is 21
+characters. The comparison is what carried the knowledge across.
+
+**`show vlan members` as well.** Its one difference is kept on purpose: the
+library reports a memberless VLAN as an empty list, and the consumer would then
+WIPE a membership another source knew - which on a flex-UNI box, where
+membership is per I-SID, is the normal case. `_read_vlan_members` drops the
+empty entries and all 24 captures then agree.
+
+**And `show vlan i-sid`, the spine.** The read the whole plan hangs off - which
+VLAN carries which service - and the one with two consumers, the switch
+collector and the DvR one. Compared on every field of `VlanInfo` over 25
+captures: identical. Eleven of eleven movable VOSS parsers... not quite: five
+remain (`parse_ports`, `parse_port_state`, `parse_isid_local`,
+`parse_isid_mac_table`, `parse_isid_mlt_endpoints`). `voss_parsers.py` is 363
+lines, from 893.
+
+### 2026-12-01: the file is gone
+
+The last five moved, and with them the module: `switch_migrator/parsers/
+voss_parsers.py` is **deleted**, 893 lines to nothing. Every VOSS table this
+tool reads is now read by fabric-weft; what stays in `parsers/` is ERS/BOSS and
+the two running-config readers, which parse a config file and not a table.
+
+The two port tables (`show interfaces gigabitEthernet state` and the Port
+Interface table) agreed on every field over 48 and 18 captures. Two things
+about the answer changed on purpose, both recorded in `PARSER-MIGRATION.md`:
+the DATE column is a real `datetime` now, re-formatted by `usage.
+format_last_change` so the formatter and `parse_last_change_days` sit side by
+side and cannot drift; and the header-less fallback is gone, because it had no
+caller and, given the Port STATE table, read the PORTSTATE column as the media
+type - every port's media `up`, on all 30 state captures in both trees.
+
+The `show i-sid` family agreed over 56 captures and the I-SID FDB over 7, once
+**the comparison found a fifth library defect**. An MLT binding may name a
+RANGE - `c2200:401-402`, from `c-vid 2200 mlt 401` and `mlt 402` - and
+`int('401-402')` raised, taking the whole I-SID row with it: its name, its
+c-vid and every port endpoint, over two MLTs it could have placed. The
+consequence had it shipped: `_read_mlt_services` finds no services on either
+MLT, and the check that says whether a re-patched link came back has nothing to
+compare. Fixed in fabric-weft as `values.id_list` (a flat id range needs no
+guess, unlike a channelized port range - recorded as a correction to its
+decision 0020), and the capture that proves it was copied into the library's
+corpus, because nothing in its 840 tests had that shape.
+
+The compare-first rule has now found **five** library defects and one of the
+anonymiser's. It also kept catching the same mistake of mine: three times now a
+test I moved carried a hand-made header no switch prints - this time a
+header-LESS `show i-sid` fragment - and each one had to be rebuilt by editing a
+real capture. A hand-written table is not evidence about a parser that reads
+tables by their header.
+---
+
+## D33. Three answers from 2026-11-30, and what each one became
+
+**C4.1 — `lacp smlt-sys-id`: "ZTP sets it — only check it."**
+
+So the generated config keeps doing what it does: it names the id under *NEEDS
+GLOBAL CONFIG THIS FILE CANNOT SET* and emits nothing. What that was missing is
+the check that makes it safe, and `--preflight` now has it, in two parts:
+
+* **per switch** — a file that creates an LACP SMLT, on a switch whose global
+  config has no `lacp smlt-sys-id`, is an ERROR: *"ZTP sets it, so this pair is
+  not finished"*. When no running-config was read it says so as a NOTE rather
+  than passing silently, because silence reads as "checked and fine".
+* **across the pair** — the peers of one run must share one id. No per-switch
+  check can see that, so `preflight.check_pair` compares them and names both
+  values on both switches; which of the two is wrong is not the tool's call. A
+  run that reads one peer only says nothing rather than guessing.
+
+The device's own answer to this is a warning printed on every `smlt` command,
+in a paste log nobody reads at 02:00. This says it in prep, before the paste,
+with the switch named.
+
+**C4.3 — an off-convention I-SID: "reuse it, keep the `[!]` mark."** Today's
+behaviour, confirmed rather than changed. The fabric is the authority for what
+an I-SID is; the 250/251/270/271/299 convention is only how a NEW one is named.
+Recorded so the next person does not re-litigate it.
+
+**R6 — downstream switches: "flag them, same placement."** A downstream switch
+is now marked, and only marked:
+
+* `PortState.downstream` says why, in words fit for the sheet. Set by
+  `usage.mark_downstream_ports`, which is where policy lives (F4) and which
+  runs on every load including a snapshot's, so the mark follows this run's
+  config and not the collection's.
+* Two signals: the neighbour's sysname matches `downstream_switch_patterns`
+  (new in config.yaml, the same mechanism `core_switch_patterns` has used for
+  uplinks), or its SysDescr names a switch family. A switch says what it is in
+  its own description, and this tool already reads those descriptions to tell
+  platforms apart - so the common case needs no configuration.
+* An uplink is never called downstream: it is already out of the plan.
+* The placement is **unchanged** - same port, same rules - and the flag reaches
+  the sheet's note column plus one line in Plan notes naming every such port.
+
+The reason it is a flag and not a rule: a switch's port config is not a
+server's. The spanning-tree and bpdu-guard set an access port gets is the part
+a human has to look at, and the tool does not know enough to decide it.
+
+**C4.7 is not answered and is now a capture request rather than a question.**
+The user's own words: *"I need to check that. Don't want to give you fake news."*
+That is the right answer to a question about what is really on the switches, so
+the LACP member-port line (`timeout-time short` or default) and the global
+`lacp enable` moved into the sheet as something to read off a finished leaf.
+Until then the generator leaves the timeout at the default and sets the global
+itself, which is what the lab builds proved works.
+
+---
+
+## D34. The generated config stays in Python; `explain-config` answers the question a template was for (2026-11-30)
+
+**The question, from the user:** *"for other projects i've done, i've put
+commands into a jinja2 template, or any other external file. Does this make
+sense for this project too? I think I'd like to so it's easier for an engineer
+to troubleshoot, expand or do any changes to this tool. Be brutally honest."*
+
+**Brutally honest: no, not for the config generator — and the read side already
+has the thing you want, done better.**
+
+### The read side is already externalised, twice
+
+`command_overrides` in config.yaml replaces any command the tool sends without
+touching code. And `--dry-run` prints **every** command a run would send, per
+device, produced by running the real collectors against a runner that answers
+everything with an empty string - so it walks every fallback branch. A file
+listing the commands would be worse than this in the one way that matters: a
+file can be wrong, and `--dry-run` cannot, because it is the collectors
+talking.
+
+What a command list could *not* express is the part that matters anyway: the
+port-state read is a **fallback chain** - first command that yields ports wins -
+and each variant is parsed differently. "Which command, then which parser, and
+what if it is empty" is a program, not a list.
+
+### The write side: a template would move decisions out of the checked language
+
+One access port's block depends on whether the port was tagged, untagged or
+both; whether its aggregation runs LACP; whether the old port was admin-down;
+whether it had a name worth keeping; whether its VLAN's I-SID resolved; and
+which of two **ordered** phases each line lands in. A Jinja template of that is
+one of two things:
+
+* the decisions move into the template - a program in a language `ruff` and
+  `mypy --strict` cannot read, in a project that runs both with no ignore list
+  and no `noqa`, where a mistake surfaces at render time on a migration night;
+* or the decisions stay in Python and the template is
+  `{% for line in lines %}{{ line }}{% endfor %}` - a new runtime dependency
+  that expresses nothing.
+
+There is a third cost specific to this tool: `config_check.py` and
+`preflight.py` parse the same statements back off the switch. Today the emitter
+and the checker are coupled in one language and one test suite. Split across a
+template, they would be coupled by convention, and a drift between them makes
+the post-paste check silently pass.
+
+And the site-variable parts are **already** outside the code, in config.yaml:
+`plan.port_lines`, `plan.mlt_name`, `isid_conventions`, `excluded_vlans`, and
+now `downstream_switch_patterns`. That is the right mechanism - YAML, validated
+on load, no second language.
+
+### What was actually missing, and is now built
+
+The legitimate half of the request: *where is the one place that shows me what
+this tool will put on a switch?* There was none - it was spread over 600 lines
+of `new_switch_config.py`. So `switch-migrator explain-config` prints every line
+the generator can emit, with the config.yaml key for each configurable part.
+
+It is the **real generator**, run over one old switch built to carry every shape
+it has a branch for, which is the property a template file could not have: it
+cannot drift. A hand-written document of the emitted lines would be stale by the
+next change; this is stale only if the code is.
+
+**If the answer ever changes** it will be because a second site wants a
+different port-config *shape*, not different values - at which point the thing
+to externalise is `plan.port_lines`' bigger sibling (a per-role line set in
+config.yaml), still YAML, still validated, still not a template.

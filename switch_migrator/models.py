@@ -132,6 +132,11 @@ class PortState:
     lldp_neighbor: str = ""       # neighbor SysName (may be empty / an adapter model)
     lldp_neighbor_ip: str = ""    # neighbor management IP, when it advertises one
     lldp_sys_descr: str = ""      # neighbor SysDescr (e.g. 'HPE ProLiant DL380 Gen10')
+    # why this port looks like network gear rather than an end device, in words
+    # fit for the sheet. '' = an ordinary device. It is a FLAG, not a decision:
+    # the port is planned exactly like any other (R6, answered 2026-11-30), and
+    # this is what tells an engineer to look at its port config by hand.
+    downstream: str = ""
     is_uplink: bool = False
     # --- migration-sheet fields -------------------------------------------
     uid: str = ""                 # sequential migration ID (P0001), assigned per run

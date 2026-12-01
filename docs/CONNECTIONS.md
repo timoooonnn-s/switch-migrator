@@ -132,7 +132,7 @@ of these branch points.
 | 5 | `collectors/switch.py:208` `_collect_fdb()` | `if not VOSS:` → `show mac-address-table`; VOSS → `show interfaces gigabitEthernet fdb-entry` (bare, then per-up-port) | VOSS has no `show mac-address-table` |
 | 6 | `collectors/switch.py` in `_enrich_migration_fields()` | VOSS: `show pluggable-optical-modules basic`, `show interfaces gigabitEthernet statistics`; ERS: `show interfaces gbic-info` | modules on both; no ERS counter command used |
 | 7 | `collectors/switch.py:389` in `_enrich()` | LLDP command **order**: VOSS tries `summary` first, ERS tries the block form first | each platform's native form first; the other is a fallback |
-| 8 | `parsers/` | `voss_parsers` vs `ers_parsers`, shared helpers in `common.py` | different table layouts |
+| 8 | `parsers/` | `ers_parsers` for ERS/BOSS and the two `*_config.py`; every VOSS table is read by `fabric-weft` (D27) | different table layouts |
 | 9 | `compare.py:74`, `compare.py:129` | VOSS-only local VLAN↔I-SID binding logic; `LOCAL_ONLY` verdict is VOSS-only | ERS has no I-SID concept, so absence from the fabric *is* the finding |
 | 10 | `report/migration.py`, `workflow/outputs.py` | VOSS config is filtered/neutralized; ERS config is translated to a VOSS flex-UNI draft | migration direction is ERS/VOSS → VOSS |
 | 11 | `workflow/collect.py` (`collect_fabric`), `cli.py` (`_targets_from_sheet`), `menu.py` (`action_verify`) | DvR controllers and post-migration verification targets are **hardcoded** `Platform.VOSS` | DvR controllers are always Fabric Engine; new switches are assumed VOSS (override with `-s`) |

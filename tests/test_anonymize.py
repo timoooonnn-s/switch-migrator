@@ -570,3 +570,46 @@ def test_a_name_with_spaces_in_an_aligned_table_is_still_learned_whole() -> None
             + "-" * 50 + "\n"
             "1     Two words name byPort       0\n")
     assert "Two words name" in _name_cells(text)
+
+
+def test_a_replaced_character_is_never_the_one_it_replaced() -> None:
+    """The rule behind every substitute here, and the thing that stops a real
+    name surviving inside a longer one.
+
+    A port named `to-core-01` and the switch `core-01` are both learned names.
+    The longer one wins (names are matched longest-first) and is substituted as
+    a unit; `core` is a KEEP_WORD, so only `t`, `o` and the two digits change -
+    and when the digits landed on themselves, which happened for 0.9% of keys,
+    the output read `mz-core-01` and the real switch name was in the copy.
+    """
+    for seed in range(200):
+        anon = Anonymizer(bytes([seed % 256, seed // 256]) + b"\x00" * 30)
+        out = anon.text("to-core-01")
+        assert "core-01" not in out, out
+        assert out.endswith(("0", "1", "2", "3", "4", "5", "6", "7", "8", "9"))
+        for new, old in zip(out, "to-core-01", strict=True):
+            if new.isalnum() and old.isalnum() and old not in "core":
+                assert new.lower() != old.lower(), (out, old)
+
+
+def test_no_octet_of_a_real_address_is_left_standing() -> None:
+    anon = Anonymizer(KEY)
+    for address in ("10.99.0.11", "172.16.4.7", "192.168.255.2", "9.4.1.7"):
+        out = anon.rewrite(f"ip {address}\n").split()[1]
+        assert out != address
+        for new, old in zip(out.split("."), address.split("."), strict=True):
+            assert new != old, (out, address)
+            assert len(new) == len(old)
+
+
+def test_the_host_half_of_a_mac_changes_in_every_digit() -> None:
+    """Over many keys, not one: with a single key a digest differs from the
+    original by luck, and a test that passes by luck pins nothing."""
+    for seed in range(200):
+        anon = Anonymizer(bytes([seed % 256, seed // 256]) + b"\x00" * 30)
+        out = anon.rewrite("mac 0c:52:cf:92:00:81\n").split()[-1]
+        assert out.startswith("0c:52:cf:")       # the vendor part is kept
+        assert out != "0c:52:cf:92:00:81"
+        for new, old in zip(out[9:], "92:00:81", strict=True):
+            if new != ":":
+                assert new != old, out

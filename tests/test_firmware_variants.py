@@ -14,9 +14,15 @@ from pathlib import Path
 from fabric_weft import parse_vlans
 
 from captures import capture_set
+from isid_reads import local_isids
 from mlt_reads import mlts_by_id
-from switch_migrator.parsers import common, ers_parsers, voss_parsers
+from port_isid_reads import port_isids_from
+from port_reads import port_interfaces_by_port, port_states_by_port
+from spbm_reads import announced, hosts_in
+from switch_migrator.parsers import common, ers_parsers
 from switch_migrator.parsers.common import expand_port_list
+from vlan_isid_reads import vlan_isids_from
+from vlan_member_reads import vlan_members_from
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -62,7 +68,7 @@ def test_voss_9x_vlan_members_with_channelized_and_wrapped_lists():
     """Both 9.x shapes at once: a wrapped PORT MEMBER list whose continuation
     also carries a channelized range."""
     out = (capture_set("voss_9x") / "show_vlan_members.txt").read_text()
-    members = voss_parsers.parse_vlan_members(out)
+    members = vlan_members_from(out)
 
     # VLAN 100 is a plain channelized range
     assert members[100] == ["1/17/1", "1/17/2", "1/17/3", "1/17/4",
@@ -116,7 +122,7 @@ ID       MEMBER                MEMBER                MEMBER
 1        1/1-1/4,1/17/1-       1/1-1/2               1/1-1/4
          1/18/4
 """
-    members = voss_parsers.parse_vlan_members(out)
+    members = vlan_members_from(out)
     assert members[1] == ["1/1", "1/2", "1/3", "1/4",
                           "1/17/1", "1/17/2", "1/17/3", "1/17/4",
                           "1/18/1", "1/18/2", "1/18/3", "1/18/4"]
@@ -144,7 +150,7 @@ def test_9x_vlan_isid_keeps_the_vlan_name_out_of_the_isid_name():
     """9.x adds a VLAN NAME column between VLAN_ID and I-SID NAME. Read as 8.x,
     the two names came back glued into one cell - and that cell is what the
     sheets and the fabric state use as the I-SID's name."""
-    vlans = {v.vlan_id: v for v in voss_parsers.parse_vlan_isid(
+    vlans = {v.vlan_id: v for v in vlan_isids_from(
         _capture("show_vlan_i_sid.txt"))}
 
     assert vlans[40].isid == 20040
@@ -180,13 +186,14 @@ def test_9x_spbm_isid_host_is_the_bebs_name_not_its_area():
     """9.x appends ISID NAME / AREA / AREA NAME after HOST_NAME. Taking the last
     token made every announcing host 'HOME', so the fabric report named an area
     instead of the BEBs that advertise each service."""
-    rows = voss_parsers.parse_isis_spbm_isid(_capture("show_isis_spbm_i_sid_all.txt"))
+    rows = announced(_capture("show_isis_spbm_i_sid_all.txt"))
 
-    hosts = {row["host"] for row in rows}
+    hosts = hosts_in(_capture("show_isis_spbm_i_sid_all.txt"))
     assert "HOME" not in hosts
     assert hosts == {"fe-01", "fe-02", "fe-03", "fe-04"}
-    assert {"isid": 20040, "type": "config", "host": "fe-01"} in rows
-    assert {"isid": 20040, "type": "discover", "host": "fe-02"} in rows
+    sources, advertising = rows[20040]
+    assert sources == {"config", "discover"}
+    assert {"fe-01", "fe-02"} <= advertising
 
 
 def test_a_long_vlan_name_does_not_spill_into_the_isid_name():
@@ -195,7 +202,7 @@ def test_a_long_vlan_name_does_not_spill_into_the_isid_name():
     text = _capture("show_vlan_i_sid.txt").replace(
         "40         20040                servers                          ISID-20040",
         "40         20040                dc1-servers-production-backend-vlan ISID-20040")
-    vlans = {v.vlan_id: v for v in voss_parsers.parse_vlan_isid(text)}
+    vlans = {v.vlan_id: v for v in vlan_isids_from(text)}
 
     assert vlans[40].name == "dc1-servers-production-backend-vlan"
     assert vlans[40].isid_name == "ISID-20040"
@@ -208,11 +215,11 @@ def test_a_long_host_name_is_not_cut_at_the_isid_name_column():
     text = _capture("show_isis_spbm_i_sid_all.txt").replace(
         "config       fe-01                          ISID-20040",
         "config       gx-11-s72-p1-core-distribution-01 ISID-20040")
-    rows = voss_parsers.parse_isis_spbm_isid(text)
+    rows = announced(text)
 
-    assert {"isid": 20040, "type": "config",
-            "host": "gx-11-s72-p1-core-distribution-01"} in rows
-    assert {"isid": 20060, "type": "config", "host": "fe-01"} in rows
+    assert "gx-11-s72-p1-core-distribution-01" in rows[20040][1]
+    # the other I-SIDs of the same switch are untouched by the long name
+    assert "fe-01" in rows[20060][1]
 
 
 def test_a_long_port_list_does_not_push_origin_into_the_isid_name():
@@ -222,7 +229,7 @@ def test_a_long_port_list_does_not_push_origin_into_the_isid_name():
     eight = (FIXTURES / "voss" / "show_i_sid.txt").read_text().replace(
         "10100    ELAN       c100:1/10,c100:1/11 c100:2            CONFIG     Server-100",
         "10100    ELAN       c100:1/10,c100:1/11,c100:1/12,c100:1/13 c100:2 CONFIG Server-100")
-    isids = voss_parsers.parse_isid_local(eight)
+    isids = local_isids(eight)
     assert isids[10100]["name"] == "Server-100"
     assert isids[10200]["name"] == "Server-200"
 
@@ -231,7 +238,7 @@ def test_a_long_port_list_does_not_push_origin_into_the_isid_name():
         "C  ---  -  ---  -  -  --    ISID-20040",
         "20040     CVLAN    40       1/4,1/5,1/6,1/7,1/8,1/9,1/10 -           "
         "C  ---  -  ---  -  -  -- ISID-20040")
-    isids = voss_parsers.parse_isid_local(nine)
+    isids = local_isids(nine)
     assert isids[20040]["name"] == "ISID-20040"
     assert isids[15999999]["name"] == "Onboarding I-SID"
 
@@ -239,7 +246,7 @@ def test_a_long_port_list_does_not_push_origin_into_the_isid_name():
 def test_isid_names_with_spaces_survive():
     """The name was the last TOKEN of the row, so 'Onboarding I-SID' arrived as
     'I-SID'. True on 8.x as well; 9.x only makes it easier to hit."""
-    isids = voss_parsers.parse_isid_local(_capture("show_i_sid.txt"))
+    isids = local_isids(_capture("show_i_sid.txt"))
 
     assert isids[15999999]["name"] == "Onboarding I-SID"
     assert isids[15999999]["cvids"] == {4048}
@@ -275,22 +282,22 @@ def test_9x_mlt_with_members_is_unchanged():
 def test_9x_port_and_vlan_tables_still_parse():
     """The tables that did NOT change shape, so a 9.x capture is covered end to
     end rather than only where a bug was found."""
-    states = {p.port: p for p in voss_parsers.parse_port_state(
-        _capture("show_interfaces_gigabitethernet_state.txt"))}
+    states = port_states_by_port(
+        _capture("show_interfaces_gigabitethernet_state.txt"))
     assert states["1/1"].oper_up is True
     assert states["1/1"].last_change == "11/22/26 18:19:03"
     assert states["1/1"].state_reason == ""     # no REASON: not the DATE column
 
-    ports = {p.port: p for p in voss_parsers.parse_ports(
-        _capture("show_interfaces_gigabitethernet_interface.txt"))}
+    ports = port_interfaces_by_port(
+        _capture("show_interfaces_gigabitethernet_interface.txt"))
     assert ports["1/1"].media == "1000BaseTX"
 
-    members = voss_parsers.parse_vlan_members(_capture("show_vlan_members.txt"))
+    members = vlan_members_from(_capture("show_vlan_members.txt"))
     assert members[50] == ["1/6", "1/7"]
     vlans = {v.vlan_id: v for v in parse_vlans(_capture("show_vlan_basic.txt"))}
     assert vlans[40].name == "servers"
 
-    rows = voss_parsers.parse_port_isid(
+    rows = port_isids_from(
         _capture("show_interfaces_gigabitethernet_i_sid.txt"))
     assert {"port": "1/4", "isid": 20040, "vlan": 40} in rows
     # 'untag' in the C-VID column is untagged traffic, which has no VLAN of its own

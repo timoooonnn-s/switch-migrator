@@ -175,6 +175,10 @@ class Config:
     isid_explicit: dict[int, int]
     excluded_vlans: set[int]
     excluded_vlan_names: list[str] = field(default_factory=list)
+    # LLDP sysnames of DOWNSTREAM switches: planned like any other attachment,
+    # but flagged so an engineer checks the port config by hand (R6). Globs,
+    # the same mechanism as core_switch_patterns.
+    downstream_switch_patterns: list[str] = field(default_factory=list)
     # a port down longer than this counts as unused (see usage.py)
     unused_after_days: int = 30
     # learned MACs kept per port for the migration sheets. Raise it on
@@ -245,6 +249,8 @@ def load_config(path: Path, require_fabric: bool = True) -> Config:
     return Config(
         dvr_controllers=_dvr_controllers(data, path, require_fabric),
         core_switch_patterns=[str(p) for p in (data.get("core_switch_patterns") or [])],
+        downstream_switch_patterns=[
+            str(p) for p in (data.get("downstream_switch_patterns") or [])],
         isid_offsets=offsets,
         isid_explicit=explicit,
         excluded_vlans=_excluded_vlans(data, path),

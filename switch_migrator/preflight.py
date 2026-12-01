@@ -94,6 +94,7 @@ def check(switch: str, generated_text: str, audit: SwitchAudit | None) -> Prefli
              *_mlt_findings(generated, audit),
              *_member_findings(generated, audit),
              *_lacp_findings(generated, running),
+             *_smlt_sys_id_findings(generated, running, audit),
              *_isid_findings(generated, running, audit)]
     result.findings = [Finding(switch, where, level, what) for where, level, what in found]
     return result
@@ -184,6 +185,73 @@ def _lacp_findings(generated: dict[str, set[str]],
     return [("LACP", ERROR, "the file has LACP MLTs but LACP is off globally on this "
                             "switch ('lacp enable' in global config) - no port will "
                             "run LACP")]
+
+
+def _has_lacp_smlt(generated: dict[str, set[str]]) -> bool:
+    """Does this file create an SMLT that runs LACP?"""
+    return any({"smlt"} <= block and any(s.startswith("lacp enable key") for s in block)
+               for context, block in generated.items() if _MLT_CONTEXT.match(context))
+
+
+def smlt_sys_id(running: dict[str, set[str]]) -> str | None:
+    """The `lacp smlt-sys-id` of a switch's global config, if it has one."""
+    return next((s for s in running.get("", set())
+                 if s.startswith("lacp smlt-sys-id")), None)
+
+
+def _smlt_sys_id_findings(generated: dict[str, set[str]], running: dict[str, set[str]],
+                          audit: SwitchAudit) -> list[_Found]:
+    """An LACP SMLT needs `lacp smlt-sys-id`, and the same one on both peers.
+
+    ZTP sets it (C4.1, answered 2026-11-30), so the generated file deliberately
+    does not: it names it under "NEEDS GLOBAL CONFIG THIS FILE CANNOT SET" and
+    this check is what makes that safe. A 9.4 switch warns about it on every
+    `smlt` command, which is a warning in a paste log nobody reads at 02:00;
+    this says it in prep, before the paste, with the switch named.
+    """
+    if not _has_lacp_smlt(generated):
+        return []
+    if not audit.running_config:
+        return [("LACP SMLT", NOTE, "this file creates an LACP SMLT, whose "
+                                    "'lacp smlt-sys-id' ZTP sets - not checked here "
+                                    "because no running-config was read (--extract-config)")]
+    if smlt_sys_id(running) is None:
+        return [("LACP SMLT", ERROR, "this file creates an LACP SMLT but the switch has "
+                                     "no 'lacp smlt-sys-id' in global config - ZTP sets "
+                                     "it, so this pair is not finished")]
+    return []
+
+
+def check_pair(results: list[PreflightResult], audits: list[SwitchAudit]) -> None:
+    """Add what can only be seen across the switches of one run.
+
+    `lacp smlt-sys-id` has to be the SAME on both peers of a vIST pair, which
+    no per-switch check can see. Every switch in this run that creates an LACP
+    SMLT is compared against the others; a run that reads only one peer cannot
+    answer it and says nothing rather than guessing.
+    """
+    by_name = {a.name: a for a in audits}
+    seen: dict[str, str] = {}
+    for result in results:
+        audit = by_name.get(result.switch)
+        if audit is None or not audit.running_config:
+            continue
+        found = smlt_sys_id(statements(audit.running_config))
+        if found is not None:
+            seen[result.switch] = found
+    if len(set(seen.values())) < MIN_DISAGREEMENT:
+        return
+    named = ", ".join(f"{name} has '{value}'" for name, value in sorted(seen.items()))
+    for result in results:
+        if result.switch in seen:
+            result.findings.append(Finding(
+                result.switch, "LACP SMLT", ERROR,
+                f"the peers of this run do not share one 'lacp smlt-sys-id' "
+                f"({named}) - an LACP SMLT needs the same id on both sides, and "
+                f"a 9.4 switch only warns about it"))
+
+
+MIN_DISAGREEMENT = 2
 
 
 def _isid_findings(generated: dict[str, set[str]], running: dict[str, set[str]],

@@ -22,6 +22,15 @@ Menu: `a`. The menu asks for the same two things the flags take.
 
 ## 1. The one rule everything else follows from
 
+**A replaced character is never the one it replaced.** Every letter, digit,
+IPv4 octet and MAC hex digit is drawn from its alphabet minus the original. It
+sounds like a detail and it is the difference between a copy and a leak: a port
+named `to-core-01` and the switch `core-01` are both learned names, the longer
+one is substituted as a unit, `core` is a role word that stays - and when the
+two digits happened to land on themselves, about one key in a hundred, the
+output still read `mz-core-01`. The read-back check found it; the rule is what
+stops it.
+
 **Every replaced value keeps its length and its shape.** Several tables in
 VOSS and ERS output are read by column position, so a substitute one character
 shorter shifts every column after it and the capture stops testing what it was

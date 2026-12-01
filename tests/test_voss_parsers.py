@@ -1,22 +1,30 @@
 from fabric_weft import parse_dvr_interfaces, parse_virtual_ist, parse_vlans
 
+from isid_reads import local_isids
 from mlt_reads import mlt_errors, mlts_by_id, mlts_from
-from switch_migrator.parsers import voss_parsers
+from port_isid_reads import port_isids_from
+from port_reads import (
+    port_interfaces_by_port,
+    port_interfaces_from,
+    port_states_by_port,
+)
+from spbm_reads import announced
 from switch_migrator.parsers.common import name_says_ist, parse_lldp_neighbors
 from switch_migrator.parsers.common import parse_lldp_neighbors as p
+from vlan_isid_reads import vlan_isids_from
+from vlan_member_reads import vlan_members_from
 
 FIXTURE_PORTS = 5         # rows of the VOSS port fixtures
 IST_VLAN = 4000
 ISID_VLAN_100, ISID_VLAN_200, NONSTANDARD_ISID = 10100, 10200, 77777
 
 
-def test_parse_ports(fixture):
+def test_port_interfaces_are_read_by_fabric_weft(fixture):
     # full `show interfaces gigabitEthernet` output with Port Interface,
-    # Port Name and Port Config sections - only the first may be parsed
-    ports = voss_parsers.parse_ports(
+    # Port Name and Port Config sections - only the first may be read
+    by_port = port_interfaces_by_port(
         fixture("voss", "show_interfaces_gigabitethernet.txt"))
-    assert len(ports) == FIXTURE_PORTS
-    by_port = {p.port: p for p in ports}
+    assert len(by_port) == FIXTURE_PORTS
     assert by_port["1/1"].admin_up is True
     assert by_port["1/1"].oper_up is True
     assert by_port["1/2"].admin_up is True
@@ -27,13 +35,18 @@ def test_parse_ports(fixture):
     assert by_port["1/1"].media == "1000BaseTX"
 
 
-def test_parse_ports_without_section_banner(fixture):
-    # partial capture: just the data lines, no banners -> still parses
+def test_a_capture_with_no_header_is_refused_not_guessed(fixture):
+    """The local parser scanned a header-less capture for anything that looked
+    like a port row. It had no caller, and given the Port STATE table it read
+    the PORTSTATE column as the media type: every port 'up'. Nothing is read
+    without the header that says which columns these are."""
     full = fixture("voss", "show_interfaces_gigabitethernet.txt")
     section = full.split("Port Name")[0]
     data_only = "\n".join(line for line in section.splitlines() if line[:1].isdigit())
-    ports = voss_parsers.parse_ports(data_only)
-    assert len(ports) == FIXTURE_PORTS
+    assert port_interfaces_from(data_only) == []
+
+    state = fixture("voss", "show_interfaces_gigabitethernet_state.txt")
+    assert port_interfaces_from(state) == []
 
 
 def test_mlts_are_read_by_fabric_weft(fixture):
@@ -61,11 +74,10 @@ def test_a_wrapped_vlan_ids_line_does_not_become_an_mlt(fixture):
     assert mlts[2].vlans[-2:] == [2600, 2601]
 
 
-def test_parse_port_state(fixture):
-    ports = voss_parsers.parse_port_state(
+def test_port_states_are_read_by_fabric_weft(fixture):
+    by_port = port_states_by_port(
         fixture("voss", "show_interfaces_gigabitethernet_state.txt"))
-    assert len(ports) == FIXTURE_PORTS
-    by_port = {p.port: p for p in ports}
+    assert len(by_port) == FIXTURE_PORTS
     assert by_port["1/1"].admin_up is True
     assert by_port["1/1"].oper_up is True
     assert by_port["1/2"].admin_up is True
@@ -77,7 +89,7 @@ def test_parse_port_state(fixture):
 
 
 def test_parse_port_isid(fixture):
-    rows = voss_parsers.parse_port_isid(
+    rows = port_isids_from(
         fixture("voss", "show_interfaces_gigabitethernet_i_sid.txt"))
     assert rows == [
         {"port": "1/1", "isid": 10100, "vlan": 100},
@@ -106,7 +118,7 @@ def test_no_virtual_ist_is_no_record_rather_than_a_guess(fixture):
 
 
 def test_parse_vlan_isid(fixture):
-    vlans = voss_parsers.parse_vlan_isid(fixture("voss", "show_vlan_i_sid.txt"))
+    vlans = vlan_isids_from(fixture("voss", "show_vlan_i_sid.txt"))
     by_id = {v.vlan_id: v for v in vlans}
     # footer '5 out of 5 Total ...' (real format, no leading 'All') must not
     # become VLAN 5
@@ -123,12 +135,12 @@ def test_parse_vlan_isid(fixture):
     assert by_id[4000].isid is None
 
 
-def test_parse_isid_local(fixture):
-    isids = voss_parsers.parse_isid_local(fixture("voss", "show_i_sid.txt"))
+def test_local_isids_are_read_by_fabric_weft(fixture):
+    isids = local_isids(fixture("voss", "show_i_sid.txt"))
     # footer '4 out of 4 Total ...' must not become I-SID 4
     assert set(isids) == {10100, 10200, 20300, 2502201}
     assert isids[10100]["cvids"] == {100}
-    assert isids[10200]["cvids"] == {200}
+    assert isids[10200]["cvids"] == {200}       # from the MLT column, not a port
     assert isids[20300]["cvids"] == {300}
     assert isids[10100]["name"] == "Server-100"
     # CVLAN type rows and lowercase names must work
@@ -136,29 +148,33 @@ def test_parse_isid_local(fixture):
     assert isids[2502201]["name"] == "quarantaine"
 
 
-def test_parse_isid_local_unknown_type_and_vlanid_column():
-    # future/unknown TYPE values must still anchor a new I-SID (never leak
-    # endpoints into the previous one), and the VLANID column of newer
-    # releases must be harvested; names starting with 'c' are real names
-    output = (
-        "10100    ELAN       100    c100:1/10           CONFIG   Server-100\n"
-        "99999    FANCYNEW   555    -                   CONFIG   cvlan-names-ok\n"
-        "3 out of 3 Total Num of i-sids displayed\n"
-    )
-    isids = voss_parsers.parse_isid_local(output)
-    assert set(isids) == {10100, 99999}
-    assert isids[10100]["cvids"] == {100}
+def test_an_unknown_isid_type_still_anchors_its_own_isid(fixture):
+    """A TYPE value nobody has seen yet must start a new I-SID rather than let
+    its endpoints land on the one above - and the VLANID column of 9.x is a
+    c-vid like any other. Names starting with 'c' are names, not bindings.
+
+    Built by editing the 9.4 capture's own VLAN-60 row, because the question is
+    about one cell: a hand-written version of this table had no header at all,
+    and a header is what says which column is which."""
+    nine = fixture("voss_94", "show_i_sid.txt").replace(
+        "20060     CVLAN    60       -                  20                 ",
+        "99999     FANCYNEW 555      -                  20                 ").replace(
+        "ISID-20060", "cvlan-names-ok")
+    isids = local_isids(nine)
+    assert 99999 in isids
     assert isids[99999]["cvids"] == {555}
     assert isids[99999]["name"] == "cvlan-names-ok"
+    # the row below it keeps its own endpoints
+    assert isids[30100]["cvids"] == {100}
 
 
-def test_parse_isis_spbm_isid(fixture):
-    rows = voss_parsers.parse_isis_spbm_isid(
-        fixture("voss", "show_isis_spbm_i_sid_all.txt"))
-    assert len(rows) == FIXTURE_PORTS
-    assert {r["isid"] for r in rows} == {10100, 10200, 20300, 20400}
-    assert rows[0] == {"isid": 10100, "type": "config", "host": "dvr-01"}
-    assert rows[1] == {"isid": 10100, "type": "discover", "host": "beb-07"}
+def test_advertised_isids_are_read_by_fabric_weft(fixture):
+    rows = announced(fixture("voss", "show_isis_spbm_i_sid_all.txt"))
+    assert set(rows) == {10100, 10200, 20300, 20400}
+    # one I-SID this switch configured itself and two BEBs learned it
+    sources, hosts = rows[10100]
+    assert sources == {"config", "discover"}
+    assert {"dvr-01", "beb-07"} <= hosts
 
 
 def test_dvr_interfaces_are_read_by_fabric_weft(fixture):
@@ -244,13 +260,15 @@ def test_a_data_path_row_alone_is_not_an_mlt():
 
 
 def test_parse_vlan_members(fixture):
-    m = voss_parsers.parse_vlan_members(fixture("voss", "show_vlan_members.txt"))
-    assert m[1] == []                                   # NONE -> no ports
+    m = vlan_members_from(fixture("voss", "show_vlan_members.txt"))
+    # a VLAN the table says has NONE is left OUT, so it cannot wipe a
+    # membership another source knew (see vlan_member_reads)
+    assert 1 not in m
     assert m[100] == ["1/1", "1/2", "2/1/1"]            # PORT MEMBER col, channelized
     assert m[200] == ["1/2", "1/47", "1/48"]
     assert m[4000] == ["1/47", "1/48"]
     # the 'N out of N Total' footer must not become a phantom VLAN
-    assert set(m) == {1, 100, 200, 300, 4000}
+    assert set(m) == {100, 200, 300, 4000}
 
 
 # ---------------------------------------------------------------------------
@@ -357,7 +375,7 @@ NUM      INDEX DESCRIPTION         TRAP  LOCK     MTU   ADDRESS           ADMIN 
 1/1      192   10GbSR              true  false    1950  b0:ad:aa:41:b4:01 up     up
 1/9      200                       true  false    1950  b0:ad:aa:41:b4:09 down   down
 """
-    ports = {p.port: p for p in voss_parsers.parse_ports(out)}
+    ports = port_interfaces_by_port(out)
     assert ports["1/1"].media == "10GbSR"
     assert ports["1/9"].media == ""     # blank media, not 'true'
 
@@ -384,26 +402,32 @@ ID       MEMBER           MEMBER           MEMBER           MEMBER
 
 
 def test_wrapped_vlan_member_list_keeps_the_ports_after_the_break():
-    members = voss_parsers.parse_vlan_members(WRAPPED_MEMBERS)
+    members = vlan_members_from(WRAPPED_MEMBERS)
     assert members[100] == ["1/1", "1/2", "1/3", "1/4", "1/5", "1/6", "1/7",
                             "1/8", "1/9", "1/10", "1/12",
                             "1/20", "1/21", "1/22", "2/1"]
 
 
 def test_wrapping_does_not_leak_into_the_next_vlan():
-    members = voss_parsers.parse_vlan_members(WRAPPED_MEMBERS)
+    members = vlan_members_from(WRAPPED_MEMBERS)
     assert members[200] == ["1/2", "1/47", "1/48"]
-    assert members[1] == []
+    assert 1 not in members                             # NONE, so left out
 
 
-def test_member_list_wrapped_twice_is_fully_recovered():
-    out = """\
-VLAN     PORT             ACTIVE
-ID       MEMBER           MEMBER
---------------------------------------------------------------------------------
-300      1/1-1/2,         1/1
-         1/5-1/6,
-         1/9
-"""
-    assert voss_parsers.parse_vlan_members(out)[300] == [
-        "1/1", "1/2", "1/5", "1/6", "1/9"]
+def test_member_list_wrapped_twice_is_fully_recovered(fixture):
+    """A PORT MEMBER list long enough to wrap TWICE.
+
+    The header and the column offsets are the real capture's; VLAN 300's row is
+    replaced by one that breaks after a comma twice. The old version of this
+    test carried a hand-trimmed three-column header no switch prints, which the
+    library rightly did not recognise as the Vlan Port table at all.
+    """
+    real = fixture("voss", "show_vlan_members.txt")
+    out = real.replace(
+        "300      2/1/1            2/1/1            2/1/1",
+        "300      1/1-1/2,         1/1              1/1-1/2\n"
+        "         1/5-1/6,\n"
+        "         1/9")
+    assert vlan_members_from(out)[300] == ["1/1", "1/2", "1/5", "1/6", "1/9"]
+    # and the VLANs around it are untouched by the wrap
+    assert vlan_members_from(out)[200] == ["1/2", "1/47", "1/48"]

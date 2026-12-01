@@ -177,6 +177,9 @@ _MAC_DOTTED = re.compile(r"(?<![\w.])([0-9a-fA-F]{4}\.[0-9a-fA-F]{2})"
                          r"([0-9a-fA-F]{2}\.[0-9a-fA-F]{4})"
                          r"((?:\.[0-9a-fA-F]{2})?)(?![\w.])")
 _HEX_DIGITS = 16
+DIGITS = "0123456789"
+LETTERS = "abcdefghijklmnopqrstuvwxyz"
+HEX = "0123456789abcdef"
 # What counts as "a word of its own" when a learned name is looked for. Only
 # letters and digits block a match, so `-`, `_` and `.` are separators: that is
 # how a capture folder names its files - `fe-01_show_running_config.txt`,
@@ -227,10 +230,21 @@ class Anonymizer:
         return int.from_bytes(mac.digest()[:8], "big")
 
     def text(self, value: str, kind: str = "name") -> str:
-        """Each letter/digit replaced by one of its class, chosen from the
-        prefix up to it: truncations of a name map to truncations of its
+        """Each letter/digit replaced by ANOTHER one of its class, chosen from
+        the prefix up to it: truncations of a name map to truncations of its
         substitute. Separators and spaces stay, so does upper/lower case, and
-        so do the KEEP_WORDS the tool's own rules look for."""
+        so do the KEEP_WORDS the tool's own rules look for.
+
+        "Another" is the part that is load-bearing, and it was not there at
+        first. A port named `to-core-01` and the switch `core-01` are both
+        learned; the longer name is substituted as a unit, `core` is a
+        KEEP_WORD, so only `t`, `o` and the two digits change - and when the
+        digits happened to land on themselves, which is one key in a hundred,
+        the output still read `mz-core-01` and the real switch name was in the
+        copy. A substitute that never reproduces the character it replaces
+        cannot do that. The cost is one value out of ten, or one letter out of
+        twenty-six, which is nothing.
+        """
         kept = {i for m in re.finditer(r"[A-Za-z]+", value)
                 if m.group().lower() in KEEP_WORDS for i in range(*m.span())}
         out = []
@@ -240,28 +254,32 @@ class Anonymizer:
                 continue
             n = self._digest(kind, value[:i + 1].lower())
             if ch.isdigit():
-                out.append(str(n % 10))
+                out.append(_unlike(n, ch, DIGITS))
             elif ch.isalpha():
                 # a non-ASCII letter is replaced too, and by an ASCII one: an
                 # 'ü' left standing is a distinguishing mark of the real name,
                 # which is the one thing this is for. One character for one,
                 # so a column-aligned table keeps its widths.
-                letter = chr(ord("a") + n % 26)
+                letter = _unlike(n, ch, LETTERS)
                 out.append(letter.upper() if ch.isupper() else letter)
             else:
                 out.append(ch)
         return "".join(out)
 
     def ip(self, octets: tuple[str, ...]) -> str:
+        """Octet by octet, each from the prefix up to it, each a different
+        number of the same width - so two addresses of one subnet keep one
+        subnet and no octet of the real address is left standing."""
         out = []
         for i, octet in enumerate(octets):
             n = self._digest("ip", *octets[:i + 1])
             if i == 0:
-                allowed = _FIRST_OCTET[len(octet)]
-                out.append(str(allowed[n % len(allowed)]))
-                continue
-            low, high = _OCTET_RANGE[len(octet)]
-            out.append(str(low + n % (high - low + 1)))
+                values = _FIRST_OCTET[len(octet)]
+            else:
+                low, high = _OCTET_RANGE[len(octet)]
+                values = [*range(low, high + 1)]
+            allowed = [v for v in values if str(v) != octet] or values
+            out.append(str(allowed[n % len(allowed)]))
         return ".".join(out)
 
     def ipv6(self, value: str) -> str:
@@ -301,8 +319,8 @@ class Anonymizer:
             if ch in ":-.":
                 out.append(ch)
                 continue
-            out.append(digits[j % _HEX_DIGITS].upper() if upper
-                       else digits[j % _HEX_DIGITS])
+            new = _unlike(int(digits[j % _HEX_DIGITS], _HEX_DIGITS), ch, HEX)
+            out.append(new.upper() if upper else new)
             j += 1
         return "".join(out)
 
@@ -480,6 +498,16 @@ class Anonymizer:
         words) are not searched for, because they were never replaced.
         """
         return self._surviving(pairs, self.replaced, "leak")
+
+
+def _unlike(n: int, original: str, alphabet: str) -> str:
+    """A character of `alphabet` chosen by `n`, never the original one.
+
+    The one rule behind every substitute here: a replaced character is really
+    replaced. See `Anonymizer.text` for what happens without it.
+    """
+    choices = [c for c in alphabet if c != original.lower()]
+    return choices[n % len(choices)]
 
 
 def _json_names(text: str) -> list[str]:

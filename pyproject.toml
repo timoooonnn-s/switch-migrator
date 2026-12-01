@@ -69,7 +69,10 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "C4", "PIE", "RET",
 [tool.ruff.lint.isort]
 # captures and mac_check_samples are test helpers in tests/, not third-party packages
 known-first-party = ["switch_migrator", "migration_check", "captures",
-                     "mac_check_samples", "mlt_reads"]
+                     "isid_reads", "mac_check_samples", "mlt_reads",
+                     "port_isid_reads",
+                     "port_reads", "spbm_reads", "vlan_isid_reads",
+                     "vlan_member_reads"]
 
 [tool.mypy]
 python_version = "3.11"

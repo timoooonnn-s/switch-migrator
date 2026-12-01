@@ -12,6 +12,7 @@ import logging
 import os
 import sys
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +24,7 @@ from switch_migrator import (
     anonymize,
     cabling_sheet,
     config_check,
+    explain,
     handover,
     health,
     location,
@@ -1145,11 +1147,25 @@ def expand_verb(argv: list[str]) -> list[str]:
     return argv
 
 
+# Verbs that need no config, no credentials and no device: files or text in,
+# files or text out. They are dispatched before the argument parser, which
+# exists to describe a RUN against switches and has nothing to say about these.
+_OFFLINE_VERBS: dict[str, Callable[[list[str]], int]] = {
+    "anonymize": anonymize.main,          # a capture folder in, an anonymised one out
+    "explain-config": explain.main,       # what the config generator emits, from the real code
+}
+
+
+def _offline_verb(given: list[str]) -> int | None:
+    """The exit code of an offline verb, or None when this is an ordinary run."""
+    run = _OFFLINE_VERBS.get(given[0]) if given else None
+    return None if run is None else run(given[1:])
+
+
 def main(argv: list[str] | None = None) -> int:
     given = sys.argv[1:] if argv is None else argv
-    if given and given[0] == "anonymize":
-        # files in, files out: no config, no credentials, no device
-        return anonymize.main(given[1:])
+    if (code := _offline_verb(given)) is not None:
+        return code
     raw_argv = expand_verb(given)
     args = build_arg_parser().parse_args(raw_argv)
     console = Console(stderr=True)
