@@ -26,7 +26,7 @@ the key, which MACs are compared, how verdicts are decided — are in
 [`docs/decisions/`](decisions).
 
 Nothing to install separately: follow switch-migrator's
-[Installation](../README.md#installation) and you have both commands.
+[Installation](REFERENCE.md#installation) and you have both commands.
 
 ```bash
 .venv/bin/migration-check --version
@@ -83,7 +83,7 @@ unknown are listed. The .xlsx sheet is read by switch-migrator, not here.
 ## From switch-migrator
 
 Three ways in, all documented under
-[Every MAC, across all switches](../README.md#every-mac-across-all-switches---mac-snapshot----mac-baseline):
+[Every MAC, across all switches](REFERENCE.md#every-mac-across-all-switches---mac-snapshot----mac-baseline):
 
 * `switch-migrator --mac-snapshot DIR` takes a **baseline** on the sessions its own
   collection already has open — no second login, and everything switch-migrator can

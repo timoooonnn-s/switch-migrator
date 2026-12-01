@@ -54,9 +54,12 @@ reconcile against LLDP, and list unplaced rows instead of dropping them.
   the default. Waits on C4.7 (the company standard).
 * **Old VOSS baselines for the MAC check** (D9): a `--save-raw` folder of old
   VOSS switches holds `fdb-entry`, which `migration_check` does not read.
-  `--mac-snapshot` is the way today. fabric-weft has no parser for
-  `show interfaces gigabitEthernet fdb-entry` either, so reading those folders
-  means writing one; we hold two captures of it
-  (`voss_94_lab3/*show_interfaces_gigabitethernet_fdb_entry.txt`).
-  `tools/weft-sweep.py` lists it, and `show spanning-tree mstp port-role`, on
-  every run: two captures the library cannot read because nothing asks it to.
+  `--mac-snapshot` is the way today. Since 2026-12-01 fabric-weft **can** read
+  that command (`parse_port_fdb`, decision 0026), so the blocker is now only in
+  `migration_check`: its Fabric Engine adapter reads `show vlan
+  mac-address-entry`, and `mac_check.unreadable_baselines` names a baseline that
+  has `fdb-entry` instead. Teaching the adapter the second command would close
+  this item without any new capture - the two tables are the same FDB, the
+  per-port one without `Port-cpp`.
+* **`show spanning-tree mstp port-role`** has no parser and nothing asks for one.
+  `tools/weft-sweep.py` lists it every run, which is the point of the list.

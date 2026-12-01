@@ -23,11 +23,20 @@ library over all of them found two defects in an afternoon:
 * `show running-config verbose` restates a context in another case, switches context
   without `exit`, and steps out of config mode for one command. 5257 lines came back
   incomplete, and in strict mode not at all (fabric-weft decision 0025).
+* `show interfaces gigabitEthernet fdb-entry` had no parser, and this list said so for
+  days under the heading "nothing asks for it". Wrong: `parsers/common.py`'s
+  `parse_mac_table` has read that command since before the parser migration - it was
+  the last VOSS parser D27 did not move. Writing the library one put the same FDB
+  beside `show vlan mac-address-entry` from the same switch at the same second, which
+  is how a PAGE BREAK turned up that had been costing five MAC addresses with
+  `complete=True` and a golden file agreeing (fabric-weft decision 0026).
 
 This is a tool and not a test on purpose. "fabric-weft cannot read this capture" is a
-legitimate state - `show interfaces gigabitEthernet fdb-entry` has no parser because
-nothing asks for one - so a test would be red for reasons nobody should silence. Run it
-when captures arrive, read the list, and fix or record each line.
+legitimate state - `show spanning-tree mstp port-role` has no parser because nothing
+asks for one - so a test would be red for reasons nobody should silence. But read each
+line twice before accepting it: a command on this list is either one nobody needs, or
+one that is being read somewhere else by hand. Run it when captures arrive, read the
+list, and fix or record each line.
 
 Every capture is parsed in STRICT mode: in a sweep a skipped line is a finding, not a
 tolerable gap (fabric-weft decision 0005).

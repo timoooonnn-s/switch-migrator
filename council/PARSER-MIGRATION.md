@@ -328,11 +328,28 @@ this tree for days:
 | `LACP Extention`, the switch's own typo, on some 9.4 builds | fabric-weft (0024) | `show lacp interface` needs all five of its per-port tables or it yields nothing: every port's LACP state, its selected aggregator and its timers. `timeout-time` is in that table and C4.7 asks what the company sets it to - the answer would have read as an empty list |
 | four shapes of `show running-config verbose`: a context restated in another case, an opener switching context with no `exit`, config mode stepped out of for one command, and three unknown openers (`router bfd`, `router vrrp`, `application`) | fabric-weft (0025, correcting 0016) | 5257 readable lines came back incomplete with 33 reported lines - and in **strict** mode, the one an exact pre/post check uses, nothing at all. Now: 3945 records, nothing skipped |
 
-Two commands stay unread, and nothing asks for them: `show interfaces
-gigabitEthernet fdb-entry` (mentioned in FOLLOW-UPS #4) and `show spanning-tree
-mstp port-role`. The sweep prints them every run rather than hiding them, which is
-why it is a tool with an exit code and not a test: "the library has no parser for
-this" is a legitimate state, and a red suite over it would get silenced.
+One command stays unread and nothing asks for it: `show spanning-tree mstp
+port-role`. The sweep prints it every run rather than hiding it, which is why it is
+a tool with an exit code and not a test: "the library has no parser for this" is a
+legitimate state, and a red suite over it would get silenced.
+
+`show interfaces gigabitEthernet fdb-entry` was on that list too, with the same
+"nothing asks for it" beside it, **and that was wrong**. This repository has read
+that command since before this migration, in `parsers/common.py:parse_mac_table` -
+the last VOSS parser D27 left behind, and the one place where a VOSS table is still
+read by guessing at line shapes rather than by its columns. What writing the library
+parser then found is the third and worst defect of the sweep:
+
+| found | where | what it cost |
+|---|---|---|
+| a PAGE BREAK inside a table body - a blank line after the thirteenth row, which is how 9.4 paginates - ended the body | fabric-weft (0026) | `show vlan mac-address-entry` returned **13** of its 18 rows with nothing skipped, `complete=True`, and the golden file agreed because it had been written from the same wrong answer. Five MAC addresses missing from the one table a before/after check compares: a device that simply vanished |
+
+The lesson is not about the FDB. A golden file records what the parser did, so it
+cannot catch a parser that drops rows - but the captures carry the switch's own
+tally (`18 out of 18 entries ... displayed`), and nothing else in them can
+contradict the parser. fabric-weft's `tests/test_counts.py` now checks all 253
+captures that have one. That check, not the sweep, is what would have caught this
+on day one.
 
 What the sweep does **not** do is check that a record is *right* - only that the
 library reads the capture without skipping a line. Being right is what the
