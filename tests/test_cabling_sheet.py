@@ -15,6 +15,7 @@ from openpyxl.utils import get_column_letter
 
 from switch_migrator import cabling_sheet as CS
 from switch_migrator.models import UNTAGGED, Platform, PortState, SwitchAudit, VlanBinding
+from switch_migrator.plan import uids_from_sheet
 from switch_migrator.report.excel import (
     SHEET_SCHEMA,
     STAMP_SHEET,
@@ -23,7 +24,12 @@ from switch_migrator.report.excel import (
     write_csv,
     write_excel,
 )
-from switch_migrator.report.migration import assign_port_uids, build_cabling, build_engineering
+from switch_migrator.report.migration import (
+    ENGINEERING_HEADERS,
+    assign_port_uids,
+    build_cabling,
+    build_engineering,
+)
 from switch_migrator.report.tables import Table
 
 HEADERS = ["VLAN", "Type", "Port ID", "End device / neighbor", "NEW switch",
@@ -597,3 +603,91 @@ def test_a_row_with_no_old_port_is_never_treated_as_a_duplicate(tmp_path):
     sheet = CS.load(path)
     assert len(sheet.rows) == 3
     assert not any("repeat a link" in p for p in sheet.problems), sheet.problems
+
+
+def test_one_port_id_on_two_links_is_named_and_renumbered(tmp_path):
+    """The Port ID is the one identifying cell on a page people write into, so
+    it gets fill-handled down the column. Nothing noticed: both links kept it,
+    the next plan kept it, and the next printed sheet had it twice."""
+    path = _csv(tmp_path, [
+        _row(**{"Port ID": "P0001", "Old switch": "gx-01", "Old port": "1/7",
+                "NEW switch": "leaf-01", "NEW port": "1/7"}),
+        _row(**{"Port ID": "P0001", "Old switch": "gx-01", "Old port": "1/8",
+                "NEW switch": "leaf-01", "NEW port": "1/8"}),
+    ])
+    sheet = CS.load(path)
+    (problem,) = [p for p in sheet.problems if "name two different links" in p]
+    assert "gx-01 1/7" in problem
+    assert "gx-01 1/8" in problem
+    assert [r.uid for r in sheet.rows] == ["P0001", ""], \
+        "the first row keeps the ID; the second is numbered afresh"
+    # and the next plan does not carry the clash
+    assert uids_from_sheet(sheet.rows) == {("gx-01", "1/7"): "P0001"}
+
+
+def test_a_repeated_port_id_does_not_move_an_engineering_row(tmp_path):
+    """Keyed on the Port ID, both Engineering rows merged onto the first
+    Cabling row - so one link got the other's NEW MLT ID and the other got
+    none. The old switch and port are the link's identity and are on both
+    tabs, so they are what the two are joined by."""
+    headers = HEADERS
+    cab = tmp_path / "cabling.csv"
+    with cab.open("w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(headers)
+        w.writerow(_row(**{"Port ID": "P0001", "Old switch": "gx-01",
+                           "Old port": "1/7", "NEW switch": "leaf-01",
+                           "NEW port": "1/7"}))
+        w.writerow(_row(**{"Port ID": "P0001", "Old switch": "gx-01",
+                           "Old port": "1/8", "NEW switch": "leaf-01",
+                           "NEW port": "1/8"}))
+    eng = tmp_path / "engineering.csv"
+    with eng.open("w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(headers)
+        w.writerow(_row(**{"Port ID": "P0001", "Old switch": "gx-01",
+                           "Old port": "1/7", "NEW MLT ID": "401"}))
+        w.writerow(_row(**{"Port ID": "P0001", "Old switch": "gx-01",
+                           "Old port": "1/8", "NEW MLT ID": "402"}))
+    sheet = CS.load(cab)
+    assert {(r.old_port, r.new_mlt_id) for r in sheet.rows} == {("1/7", 401),
+                                                               ("1/8", 402)}
+
+
+def test_a_location_name_with_a_brace_still_writes_the_workbook(tmp_path):
+    """The link formula embeds the source sheet's TITLE, which comes from a
+    location group name the user chose (`--location-group 'NAME=...'`). Run
+    through `str.format` to substitute the row number, a name holding a brace -
+    'Frankfurt {neu}' - was read as a field of its own and raised
+    `KeyError: 'neu'` while the workbook was being written, which loses the
+    whole deliverable at the end of a collection run."""
+    a = SwitchAudit(name="old-01", host="old-01", platform=Platform.VOSS, reachable=True)
+    a.ports = [PortState(port="1/1", oper_up=True, lldp_neighbor="srv-a", usage="IN USE",
+                         bindings=[VlanBinding(vlan=695, isid=2500695, tagging=UNTAGGED)])]
+    assign_port_uids([a])
+    cabling = build_cabling([a], title="Cabling Frankfurt {neu}")
+    engineering = build_engineering([a], title="Engineering Frankfurt {neu}",
+                                    cabling_title="Cabling Frankfurt {neu}")
+    path = tmp_path / "sheets.xlsx"
+    write_excel([cabling, engineering], path)          # used to raise KeyError
+    ws = load_workbook(path)["Engineering Frankfurt {neu}"]
+    formula = ws.cell(row=2, column=ENGINEERING_HEADERS.index("NEW switch") + 1).value
+    assert formula.startswith("=IFERROR(")
+    assert "{neu}" in formula, "the sheet name survives into the lookup"
+    assert "{row}" not in formula, "and the row marker was substituted"
+    assert "$A2" in formula
+
+
+def test_too_many_target_switches_for_a_dropdown_leave_a_note(tmp_path):
+    """Past 255 characters the dropdown silently does not appear. The code
+    skipped the column and said nothing; the comment claimed it left a note."""
+    a = SwitchAudit(name="old-01", host="old-01", platform=Platform.VOSS, reachable=True)
+    a.ports = [PortState(port="1/1", oper_up=True, lldp_neighbor="srv-a", usage="IN USE",
+                         bindings=[VlanBinding(vlan=695, isid=2500695, tagging=UNTAGGED)])]
+    assign_port_uids([a])
+    many = [f"leaf-{n:02d}-frankfurt-dc1" for n in range(20)]
+    path = tmp_path / "many.xlsx"
+    write_excel([build_cabling([a], new_switches=many)], path)
+    ws = load_workbook(path)["Cabling"]
+    prompts = [dv.prompt for dv in ws.data_validations.dataValidation if dv.prompt]
+    assert any("type the name exactly" in p for p in prompts)

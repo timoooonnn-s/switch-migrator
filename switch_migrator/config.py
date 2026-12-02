@@ -431,12 +431,37 @@ def _command_overrides(data: dict[str, Any], path: Path) -> dict[str, str]:
 def _console_server(data: dict[str, Any], path: Path) -> ConsoleServerSettings:
     raw = _section(data, "console_server", path,
                    "'host' and a username_template/tcp_port_template")
-    return ConsoleServerSettings(
+    settings = ConsoleServerSettings(
         host=str(raw.get("host") or ""),
         username_template=str(raw.get("username_template") or ""),
         tcp_port_template=str(raw.get("tcp_port_template") or ""),
         device_type=str(raw.get("device_type") or "generic_termserver"),
     )
+    _check_console_templates(settings, path)
+    return settings
+
+
+def _check_console_templates(settings: ConsoleServerSettings, path: Path) -> None:
+    """Render both templates once, here, where a config error belongs.
+
+    `resolve()` formats them at connect time with no guard, so a mistyped field
+    - `{user}` for `{username}`, `{prt}` for `{port}` - raised an uncaught
+    `KeyError` inside `make_runner`. That is caught per device as "one bad
+    device must not kill the run", so EVERY switch came back unreachable with
+    `unexpected connect error: KeyError: 'user'` as the reason: a config typo
+    wearing the clothes of a network fault, after a full run's wait.
+    """
+    try:
+        settings.resolve("probe", "1")
+    except (KeyError, IndexError) as error:
+        raise ConfigError(
+            f"{path}: console_server username_template/tcp_port_template uses "
+            f"{error} - the fields are {{username}} and {{port}}") from None
+    except ValueError as error:
+        raise ConfigError(
+            f"{path}: console_server tcp_port_template "
+            f"{settings.tcp_port_template!r} does not make a TCP port number "
+            f"({error})") from None
 
 
 def _mac_check(data: dict[str, Any], path: Path) -> MacCheckSettings:

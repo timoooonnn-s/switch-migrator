@@ -21,12 +21,15 @@ from switch_migrator.models import (
     VlanBinding,
 )
 from switch_migrator.parsers.common import normalize_mac, parse_mac_table, port_sort_key
+from switch_migrator.plan import Layout, make_plan
 from switch_migrator.report import console as console_report
 from switch_migrator.report.migration import (
+    PORT_PLACEHOLDER,
     assign_port_uids,
     build_cabling,
     build_commands,
     build_engineering,
+    id_ranges,
 )
 from switch_migrator.report.tables import Table
 
@@ -455,3 +458,37 @@ def test_a_run_without_the_fabric_does_not_flag_every_row():
     eng = build_engineering([a])
     row = next(i for i, r in enumerate(eng.rows) if r[eng.headers.index("Old port")] == "1/1")
     assert eng.severities[row] is None
+
+
+def test_the_commands_file_writes_the_planned_port_in(tmp_path):
+    """The plan knows the new switch and port. The file still printed
+    `<NEW-PORT>` on every line, with "fill it in from the cabling sheet" above
+    them - several hundred substitutions by hand, at the hour when a transposed
+    port number is most likely."""
+    a = _audit_with_ports()
+    assign_port_uids([a])
+    plan = make_plan([a], ["new-01", "new-02"], Layout(ports=28, uplinks=4))
+    text = build_commands([a], new_switch="new-01", plan=plan)
+    placed = {(m.link.old_port, m.new_port) for m in plan.moves if m.new_port}
+    assert placed, "the premise: the plan placed something"
+    for old_port, new_port in placed:
+        assert f"fdb-entry {new_port}   # was old-01 {old_port}" in text
+    assert "# --- on new-01 ---" in text, "grouped by the box you log in to"
+    # an uplink the plan leaves where it is keeps the placeholder, under a
+    # heading that says so rather than mixed in with the real ports
+    section = text.split("### 2)")[0]
+    unplaced = section.split("# --- not placed by the plan")[1]
+    assert all(PORT_PLACEHOLDER in line for line in unplaced.splitlines()
+               if line.startswith("show "))
+    assert not [line for line in
+                section.split("# --- not placed by the plan")[0].splitlines()
+                if line.startswith("show ") and PORT_PLACEHOLDER in line]
+
+
+def test_a_port_id_with_no_number_in_it_does_not_crash_the_pack_list():
+    """Port ID is read back from a cell a human can reach, and `id_ranges`
+    did `int("")` on an ID with no digits that shared a prefix with a numbered
+    one - which lost the whole workbook, not just the pack list."""
+    assert id_ranges(["P", "P0001", "P0002"]) == "P, P0001-P0002"
+    assert id_ranges(["TBD", "P0001"]) == "P0001, TBD"
+    assert id_ranges(["P0001", "P0002", "P0003", "P0007"]) == "P0001-P0003, P0007"

@@ -159,3 +159,31 @@ def test_plan_media_maps_port_ranges_to_cages(tmp_path: Path):
 def test_plan_media_mistakes_are_named(tmp_path: Path, media: str, message: str):
     with pytest.raises(ConfigError, match=re.escape(message)):
         load_config(_write(tmp_path, f"plan:\n  media: {media}\n"))
+
+
+def test_a_mistyped_console_template_is_a_config_error_not_a_dead_run(tmp_path):
+    """`resolve()` formats these at connect time with no guard, and
+    `collect_one_switch` catches per device so one bad box cannot kill a run -
+    so a typo'd field made EVERY switch come back unreachable with
+    `unexpected connect error: KeyError: 'user'`, which reads like a network
+    fault and arrives after a full run's wait."""
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        "console_server:\n"
+        "  host: tsserver\n"
+        "  username_template: '{user}:70{port}'\n")       # {username}, not {user}
+    with pytest.raises(ConfigError) as caught:
+        load_config(cfg_path, require_fabric=False)
+    assert "username_template" in str(caught.value)
+    assert "{username}" in str(caught.value)
+
+
+def test_a_console_port_template_that_is_not_a_number_is_a_config_error(tmp_path):
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        "console_server:\n"
+        "  host: tsserver\n"
+        "  tcp_port_template: 'port-{port}'\n")
+    with pytest.raises(ConfigError) as caught:
+        load_config(cfg_path, require_fabric=False)
+    assert "does not make a TCP port number" in str(caught.value)

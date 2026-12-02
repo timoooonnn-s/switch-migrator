@@ -1161,9 +1161,29 @@ _OFFLINE_VERBS: dict[str, Callable[[list[str]], int]] = {
 
 
 def _offline_verb(given: list[str]) -> int | None:
-    """The exit code of an offline verb, or None when this is an ordinary run."""
-    run = _OFFLINE_VERBS.get(given[0]) if given else None
-    return None if run is None else run(given[1:])
+    """The exit code of an offline verb, or None when this is an ordinary run.
+
+    The verb has to be the first word, because everything after it is the
+    verb's own command line and an option before it would belong to a run
+    these verbs do not make. Written anywhere else it used to reach the
+    argument parser, which knows nothing about them and said 'unrecognized
+    arguments: commands voss' - the one error message that sends the reader
+    looking for a mistyped flag. `expand_verb` takes the run verbs from
+    anywhere on the line, so that is the shape a reader expects to work.
+    """
+    if not given:
+        return None
+    run = _OFFLINE_VERBS.get(given[0])
+    if run is not None:
+        return run(given[1:])
+    for index, token in enumerate(given):
+        if token in _OFFLINE_VERBS:
+            print(f"{token}: needs nothing else on the line - it reads no config "
+                  f"of yours and connects to nothing. Run:\n\n    "
+                  f"switch-migrator {' '.join(given[index:])}\n\n"
+                  f"(dropping {' '.join(given[:index])})", file=sys.stderr)
+            return 2
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:

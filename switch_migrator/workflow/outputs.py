@@ -51,8 +51,8 @@ def write_outputs(report: Report, audits: list[SwitchAudit], cfg: Config,
     if opts.commands:
         path = out / f"migration-commands-{opts.stamp}.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(build_commands(audits, new_switch=opts.new_switch),
-                        encoding="utf-8")
+        path.write_text(build_commands(audits, new_switch=opts.new_switch,
+                                       plan=report.plan), encoding="utf-8")
         written.append(path)
     return written
 

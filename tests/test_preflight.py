@@ -128,3 +128,55 @@ def test_lacp_mlts_on_a_switch_with_lacp_off_globally_are_refused() -> None:
     assert "LACP" not in _found(preflight.check("leaf-a", generated + "lacp enable\n", audit))
     audit.running_config += "lacp enable\n"
     assert "LACP" not in _found(preflight.check("leaf-a", generated, audit))
+
+
+# a LACP MLT as the generator really writes it: no 'mlt N member' line at all -
+# the members join from their own side (new_switch_config._render_lag)
+LACP_GENERATED = """\
+mlt 403 enable name "srv-lag"
+interface mlt 403
+smlt
+lacp enable key 403
+flex-uni enable
+exit
+interface GigabitEthernet 1/1
+lacp key 403 aggregation enable
+lacp enable
+no shutdown
+exit
+interface GigabitEthernet 1/2
+lacp key 403 aggregation enable
+lacp enable
+no shutdown
+exit
+lacp enable
+"""
+
+
+def test_a_lacp_mlt_clashing_with_an_existing_id_is_an_error() -> None:
+    """A LACP MLT has no `mlt N member` line, so the member set came back empty
+    for every one of them and the clash fell through to "exists already with
+    the same members - pasted before?" having compared nothing.
+
+    The id that most often already exists on a switch fresh from ZTP is
+    auto-sense's own fabric MLT - and `_member_findings` skips its ports
+    because the file creates that id, so this was the only check left."""
+    audit = _new_switch()
+    audit.mlts = [MltState(403, "auto-sense", members=["1/47", "1/48"])]
+    audit.port_isid_rows, audit.running_config = [], "lacp enable\n"
+    (level, what) = _found(preflight.check("leaf-a", LACP_GENERATED, audit))["MLT 403"][0]
+    assert level == preflight.ERROR
+    assert "exists with members 1/47,1/48" in what
+    assert "the file gives it 1/1,1/2" in what
+
+
+def test_an_mlt_whose_members_the_file_does_not_name_claims_nothing() -> None:
+    """Neither spelling of the LACP key and no member line: nothing was
+    compared, so nothing is claimed."""
+    audit = _new_switch()
+    audit.mlts = [MltState(403, members=["1/47"])]
+    audit.port_isid_rows, audit.running_config = [], ""
+    bare = "mlt 403 enable name \"srv-lag\"\ninterface mlt 403\nflex-uni enable\nexit\n"
+    (level, what) = _found(preflight.check("leaf-a", bare, audit))["MLT 403"][0]
+    assert level == preflight.WARN
+    assert "the file does not name any" in what

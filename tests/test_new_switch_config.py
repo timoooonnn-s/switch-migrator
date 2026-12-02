@@ -311,3 +311,39 @@ def test_without_a_convention_no_isid_breaks_it():
     configs, _ = _configs(Config([], [], [], {}, {1}, ssh=SshSettings()))
     problems = [p for c in configs.values() for p in c.problems]
     assert not any("not a convention I-SID" in p for p in problems)
+
+
+def _smlt_source(name: str, mlt_id: int, vlan: int, isid: int) -> SwitchAudit:
+    """One old vIST pair member whose SMLT carries exactly one VLAN."""
+    lag = [VlanBinding(vlan=vlan, isid=isid, tagging=TAGGED)]
+    ports = [PortState(port=p, oper_up=True, usage="IN USE", bindings=lag,
+                       mlt_id=mlt_id, lacp=True) for p in ("1/1", "1/2")]
+    return SwitchAudit(name, name, Platform.ERS, reachable=True, ports=ports,
+                       mlts=[MltState(mlt_id, f"{name}-lag", members=["1/1", "1/2"],
+                                      lacp=True, bindings=lag)])
+
+
+def test_two_new_pairs_do_not_pool_each_others_services():
+    """A service is pooled across the two peers of ONE SMLT and no further.
+
+    An MLT id is unique on a switch, not in a window. D26 fills two new pairs
+    evenly and dual-homed links start at port 1 on both, so the 4xx convention
+    gives both pairs MLT 401 for two unrelated end devices. Pooled by id alone,
+    each pair's 401 was handed the other pair's VLAN: a Switched-UNI endpoint
+    for a service that pair never carried, plus a 'the old trunk was missing
+    this VLAN' problem on all four switches.
+    """
+    audits = [_smlt_source("old-a", 5, 100, 2500100),
+              _smlt_source("old-c", 7, 300, 2500300)]
+    plan = make_plan(audits, ["leaf-a", "leaf-b", "leaf-c", "leaf-d"],
+                     Layout(ports=8, uplinks=2))
+    # the premise: both pairs really do end up with the same MLT id
+    assert {m.new_mlt_id for m in plan.moves} == {401}
+    by_switch = {c.switch: c for c in render_all(audits, plan, _cfg())}
+    cvids = {name: sorted(line for line in c.text.splitlines()
+                          if line.startswith("c-vid"))
+             for name, c in by_switch.items()}
+    assert cvids["leaf-a"] == cvids["leaf-b"] == ["c-vid 100 mlt 401"]
+    assert cvids["leaf-c"] == cvids["leaf-d"] == ["c-vid 300 mlt 401"]
+    assert not [p for c in by_switch.values() for p in c.problems], \
+        "no VLAN had to be added: neither old trunk was missing anything"

@@ -523,7 +523,11 @@ switches consolidate onto fewer new ones.
   switch (each annotated with the Port ID, the
   old switch/port and the MACs to expect), a post-migration state overview, and
   — when combined with `--extract-config` — the neutralized device config ready
-  to copy.
+  to copy. With `--plan` the new port is written into each command and the
+  checks are grouped by the new switch they run on; a link the plan could not
+  place keeps `<NEW-PORT>` under its own heading. `--verify-migration` does the
+  same check and reads the sheet's edits as well — this file is the hand
+  fallback for a switch the tool cannot reach.
 
 MAC addresses are capped at 10 per port with a `(+N more)` note. Pass
 `--new-switch NAME` to name the target device in the commands file;
@@ -986,8 +990,16 @@ fabric link, LACP MLTs on a switch with LACP off globally (`lacp enable` - a
 fresh 9.4 box has it off, and the file does not set global config) - **ERROR**,
 exit code 1. A port that is already up with a neighbour or already carries an
 I-SID, a port auto-sense is handling a device on, an MLT that exists with the
-same members (pasted before?) - **WARN**. An I-SID that exists already is a
-note: the file extends it.
+same members (pasted before?) - **WARN**. An MLT id the file creates and whose
+members the file does not name is a WARN that says so, not a claim that they
+match. An I-SID that exists already is a note: the file extends it.
+
+One check spans switches: an LACP SMLT needs the same `lacp smlt-sys-id` on
+both peers of **one** vIST pair, and a different one on each pair. With a plan,
+the pairing is the plan's and a mismatch is an ERROR naming that pair only;
+without one (`--preflight` alone), a run of two switches is taken as the one
+pair it almost certainly is, and a larger run is a WARN that says the ids could
+not be matched to pairs.
 
 ### After pasting: did the config take? (`--check-config`)
 

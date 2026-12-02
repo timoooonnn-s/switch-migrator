@@ -1173,7 +1173,18 @@ def _read_mlt_services(audit: SwitchAudit, runner: CommandSource) -> None:
 def _apply_learned_macs(audit: SwitchAudit, by_port: dict[str, PortState],
                         table: dict[str, list[tuple[str, int | None]]],
                         mac_cap: int) -> None:
-    """Learned MACs per port, capped; MLT entries fan out to their members."""
+    """Learned MACs per port, capped; MLT entries fan out to their members.
+
+    One MAC counts ONCE per port, however many rows of the FDB name it. The
+    table is keyed by (VLAN, MAC), so a device reachable in two VLANs - a
+    router sub-interface, a downstream switch, a VRRP peer - prints one row per
+    VLAN with the same INTERFACE. Counting rows made `mac_total` larger than
+    the list of MACs on exactly those ports, which reads as "capped": the sheet
+    showed `aa:bb:... (+1 more)` for a single MAC, and `--changes-since`
+    stopped comparing that port's MACs altogether, because `_complete_macs`
+    takes `mac_total > len(macs)` as the list having been cut at `mac_cap`
+    (drift.py).
+    """
     by_mlt = {m.mlt_id: m for m in audit.mlts}
     by_mlt_name = {m.name: m for m in audit.mlts if m.name}
     for key, entries in table.items():
@@ -1192,9 +1203,13 @@ def _apply_learned_macs(audit: SwitchAudit, by_port: dict[str, PortState],
         elif key in by_port:
             targets = [by_port[key]]
         for port in targets:
+            seen = {mac.lower() for mac in port.macs}
             for mac, _vlan in entries:
+                if mac.lower() in seen:
+                    continue
+                seen.add(mac.lower())
                 port.mac_total += 1
-                if len(port.macs) < mac_cap and mac not in port.macs:
+                if len(port.macs) < mac_cap:
                     port.macs.append(mac)
 
 

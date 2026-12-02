@@ -293,6 +293,34 @@ def test_mac_cap_actually_caps_the_collected_macs(tmp_path, cfg):
     assert port.mac_total == LEARNED_MACS     # but the true count is still reported
 
 
+def test_one_mac_in_two_vlans_is_one_mac_on_the_port(tmp_path, cfg):
+    """The FDB is keyed by (VLAN, MAC): a downstream switch, a router
+    sub-interface or a VRRP peer prints one row per VLAN with the same
+    INTERFACE. Counting rows made `mac_total` exceed the stored list, which
+    everything downstream reads as "cut at mac_cap" - the sheet printed
+    '(+1 more)' for a single MAC and `--changes-since` stopped comparing that
+    port's MACs (drift._complete_macs)."""
+    device = tmp_path / "sw1"
+    shutil.copytree(FIXTURES / "voss", device)
+    (device / "show_interfaces_gigabitethernet_fdb_entry.txt").write_text(
+        "=" * 100 + "\n"
+        + " " * 36 + "Port Fdb\n"
+        + "=" * 100 + "\n"
+        "VLAN            MAC                           SMLT\n"
+        "ID   STATUS     ADDRESS            INTERFACE  REMOTE\n"
+        + "-" * 100 + "\n"
+        "100  learned    00:11:22:33:44:01  Port-1/1   false\n"
+        "200  learned    00:11:22:33:44:01  Port-1/1   false\n"
+        "300  learned    00:11:22:33:44:01  Port-1/1   false\n"
+        "100  learned    00:11:22:33:44:02  Port-1/1   false\n"
+        "\n4 out of 4 entries in all fdb(s) displayed.\n")
+    audit = collect_switch(SwitchTarget("sw1", "sw1", Platform.VOSS),
+                           OfflineRunner("sw1", tmp_path), cfg, Reads(macs=True))
+    port = next(p for p in audit.ports if p.port == "1/1")
+    assert port.macs == ["00:11:22:33:44:01", "00:11:22:33:44:02"]
+    assert port.mac_total == 2, "two devices, four FDB rows"
+
+
 # --------------------------- dry-run runner --------------------------------
 
 def test_dry_run_runner_answers_everything_with_nothing():
@@ -494,3 +522,17 @@ def test_a_verb_after_options_is_still_a_verb():
         ["-o", "out", "--save-snapshot", "--migration-sheets", "-i", "inv"]
     # a value is a value, even one spelled like a verb
     assert expand_verb(["-c", "verify"]) == ["-c", "verify"]
+
+
+def test_an_offline_verb_after_options_says_what_to_type(capsys):
+    """`-c site.yaml commands voss` reached the argument parser, which knows
+    nothing about the offline verbs, and said 'unrecognized arguments: commands
+    voss' - the one message that sends the reader looking for a mistyped flag.
+    These verbs take the whole line themselves, so the answer is the line
+    without what came before it."""
+    assert main(["-c", "site.yaml", "commands", "voss"]) == 2
+    said = capsys.readouterr().err
+    assert "switch-migrator commands voss" in said
+    assert "-c site.yaml" in said
+    # and in first place it still just runs
+    assert main(["commands", "voss"]) == 0

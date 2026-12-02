@@ -646,3 +646,18 @@ def test_anonymise_action_makes_a_safe_copy(env):
     M.action_anonymize(s, ScriptedConsole([str(raw), str(tmp / "safe")]))
     assert (tmp / "safe").is_dir()
     assert "sw-voss" not in "".join(p.name for p in (tmp / "safe").iterdir())
+
+
+def test_everything_plans_like_option_5_does(env):
+    """Option 7 is "run 3-6 in one go". It asked for "the NEW switch"
+    (singular) and never offered a plan, so it wrote sheets with empty NEW
+    columns and none of `config/new/*.cfg` - its largest output - which is
+    strictly less than option 5 under a name that promises more."""
+    s = _session(env)
+    M.action_collect(s, ScriptedConsole(["y", "y"]), _offline_creds)
+    M.action_everything(s, ScriptedConsole(["leaf-a,leaf-b", "y", "28", "4", "", "n"]),
+                        _offline_creds)
+    out = s.output_dir
+    assert list(out.glob("migration-full-*.xlsx"))
+    assert sorted(p.name for p in (out / "config" / "new").glob("*.cfg")) == \
+        ["leaf-a.cfg", "leaf-b.cfg"]

@@ -90,3 +90,53 @@ def test_one_peer_alone_cannot_answer_it_and_says_nothing() -> None:
     results = [preflight.check("leaf-a", LACP_SMLT, audits[0])]
     preflight.check_pair(results, audits)
     assert not [f for r in results for f in r.findings if "do not share" in f.what]
+
+
+PAIRS = {"leaf1-a": "leaf1-b", "leaf1-b": "leaf1-a",
+         "leaf2-a": "leaf2-b", "leaf2-b": "leaf2-a"}
+
+
+def _two_pairs(id1: str, id2: str) -> tuple[list[SwitchAudit],
+                                            list[preflight.PreflightResult]]:
+    """Two vIST pairs in one window, each internally consistent."""
+    ids = {"leaf1-a": id1, "leaf1-b": id1, "leaf2-a": id2, "leaf2-b": id2}
+    audits = [_audit(name, f"lacp smlt-sys-id {value}\n")
+              for name, value in ids.items()]
+    return audits, [preflight.check(a.name, LACP_SMLT, a) for a in audits]
+
+
+def _shared(results: list[preflight.PreflightResult]) -> list[preflight.Finding]:
+    return [f for r in results for f in r.findings if "do not share" in f.what]
+
+
+def test_two_new_pairs_with_an_id_each_are_correct_and_not_reported() -> None:
+    """D26 fills two new pairs in one window and each pair needs its OWN
+    `lacp smlt-sys-id`. Compared across the whole run, this - the correct
+    configuration - was an ERROR on all four leaves, in the minute before a
+    paste."""
+    audits, results = _two_pairs("00:11:22:33:44:55", "00:11:22:33:44:66")
+    preflight.check_pair(results, audits, PAIRS)
+    assert _shared(results) == []
+
+
+def test_a_mismatch_inside_one_pair_names_that_pair_only() -> None:
+    audits, results = _two_pairs("00:11:22:33:44:55", "00:11:22:33:44:66")
+    # leaf2-b now disagrees with its own peer
+    audits[3].running_config = "lacp smlt-sys-id 00:11:22:33:44:77\n"
+    preflight.check_pair(results, audits, PAIRS)
+    told = _shared(results)
+    assert {f.switch for f in told} == {"leaf2-a", "leaf2-b"}
+    assert all(f.level == preflight.ERROR for f in told)
+    assert "leaf1" not in told[0].what, "the other pair is nobody's business here"
+
+
+def test_more_than_two_switches_and_no_plan_warns_instead_of_erroring() -> None:
+    """`--preflight` can run with no plan, and then the pairing is unknown. A
+    run of four leaves with two ids may be two correct pairs, so the finding
+    says what it cannot tell instead of claiming a mismatch."""
+    audits, results = _two_pairs("00:11:22:33:44:55", "00:11:22:33:44:66")
+    preflight.check_pair(results, audits)
+    told = _shared(results)
+    assert len(told) == len(audits)
+    assert all(f.level == preflight.WARN for f in told)
+    assert "no plan" in told[0].what

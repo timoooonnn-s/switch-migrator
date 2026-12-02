@@ -142,11 +142,20 @@ def _add_validations(ws: Worksheet, table: Table, last_row: int) -> None:
         if header not in table.headers or not choices:
             continue
         letter = get_column_letter(table.headers.index(header) + 1)
-        # an inline list is limited to 255 characters in the file format; past
-        # that the dropdown would silently not appear, so fall back to a plain
-        # (still helpful) note rather than pretending it is there
+        # An inline list is limited to 255 characters in the file format, and
+        # past that the dropdown silently does not appear. The comment here
+        # promised a plain note instead; the code just skipped the column, so a
+        # window naming twenty new switches produced a sheet with no dropdown
+        # and nothing saying why.
+        letter_cells = f"{letter}2:{letter}{last_row}"
         formula = '"' + ",".join(choices) + '"'
         if len(formula) > INLINE_LIST_MAX:
+            note = DataValidation(showInputMessage=True, allow_blank=True)
+            note.promptTitle = "Type one of these"
+            note.prompt = ("Too many target switches for a dropdown - type the "
+                           "name exactly:\n" + ", ".join(choices))[:255]
+            ws.add_data_validation(note)
+            note.add(letter_cells)
             continue
         dv = DataValidation(type="list", formula1=formula, allow_blank=True,
                             showDropDown=False)
@@ -154,7 +163,7 @@ def _add_validations(ws: Worksheet, table: Table, last_row: int) -> None:
         dv.errorTitle = "Not a target switch"
         dv.prompt = "Pick the switch this link now lands on."
         ws.add_data_validation(dv)
-        dv.add(f"{letter}2:{letter}{last_row}")
+        dv.add(letter_cells)
 
     for header in table.int_columns:
         if header not in table.headers:
@@ -251,9 +260,19 @@ def _quoted(title: str) -> str:
     return "'" + title.replace("'", "''") + "'"
 
 
+# What a link formula carries in place of its own row number, substituted per
+# row. NOT a `str.format` field: the formula embeds the source sheet's TITLE,
+# which comes from a location group name the user chose
+# (`--location-group 'NAME=...'`). A name holding a brace - 'Frankfurt {neu}' -
+# made `.format(row=...)` read it as a field of its own and raise
+# `KeyError: 'neu'` while the workbook was being written, which loses the whole
+# deliverable at the end of a collection run. `str.replace` interprets nothing.
+ROW_MARKER = "{row}"
+
+
 def _link_formulas(table: Table, source: Table | None,
                    source_title: str) -> dict[int, str]:
-    """{column index: formula template with {row}} for the linked columns.
+    """{column index: formula template carrying ROW_MARKER} for the linked columns.
 
     Looked up by Port ID rather than by row number, so sorting or filtering
     either tab never shows one link's cell on another link's row. ""& makes an
@@ -270,7 +289,7 @@ def _link_formulas(table: Table, source: Table | None,
             continue
         col = get_column_letter(source.headers.index(header) + 1)
         out[table.headers.index(header)] = (
-            f'=IFERROR(""&INDEX({sheet}!${col}:${col},MATCH(${key}{{row}},'
+            f'=IFERROR(""&INDEX({sheet}!${col}:${col},MATCH(${key}{ROW_MARKER},'
             f'{sheet}!${src_key}:${src_key},0)),"")')
     return out
 
@@ -312,7 +331,7 @@ def _write_table(wb: Workbook, table: Table, used_titles: set[str],
             cell = ws.cell(row=excel_row, column=index + 1)
             cell.border = _GRID
             if index in linked:
-                cell.value = linked[index].format(row=excel_row)
+                cell.value = linked[index].replace(ROW_MARKER, str(excel_row))
                 cell.fill = _MANUAL_FILL    # the same look as where it is written
             elif index in manual:
                 # the technician's columns keep their own shading even on a

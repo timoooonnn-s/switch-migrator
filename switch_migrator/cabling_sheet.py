@@ -510,9 +510,20 @@ def _engineering_fields() -> list[str]:
 
 
 def _merge_engineering(sheet: Sheet, tables: _Tables, path: Path, partial: bool) -> None:
-    """Add each Engineering row's detail to the Cabling row with its Port ID
-    (or, on a sheet without IDs, its old switch and port). The installer's
-    columns are never taken from Engineering: there they only show Cabling."""
+    """Add each Engineering row's detail to the Cabling row that is the same
+    link. The installer's columns are never taken from Engineering: there they
+    only show Cabling.
+
+    Matched on the OLD switch and port first and on the Port ID second. The
+    old switch and port are the link's identity, are written by the tool on
+    both tabs (they are not among the looked-up columns), and are already
+    unique in `sheet.rows` - `_drop_duplicate_links` saw to that. The Port ID
+    is a cell a human can repeat: fill-handled down the column, or copied with
+    a row and then only half edited. Keyed on it first, two links sharing an ID
+    sent BOTH Engineering rows' detail - the NEW MLT ID among it - onto one
+    Cabling row, and left the other with none. The ID stays as the fallback for
+    a sheet whose old columns are empty.
+    """
     by_uid = {r.uid: r for r in sheet.rows if r.uid}
     by_port = {(r.old_switch, r.old_port): r for r in sheet.rows}
     names = _engineering_fields()
@@ -520,7 +531,10 @@ def _merge_engineering(sheet: Sheet, tables: _Tables, path: Path, partial: bool)
     skip = frozenset(_INSTALLER_FIELDS - {"uid", "old_switch", "old_port"})
     for where, raw in tables:
         for eng in _table_rows(where, raw, sheet, path, skip):
-            row = by_uid.get(eng.uid) if eng.uid else by_port.get((eng.old_switch, eng.old_port))
+            row = (by_port.get((eng.old_switch, eng.old_port))
+                   if eng.old_switch and eng.old_port else None)
+            if row is None and eng.uid:
+                row = by_uid.get(eng.uid)
             if row is None:
                 if not partial:
                     sheet.problems.append(f"{where} row {eng.row_number}: "
@@ -613,6 +627,43 @@ def _drop_duplicate_links(sheet: Sheet) -> None:
             f"{shown}{more}")
 
 
+def _name_duplicate_uids(sheet: Sheet) -> None:
+    """One Port ID is one link: say so when the sheet repeats one, and do not
+    carry the repeat into the next plan.
+
+    The ID is what the two tabs, `--verify-migration` and a re-plan all join
+    on, and it is the one identifying cell on a page people write into - so it
+    gets fill-handled down a column and copied with a duplicated row. Nothing
+    noticed: `uids_from_sheet` handed `assign_port_uids` two ports with one ID,
+    which kept it on both, and the next printed sheet had it twice as well.
+
+    The first row keeps the ID; the rest lose it and are numbered afresh, after
+    the highest ID in use, so no ID in the sheet names two cables. Whatever was
+    printed already had the duplicate, which is what the problem line says.
+    """
+    seen: dict[str, CablingRow] = {}
+    clashes: list[str] = []
+    for row in sheet.rows:
+        if not row.uid:
+            continue
+        first = seen.setdefault(row.uid, row)
+        if first is row:
+            continue
+        clashes.append(f"{row.uid} on {first.old_switch} {first.old_port} "
+                       f"({first.sheet} row {first.row_number}) and "
+                       f"{row.old_switch} {row.old_port} ({row.sheet} row "
+                       f"{row.row_number})")
+        row.uid = ""
+    if clashes:
+        shown = "; ".join(clashes[:SHOW_DUPLICATES])
+        more = (f" (+{len(clashes) - SHOW_DUPLICATES} more)"
+                if len(clashes) > SHOW_DUPLICATES else "")
+        sheet.problems.append(
+            f"{len(clashes)} Port ID(s) name two different links: {shown}{more}. "
+            f"The first row keeps the ID and the other is given a new one - "
+            f"check any sheet already printed, where the ID appears twice")
+
+
 def load(path: Path, sheet_name: str | None = None) -> Sheet:
     """Read a filled-in cabling sheet (.xlsx or .csv).
 
@@ -639,5 +690,6 @@ def load(path: Path, sheet_name: str | None = None) -> Sheet:
     if not sheet.rows:
         raise SheetError(f"{path}: no data rows found below the header")
     _drop_duplicate_links(sheet)
+    _name_duplicate_uids(sheet)
     _merge_engineering(sheet, engineering, path, partial=sheet_name is not None)
     return sheet

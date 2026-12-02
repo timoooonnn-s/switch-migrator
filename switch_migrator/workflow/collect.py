@@ -164,7 +164,15 @@ def run_collection(targets: list[SwitchTarget], creds: Credentials,
 def collect_fabric(dvrs: list[DvrTarget], creds: Credentials, cfg: Config,
                    opts: CollectOptions,
                    progress: NullProgress | None = None) -> FabricState:
-    """The fabric as the DvR controllers see it, merged across all of them."""
+    """The fabric as the DvR controllers see it, merged across all of them.
+
+    No controllers is an empty fabric and not an error: `ThreadPoolExecutor`
+    refuses `max_workers=0`, so the `min(len(dvrs), workers)` below raised
+    `ValueError` on an empty list. Today's one caller checks first; a second
+    one would not have to.
+    """
+    if not dvrs:
+        return FabricState()
     # fabric-wide listings (isis spbm i-sid) can be large - give the DvR
     # sessions extra read-timeout headroom
     dvr_cfg = replace(cfg, ssh=replace(cfg.ssh,

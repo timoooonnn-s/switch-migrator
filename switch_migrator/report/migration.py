@@ -332,7 +332,11 @@ def id_ranges(uids: list[str]) -> str:
     out: list[list[str]] = []
     for uid in sorted(u for u in uids if u):
         prefix, digits = uid.rstrip("0123456789"), uid[len(uid.rstrip("0123456789")):]
-        if out and digits and out[-1][0] == prefix and int(out[-1][2]) + 1 == int(digits):
+        # out[-1][2] can be "" - a Port ID a human typed with no number in it
+        # ('P', 'TBD'); int("") raises, and the sheet's Port ID column is a cell
+        # a human can reach
+        if out and digits and out[-1][2] and out[-1][0] == prefix \
+                and int(out[-1][2]) + 1 == int(digits):
             out[-1][2] = digits
         else:
             out.append([prefix, digits, digits])
@@ -459,10 +463,49 @@ def build_plan_tables(plan: MigrationPlan) -> list[Table]:
     return [fill, notes]
 
 
-def build_commands(audits: list[SwitchAudit], new_switch: str = "") -> str:
+PORT_PLACEHOLDER = "<NEW-PORT>"
+
+
+def _mac_check_groups(audits: list[SwitchAudit], plan: MigrationPlan | None
+                      ) -> list[tuple[str, list[tuple[SwitchAudit, PortState,
+                                                      Move | None]]]]:
+    """The MAC-check lines, grouped under the heading they belong to.
+
+    By NEW switch with a plan - one heading per box someone logs in to, with
+    the unplaced links under their own - and by old switch without one, which
+    is all a run with no plan knows.
+    """
+    rows = [(audit, p, plan.move_for(audit.name, p.port) if plan else None)
+            for audit in sorted(audits, key=lambda a: a.name)
+            for p in sorted(audit.ports, key=lambda x: port_sort_key(x.port))
+            if usage.is_connected(p)]
+    if plan is None:
+        return [(f"from {a.name}", [r for r in rows if r[0] is a])
+                for a in sorted(audits, key=lambda x: x.name)
+                if any(r[0] is a for r in rows)]
+    groups: dict[str, list[tuple[SwitchAudit, PortState, Move | None]]] = {}
+    for row in rows:
+        move = row[2]
+        groups.setdefault(f"on {move.new_switch}" if move and move.new_port
+                          else "not placed by the plan - fill these in by hand",
+                          []).append(row)
+    return sorted(groups.items(), key=lambda kv: (kv[0].startswith("not "), kv[0]))
+
+
+def build_commands(audits: list[SwitchAudit], new_switch: str = "",
+                   plan: MigrationPlan | None = None) -> str:
     """Ready-to-paste commands for the migration window: per-port MAC checks to
-    run on the NEW switch, plus the neutralized config for each old device."""
+    run on the NEW switch, plus the neutralized config for each old device.
+
+    With a `plan`, the new port is written in and the checks are grouped by the
+    NEW switch they run on, because that is where the engineer is standing. The
+    tool knew the port and still printed `<NEW-PORT>` on every line with "fill
+    it in from the cabling sheet" above them - several hundred substitutions by
+    hand, at the hour of the night when a transposed port number is most
+    likely. A link the plan did not place keeps the placeholder.
+    """
     target = new_switch or "<new-switch>"
+    placed = plan is not None and any(m.new_port for m in plan.moves)
     out: list[str] = [
         "=" * 78,
         "MIGRATION COMMANDS - review before use",
@@ -470,19 +513,23 @@ def build_commands(audits: list[SwitchAudit], new_switch: str = "") -> str:
         "",
         f"### 1) MAC verification - run on the NEW switch ({target})",
         "#    After re-patching, check that the expected MACs reappear on the",
-        "#    new port. 'Old port' is where the link used to sit; substitute the",
-        "#    new port number once the cabling sheet is filled in.",
+        "#    new port.",
+        *(["#    The new switch and port are the plan's; a link the plan could",
+           f"#    not place keeps {PORT_PLACEHOLDER}.",
+           "#    `--verify-migration` does all of this and reads the sheet's",
+           "#    edits as well - this is the hand fallback."]
+          if placed else
+          ["#    'Old port' is where the link used to sit; substitute the",
+           "#    new port number once the cabling sheet is filled in."]),
         "",
     ]
-    for audit in sorted(audits, key=lambda a: a.name):
-        connected = [p for p in audit.ports if usage.is_connected(p)]
-        if not connected:
-            continue
-        out.append(f"# --- from {audit.name} ---")
-        for p in connected:
+    for group, rows in _mac_check_groups(audits, plan):
+        out.append(f"# --- {group} ---")
+        for audit, p, move in rows:
             expect = _macs_cell(p) or "(no MACs learned)"
             out.append(f"# {p.uid}  old {audit.name} {p.port}  expect: {expect}")
-            out.append(f"show interfaces gigabitEthernet fdb-entry <NEW-PORT>   "
+            port = move.new_port if move and move.new_port else PORT_PLACEHOLDER
+            out.append(f"show interfaces gigabitEthernet fdb-entry {port}   "
                        f"# was {audit.name} {p.port}")
         out.append("")
 
@@ -505,7 +552,9 @@ def build_commands(audits: list[SwitchAudit], new_switch: str = "") -> str:
                                            device_name=audit.name).text)
         elif audit.running_config:
             out.append(f"# ===== {audit.name} (ERS) =====")
-            out.append(f"# see config/{audit.name}.cfg - generated VOSS "
+            # `write_config_extracts` puts the 1:1 extracts in their own
+            # folder, apart from the planned configs in config/new/
+            out.append(f"# see config/old-1to1/{audit.name}.cfg - generated VOSS "
                        f"flex-UNI draft + I-SID decision worksheet")
     if not any(a.running_config for a in audits):
         out.append("# (run with --extract-config to include the device config here)")

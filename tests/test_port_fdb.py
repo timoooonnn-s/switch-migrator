@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import captures
 from switch_migrator.collectors.switch import _read_port_fdb
 from switch_migrator.models import Platform, SwitchAudit
 from switch_migrator.parsers.common import parse_mac_table
@@ -111,9 +112,18 @@ def test_the_library_and_the_local_parser_still_agree() -> None:
     readers of this one table go on living side by side. Any capture of it in
     this repository must read the same through both.
     """
-    captures = sorted(FIXTURES.rglob("*fdb_entry*.txt"))
-    assert captures, "no 'fdb-entry' capture found - this test would prove nothing"
-    for capture in captures:
+    corpus = sorted(FIXTURES.rglob("*fdb_entry*.txt"))
+    if not corpus:
+        # Every capture of this table lives in `voss_94_lab3`, a set a bundle
+        # leaves at home (tests/captures.py): a thin tree cannot run the
+        # comparison and skips here, which is what lets `pytest` pass from an
+        # unpacked bundle. A FULL tree reaching this line is a broken copy, and
+        # still fails as it always did - the reconstruction below proves the
+        # keying, not that the two readers agree on real output.
+        captures.capture_set("voss_94_lab3")
+        raise AssertionError("no 'fdb-entry' capture found - this test would "
+                             "prove nothing")
+    for capture in corpus:
         text = capture.read_text(errors="replace")
         assert _read_port_fdb(_audit(), text) == parse_mac_table(text), capture
     # and the reconstruction above, which carries the MLT-name row no capture has

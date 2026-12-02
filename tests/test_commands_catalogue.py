@@ -323,11 +323,36 @@ def test_the_two_catalogues_describe_the_commands_they_share_the_same_way() -> N
     mine = {command.send: command.reads for command in catalogue.COMMANDS}
     shared = [command for command in check_catalogue.COMMANDS if command.send in mine]
     assert len(shared) >= 5, "the two tools used to share most of their reads"
-    for command in shared:
-        # not word-for-word: the same table is read for different reasons here
-        # and there. What must hold is that both name the same thing being read.
-        subject = command.reads.split(",")[0].split(" - ")[0].lower()
-        assert subject, command
+    # Not word-for-word: the same table is read for different reasons here and
+    # there, and each line says which. What must hold is that both name the
+    # same thing being READ - so the two lines have to share a content word.
+    # The check this replaced took the first clause of ONE of the two lines and
+    # asserted it was not empty, which `catalogue._entry` already refuses: it
+    # never looked at the other line at all, and would have passed with the two
+    # describing different tables.
+    divergent = [(command.send, command.reads, mine[command.send])
+                 for command in shared
+                 if not _subject(command.reads) & _subject(mine[command.send])]
+    assert not divergent, "\n".join(
+        f"{send}:\n  migration-check: {theirs}\n  switch-migrator: {ours}"
+        for send, theirs, ours in divergent)
+
+
+# words that carry no subject: both lines are English sentences about a switch
+_FILLER = frozenset({
+    "the", "a", "an", "and", "or", "of", "on", "in", "is", "it", "so", "to",
+    "for", "with", "which", "that", "every", "same", "not", "was", "are",
+    "before", "after", "first", "choice", "two", "one", "read", "from", "its",
+    "own", "as", "by", "be", "can", "has", "where", "what", "this", "back",
+    "than", "unlike", "simply", "told", "apart",
+})
+
+
+def _subject(reads: str) -> set[str]:
+    """The content words of one 'reads' line, crudely singularised."""
+    words = {w for w in re.findall(r"[a-z0-9-]+", reads.lower())
+             if len(w) >= 3 and w not in _FILLER}
+    return {w[:-1] if len(w) >= 5 and w.endswith("s") else w for w in words}
 
 
 def test_the_menu_can_print_the_catalogue_with_nothing_selected(capsys) -> None:

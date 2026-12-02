@@ -547,8 +547,9 @@ def _service_lines(b: _Builder) -> list[str]:
 
 
 def peer_services(plan: MigrationPlan, audits: list[SwitchAudit]
-                  ) -> dict[int, list[VlanBinding]]:
-    """The services every new MLT must carry, pooled across BOTH new peers.
+                  ) -> dict[str, dict[int, list[VlanBinding]]]:
+    """{new switch: {new MLT id: the services that MLT must carry}}, pooled
+    across BOTH new peers of each SMLT - and across those two only.
 
     An SMLT is one object spanning two switches, but the config is rendered one
     switch at a time, and each peer's MLT took its services from the old leg
@@ -574,20 +575,38 @@ def peer_services(plan: MigrationPlan, audits: list[SwitchAudit]
     caller names every VLAN it had to add, per peer, as a problem: almost always
     one old trunk was missing a VLAN, which is a data defect somebody has to
     look at, not a design.
+
+    **Pooled per vIST PAIR, not per MLT id.** An MLT id is unique on a switch,
+    not in a window. Dual-homed links are placed from port 1 up on every pair
+    (D26 fills two pairs evenly), and the id follows the first member port
+    (`400 + port`), so `leaf1-a/leaf1-b` and `leaf2-a/leaf2-b` both get MLT 401
+    for two unrelated end devices. Keyed by id alone, the union crossed the
+    pairs: each pair's MLT 401 was given the OTHER pair's VLANs as well, which
+    is a Switched-UNI endpoint for a service that pair never carried - and both
+    peers were then told, as a problem to look at, that a VLAN "was missing
+    from the old trunk". The pair is the SMLT's identity, so the pair is the
+    key; a switch with no peer pools only with itself.
     """
     mlts = {(a.name, m.mlt_id): m for a in audits for m in a.mlts}
-    pooled: dict[int, list[VlanBinding]] = {}
+    # the two switches one SMLT spans, canonical from either side
+    pair_of = {f.name: tuple(sorted({f.name, f.peer} - {""})) for f in plan.fill}
+    pooled: dict[tuple[str, ...], dict[int, list[VlanBinding]]] = {}
     for move in plan.moves:
-        if move.new_mlt_id is None or move.link.old_mlt_id is None:
+        pair = pair_of.get(move.new_switch)
+        if move.new_mlt_id is None or move.link.old_mlt_id is None or pair is None:
             continue
         old = mlts.get((move.link.old_switch, move.link.old_mlt_id))
         if old is not None and old.bindings:
-            pooled.setdefault(move.new_mlt_id, []).extend(old.bindings)
-    return {mlt_id: _dedupe(bindings) for mlt_id, bindings in pooled.items()}
+            pooled.setdefault(pair, {}).setdefault(move.new_mlt_id,
+                                                   []).extend(old.bindings)
+    return {name: {mlt_id: _dedupe(bindings)
+                   for mlt_id, bindings in pooled.get(pair, {}).items()}
+            for name, pair in pair_of.items()}
 
 
 def render_all(audits: list[SwitchAudit], plan: MigrationPlan,
                cfg: Config) -> list[NewSwitchConfig]:
     """One config per new switch of the plan."""
     pooled = peer_services(plan, audits)
-    return [render_switch(f.name, plan, audits, cfg, pooled) for f in plan.fill]
+    return [render_switch(f.name, plan, audits, cfg, pooled.get(f.name))
+            for f in plan.fill]

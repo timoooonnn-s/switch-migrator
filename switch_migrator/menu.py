@@ -694,6 +694,26 @@ def _ask_in_service(s: Session, console: Console, creds_fn: CredsFn) -> dict[str
     return in_use
 
 
+def _ask_targets_and_plan(s: Session, console: Console,
+                          creds_fn: CredsFn) -> PlanSetup | None:
+    """Which new switches, and where every link goes - the three questions a
+    run that writes the sheets has to ask.
+
+    Shared by options 5 and 7 so the two cannot ask different ones. They did:
+    option 7 asked for "the NEW switch" (singular, for the commands file) and
+    never offered a plan at all, so "Everything" wrote sheets with empty NEW
+    switch/port columns, no `config/new/*.cfg` - its largest output - and no
+    dropdown, which is strictly LESS than option 5 under a name that promises
+    more. Same class as the option-5 hint D25 corrected.
+    """
+    s.new_switch = _ask(console, "NEW switch(es), comma-separated (A,B = one vIST "
+                                 "pair, A,B,C,D = two)", default=s.new_switch)
+    plan = _ask_plan(s, console) if s.new_switch else None
+    if plan is not None and (in_use := _ask_in_service(s, console, creds_fn)):
+        plan = _replace(plan, in_use=in_use)
+    return plan
+
+
 def action_sheets(s: Session, console: Console, creds_fn: CredsFn) -> None:
     if not s.collected_macs:
         console.print("[yellow]No MAC data in this session - the sheets will "
@@ -701,14 +721,9 @@ def action_sheets(s: Session, console: Console, creds_fn: CredsFn) -> None:
                       "yes to the MAC question for full sheets.[/yellow]")
         if not _yes(console, "Continue anyway?", default=False):
             return
-    s.new_switch = _ask(console, "NEW switch(es), comma-separated (A,B = one vIST "
-                                 "pair, A,B,C,D = two)", default=s.new_switch)
-    plan = _ask_plan(s, console) if s.new_switch else None
-    if plan is not None and (in_use := _ask_in_service(s, console, creds_fn)):
-        plan = _replace(plan, in_use=in_use)
-    _write_outputs(s, console, _UseCase("migration-sheets",
-                                        no_fabric=not s.collected_fabric,
-                                        migration_sheets=True, plan=plan))
+    _write_outputs(s, console, _UseCase(
+        "migration-sheets", no_fabric=not s.collected_fabric,
+        migration_sheets=True, plan=_ask_targets_and_plan(s, console, creds_fn)))
 
 
 def _ask_plan(s: Session, console: Console) -> PlanSetup | None:
@@ -756,13 +771,11 @@ def action_config(s: Session, console: Console) -> None:
                                         extract_config=True))
 
 
-def action_everything(s: Session, console: Console) -> None:
-    if not s.new_switch:
-        s.new_switch = _ask(console, "Name of the NEW switch (for the commands file)")
-    _write_outputs(s, console, _UseCase("migration-full",
-                                        no_fabric=not s.collected_fabric,
-                                        extract_config=s.collected_config,
-                                        migration_sheets=True))
+def action_everything(s: Session, console: Console, creds_fn: CredsFn) -> None:
+    _write_outputs(s, console, _UseCase(
+        "migration-full", no_fabric=not s.collected_fabric,
+        extract_config=s.collected_config, migration_sheets=True,
+        plan=_ask_targets_and_plan(s, console, creds_fn)))
 
 
 def _snapshot_meta(s: Session) -> dict[str, Any]:
@@ -1592,7 +1605,7 @@ def _menu_actions(s: Session, console: Console,
         "4": lambda: action_inventory(s, console),
         "5": lambda: action_sheets(s, console, creds_fn),
         "6": lambda: action_config(s, console),
-        "7": lambda: action_everything(s, console),
+        "7": lambda: action_everything(s, console, creds_fn),
         "8": lambda: action_snapshot(s, console),
         "9": lambda: action_dry_run(s, console),
         "l": lambda: action_commands(console),

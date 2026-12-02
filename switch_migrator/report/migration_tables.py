@@ -88,7 +88,7 @@ def build_verification_summary(report: verify.VerifyReport,
     t.add(["PENDING", counts[verify.PENDING],
            "no NEW switch/port recorded in the sheet yet"])
     if extra_ports:
-        listed = ", ".join(f"{s} {p}" for s, p in extra_ports[:10])
+        listed = ", ".join(f"{s} {p}" for s, p in extra_ports[:SHOW_EXTRA_PORTS])
         more = (f" (+{len(extra_ports) - SHOW_EXTRA_PORTS} more)"
             if len(extra_ports) > SHOW_EXTRA_PORTS else "")
         t.add(["Unlisted ports up", len(extra_ports),
