@@ -272,9 +272,19 @@ def test_mac_cap_defaults_and_is_sane(tmp_path):
 def test_mac_cap_actually_caps_the_collected_macs(tmp_path, cfg):
     device = tmp_path / "sw1"
     shutil.copytree(FIXTURES / "voss", device)
+    # real 'Port Fdb' output, which is what the collector's parser reads: the
+    # title, the two-line header and the rule. It used to be a made-up header
+    # with no title, which only the old shape-guessing parser accepted.
     (device / "show_interfaces_gigabitethernet_fdb_entry.txt").write_text(
-        "VLAN  MAC-ADDRESS        INTERFACE\n"
-        + "".join(f"100   00:11:22:33:44:{n:02x} Port-1/1\n" for n in range(LEARNED_MACS)))
+        "=" * 100 + "\n"
+        + " " * 36 + "Port Fdb\n"
+        + "=" * 100 + "\n"
+        "VLAN            MAC                           SMLT\n"
+        "ID   STATUS     ADDRESS            INTERFACE  REMOTE\n"
+        + "-" * 100 + "\n"
+        + "".join(f"100  learned    00:11:22:33:44:{n:02x}  Port-1/1   false\n"
+                 for n in range(LEARNED_MACS))
+        + f"\n{LEARNED_MACS} out of {LEARNED_MACS} entries in all fdb(s) displayed.\n")
     cfg.mac_cap = MAC_CAP
     audit = collect_switch(SwitchTarget("sw1", "sw1", Platform.VOSS),
                            OfflineRunner("sw1", tmp_path), cfg, Reads(macs=True))

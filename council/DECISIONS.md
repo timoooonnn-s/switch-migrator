@@ -1575,3 +1575,82 @@ next change; this is stale only if the code is.
 different port-config *shape*, not different values - at which point the thing
 to externalise is `plan.port_lines`' bigger sibling (a per-role line set in
 config.yaml), still YAML, still validated, still not a template.
+
+## D35. The commands are in a data file; the collectors still choose them (2026-12-01)
+
+**Asked for:** "the commands that we run to the switches are written in an
+external file, like a jinja2 template or anything like that."
+
+[D34](#d34-the-generated-config-stays-in-python-explain-config-answers-the-question-a-template-was-for-2026-11-30)
+answered the same question for the **write** side - the config a person pastes -
+and declined it. That answer stands. This is the **read** side, it is a different
+question, and the first pass at it was wrong: it was treated as already settled
+by `command_overrides` and `--dry-run`, which was a restatement of a decision and
+not an answer. Two weaknesses in that reasoning, conceded:
+
+* "already externalised, twice" is weaker than it sounded. `command_overrides`
+  only helps someone who already knows the exact literal to key on, which means
+  reading the Python first; `--dry-run` needs an inventory and only walks the
+  branches that inventory triggers. Neither is *here is what this tool can send*.
+* "a file can be wrong" was presented as unfixable. It is fixable, by a test that
+  compares the file to the code in both directions. That test is now the whole
+  basis of this decision.
+
+**Decided.** Split the request, because its two halves have opposite risk:
+
+1. **The inventory: built.** `switch_migrator/commands.toml` and
+   `migration_check/commands.toml` list every command either package can send,
+   with the platform and what it is read for. `switch-migrator commands` and
+   `migration-check commands` print them. They ship with the code, in git, and
+   are read at import - they are *not* site-editable config.
+2. **The dispatch: not built, and not an oversight.** Which command to try, in
+   what order, with which parser, and whether its absence is a finding stays in
+   Python. Two of the reads are fallback chains whose variants bind to
+   *different* parser functions, with the order reversed between platforms, and
+   every call carries its own `required=` / `absent_ok=`. A data file that held
+   that would be a program in TOML, outside what `ruff` and `mypy --strict` can
+   see - which is where this repository's confidence comes from.
+3. **Not jinja2.** Nothing is templated. The one command that takes an argument
+   is the per-port FDB fallback, and `{port}` in a TOML string covers it.
+   Rendering a template to produce `show mlt` is machinery for nothing.
+4. **Site-level change stays `command_overrides`**, which already existed,
+   already validates read-only, and already applies at one choke point
+   (`connection.BaseRunner._map`) so collection, raw capture, dry run and
+   offline replay see the same spelling. The catalogue's `send` value is the
+   key it is written against, which is the half that was genuinely missing: the
+   override mechanism was undiscoverable without reading the collectors.
+
+**What the file is worth, concretely.** Not the file - the test.
+`tests/test_commands_catalogue.py` fails when a command is sent and unlisted,
+when an entry is listed and never sent, when an entry's literal is in no `.py`
+file, when the `unreached` exemption is claimed by an entry that does not need
+it, when the MAC check's `required` disagrees with its adapter, and when any
+entry is not read-only. The read-only check is now one function
+(`config.read_only_command`) that both a config override and the catalogue pass,
+so the claim the tool rests on is defended in one place instead of two.
+
+**It earned its keep the day it was written.** Three things the hand-maintained
+prose had got wrong and nobody had noticed:
+
+* `--dry-run` had **never** listed the per-port FDB fallback, and
+  `_collect_vlan_fdb`'s docstring had said for months that it did. A preview
+  answers every command empty, so the collector falls through to that branch
+  with no ports to walk. The catalogue now declares it and the preview appends
+  it, so the list a change board reads is complete.
+* REFERENCE.md's command table had the DvR controller at 5 commands when it is
+  7, and left out four reads added since it was written
+  (`auto-sense`, `vlan mac-address-entry`, `gigabitEthernet name`, `ip arp`).
+* Its command counts were stale in every column.
+
+That is the argument for the inventory in one line: a data file the code reads
+cannot drift, and 95 lines of hand-written prose had.
+
+**Also done while there:** `ADAPTERS` entries now carry `required`, so one
+accessor covers every platform of the MAC check instead of two module-level
+sets, and the catalogue cross-check is general over `ADAPTERS` rather than over
+a list of platforms written out in the test.
+
+**Rated, honestly:** the inventory 8/10, the subcommand 2/10 effort for real
+discoverability (41 lines, under the 50 asked for), the dispatch 3/10 and not
+built. If a second site ever needs a command this tool does not send, the work
+is a parser, not a catalogue entry - which is the limit of what this buys.

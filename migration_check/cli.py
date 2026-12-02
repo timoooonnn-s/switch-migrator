@@ -14,7 +14,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from migration_check import __version__
+from migration_check import __version__, catalogue
 from migration_check.capture import (
     Connect,
     Target,
@@ -78,7 +78,19 @@ def _parser() -> argparse.ArgumentParser:
     _add_target_options(watching)
     _add_compare_options(watching)
     watching.set_defaults(run=_run_watch)
+
+    listing = commands.add_parser(
+        "commands", help="every command this tool sends, and what each one is read for"
+    )
+    listing.set_defaults(run=_run_commands)
     return parser
+
+
+def _run_commands(_args: argparse.Namespace) -> int:
+    """`migration-check commands`: the catalogue. Reads no snapshot, sends nothing."""
+    for line in catalogue.lines():
+        print(line)
+    return EXIT_CLEAN
 
 
 def _add_target_options(parser: argparse.ArgumentParser) -> None:

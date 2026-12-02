@@ -187,11 +187,19 @@ Exit codes are scriptable: `0` clean, `1` errors found, `2` bad invocation -
 
 ## Only `show` commands → [reference](docs/REFERENCE.md#commands-sent-to-the-devices)
 
-Every command the tool can send is a `show`, on both platforms, and
-`--dry-run` prints the exact list for a given inventory without connecting to
-anything. `command_overrides` in config.yaml replaces any one of them without
-touching code. Nothing this tool runs changes a device configuration: it writes
-the configuration files, and a person pastes them.
+Every command the tool can send is a `show`, on both platforms, and every one of
+them is listed in [`switch_migrator/commands.toml`](switch_migrator/commands.toml)
+with what it is read for:
+
+```bash
+switch-migrator commands             # all of them, by platform; reads no device
+switch-migrator -i switches.yaml --dry-run   # the same for your inventory
+```
+
+A test pins that file to the code in both directions, so it cannot drift and it
+cannot leave a command out. `commands:` in config.yaml replaces any one of them
+without touching code. Nothing this tool runs changes a device configuration: it
+writes the configuration files, and a person pastes them.
 
 ## The rest of the documentation
 

@@ -14,6 +14,7 @@ from fabric_weft import (
     parse_isids,
     parse_mlts,
     parse_port_auto_sense,
+    parse_port_fdb,
     parse_port_interfaces,
     parse_port_isids,
     parse_port_states,
@@ -766,6 +767,67 @@ def _read_isid_fdb(audit: SwitchAudit, out: str
     return found
 
 
+def _read_port_fdb(audit: SwitchAudit, out: str
+                   ) -> dict[str, list[tuple[str, int | None]]]:
+    """`show interfaces gigabitEthernet fdb-entry` -> {interface: [(mac, vlan)]}.
+
+    By fabric-weft (`parse_port_fdb`, library decision 0026), in the shape
+    `parse_mac_table` returns - the same change `_read_isid_fdb` made for the
+    I-SID FDB (D27). Keyed the way the caller expects: the port when the row is
+    a front port, `mlt:<id>` when the switch printed `MLT-<id>`, and
+    `name:<interface>` when it printed the MLT's NAME, which real VOSS does.
+
+    What the library adds over the local shape-guessing parser: it reads the
+    table as a table, so a body split by a PAGE BREAK is still read whole (the
+    same defect cost five MAC addresses of `show vlan mac-address-entry` in
+    silence, with a golden file agreeing); and a row it cannot read becomes a
+    warning instead of a line it quietly skips. Proved equal to
+    `parse_mac_table` on every capture either repository holds plus the
+    reconstruction in `tests/test_migration_sheets.py` - six inputs, zero
+    differences - before the swap, as D27 requires.
+    """
+    found: dict[str, list[tuple[str, int | None]]] = {}
+    try:
+        result = parse_port_fdb(out)
+    except WeftError as exc:
+        audit.warnings.append(
+            f"'show interfaces gigabitEthernet fdb-entry' could not be read "
+            f"({exc}) - the MACs of every port are missing from this collection")
+        return found
+    for row in result:
+        mlt = _FDB_MLT.match(row.interface)
+        if row.port:
+            key = row.port
+        elif mlt:
+            key = f"mlt:{mlt.group(1)}"      # fanned out to the members later
+        else:
+            key = f"name:{row.interface}"    # real VOSS prints the MLT's NAME
+        found.setdefault(key, []).append((row.mac, row.vlan_id))
+    if result.skipped and not found:
+        # Nothing read at all, and the library complained: the TABLE was not
+        # recognised, not a row in it. Its parser matches on the 'Port Fdb'
+        # title, so a release that prints this FDB under another heading lands
+        # here - and every MAC of the switch is gone. That is the one failure
+        # the swap from the local shape-guessing parser could introduce, so it
+        # says so in those words instead of once per row about a row.
+        #
+        # An empty FDB is NOT this: a flex-UNI leaf has nothing in its VLAN FDB
+        # (library decision 0026), the library reads the empty table fine and
+        # reports no records and nothing skipped.
+        audit.warnings.append(
+            f"'show interfaces gigabitEthernet fdb-entry' could not be read "
+            f"({result.skipped[0].reason}) - every MAC of this switch is "
+            f"missing from the collection. Keep the output (--save-raw) so the "
+            f"parser can be taught this release's shape")
+        return found
+    for skipped in result.skipped:
+        audit.warnings.append(
+            f"'show interfaces gigabitEthernet fdb-entry': a row could not be "
+            f"read ({skipped.reason}) - that MAC is missing from the port it "
+            f"was learned on: {skipped.line.strip()!r}")
+    return found
+
+
 def _collect_vlan_fdb(audit: SwitchAudit, runner: CommandSource
                       ) -> dict[str, list[tuple[str, int | None]]]:
     """The VLAN FDB of a VOSS switch, whole box first, per up port if not.
@@ -773,13 +835,20 @@ def _collect_vlan_fdb(audit: SwitchAudit, runner: CommandSource
     Per port only when the release REFUSED the bare command. A bare command
     that answered with an empty table is an answer: a flex-UNI leaf has
     nothing in its VLAN FDB (9.4 lab: '0 out of 2 entries'), and asking each
-    up port again cost up to 48 commands on every verification run. (No text
-    at all is not an answer - a real one has its header - which is also what
-    keeps --dry-run listing the per-port form.)"""
+    up port again cost up to 48 commands on every verification run. No text at
+    all is not an answer - a real one has its header - so a device that says
+    nothing still gets asked port by port.
+
+    This branch is the one command `--dry-run` cannot find by walking: it
+    falls through to here, and a preview has no ports to walk. (It used to say
+    the opposite in this docstring, for months, and the preview had never
+    listed the per-port form.) `commands.toml` declares it with an `unreached`
+    line and the preview appends it from there, so the list a change board
+    reads is complete."""
     out = _run(audit, runner, "show interfaces gigabitEthernet fdb-entry",
                required=False, absent_ok=True)
     if out and out.strip():
-        return parse_mac_table(out)
+        return _read_port_fdb(audit, out)
 
     table: dict[str, list[tuple[str, int | None]]] = {}
     up_ports = [p.port for p in audit.ports if p.oper_up]
@@ -792,6 +861,16 @@ def _collect_vlan_fdb(audit: SwitchAudit, runner: CommandSource
                    f"show interfaces gigabitEthernet fdb-entry {port}",
                    required=False, absent_ok=True)
         if out:
+            # Deliberately still the local shape-guessing parser, not the
+            # library one the whole-box form above now uses. Nobody has ever
+            # captured the PER-PORT form: the library declares the argument but
+            # has no fixture for it, and its parser matches on the table's
+            # 'Port Fdb' title. If this release prints that table under another
+            # heading, the library would return nothing and these MACs would
+            # vanish - on the one path that only runs on the old releases this
+            # fallback exists for. `parse_mac_table` guesses by row shape, so it
+            # reads the rows whatever the heading says. Capture request C2 in
+            # docs/CAPTURE-REQUESTS.md is what would let this line go too.
             for key, entries in parse_mac_table(out).items():
                 table.setdefault(key, []).extend(entries)
     return table

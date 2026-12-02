@@ -14,6 +14,7 @@ from fabric_weft import (
     MacEntry,
     Mlt,
     ParseResult,
+    PortFdbEntry,
     PortIsid,
     PortName,
     PortState,
@@ -24,6 +25,7 @@ from fabric_weft import (
     parse_lldp_neighbors,
     parse_mac_entries,
     parse_mlts,
+    parse_port_fdb,
     parse_port_isids,
     parse_port_names,
     parse_port_states,
@@ -36,6 +38,15 @@ from migration_check.platforms.common import enabled_capabilities
 from migration_check.snapshot import RawDevice
 
 MAC_TABLE = "show vlan mac-address-entry"
+# The same forwarding database as MAC_TABLE, per front port, minus the switch's
+# own Port-cpp rows and minus the TUNNEL column (fabric-weft decision 0026).
+# READ, never sent: `snap` asks for MAC_TABLE, which is the fuller table. This
+# is here because switch-migrator's own `--save-raw` captures of OLD VOSS
+# switches hold this command and not that one, and a baseline whose MAC table
+# could not be read is a baseline whose every MAC silently drops out of the
+# comparison (follow-up 4, D9). So it is a fallback for reading a folder
+# somebody else wrote, not a command this tool can send.
+PORT_FDB = "show interfaces gigabitEthernet fdb-entry"
 LLDP = "show lldp neighbor"
 MLTS = "show mlt"
 VLANS = "show vlan basic"
@@ -92,9 +103,25 @@ def read_device(raw: RawDevice) -> DeviceState:
     vlans = records(VLANS, parse_vlans, Vlan)
     mlts = records(MLTS, parse_mlts, Mlt)
     backbone_vlans = {vlan.vlan_id for vlan in vlans if "bvlan" in vlan.vlan_type.lower()}
+    fdb: tuple[MacEntry, ...] | tuple[PortFdbEntry, ...]
+    if raw.output(MAC_TABLE) is None and raw.output(PORT_FDB) is not None:
+        # A switch-migrator capture of an old VOSS switch: the per-port FDB
+        # instead of the VLAN FDB. Readable since fabric-weft 0026, and the same
+        # rows - but it has no TUNNEL column, so a MAC learned over the fabric
+        # cannot be told here from one on a local port. Said out loud rather
+        # than assumed away: on an old switch being migrated ONTO a fabric
+        # there is no tunnel to miss, and if there is one its port is an uplink,
+        # whose MACs are not compared anyway.
+        problems.append(
+            f"{PORT_FDB!r} read in place of {MAC_TABLE!r} (this capture has no "
+            f"{MAC_TABLE!r}) - the same entries, but it prints no TUNNEL "
+            f"column, so a MAC learned over the fabric is counted as local")
+        fdb = records(PORT_FDB, parse_port_fdb, PortFdbEntry)
+    else:
+        fdb = records(MAC_TABLE, parse_mac_entries, MacEntry)
     macs = tuple(
         _sighting(raw.name, entry, mlts)
-        for entry in records(MAC_TABLE, parse_mac_entries, MacEntry)
+        for entry in fdb
         # B-VLAN entries are the fabric's own backbone MACs, never an end device
         if entry.vlan_id not in backbone_vlans
     )
@@ -132,8 +159,15 @@ def read_device(raw: RawDevice) -> DeviceState:
     )
 
 
-def _sighting(device: str, entry: MacEntry, mlts: tuple[Mlt, ...]) -> MacSighting:
+def _sighting(device: str, entry: MacEntry | PortFdbEntry,
+              mlts: tuple[Mlt, ...]) -> MacSighting:
+    """One VLAN FDB row as a sighting - or one per-port FDB row, which is the
+    same row without the TUNNEL column (fabric-weft 0026). `None` there is read
+    as "no tunnel" either way; the device's `problems` says when it means "this
+    capture could not have told us", because a value that quietly means two
+    things is what the library keeps records apart to avoid."""
     own = entry.status.lower() == "self" or "cpp" in entry.interface.lower()
+    tunnel = entry.tunnel if isinstance(entry, MacEntry) else None
     if entry.port is not None:
         return MacSighting(
             device=device,
@@ -141,7 +175,7 @@ def _sighting(device: str, entry: MacEntry, mlts: tuple[Mlt, ...]) -> MacSightin
             vlan_id=entry.vlan_id,
             interface=entry.interface,
             ports=(entry.port,),
-            remote_beb=entry.tunnel,
+            remote_beb=tunnel,
             own=own,
         )
     # An MLT-learned entry prints the MLT's *name* in INTERFACE (real 8.10 output,
@@ -154,7 +188,7 @@ def _sighting(device: str, entry: MacEntry, mlts: tuple[Mlt, ...]) -> MacSightin
         interface=entry.interface,
         ports=mlt.members if mlt else (),
         mlt_id=mlt.mlt_id if mlt else None,
-        remote_beb=entry.tunnel,
+        remote_beb=tunnel,
         own=own,
     )
 

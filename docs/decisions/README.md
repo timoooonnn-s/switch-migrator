@@ -24,3 +24,4 @@ record that says which one it supersedes.
 | 0012 | switch-migrator calls this tool |
 | 0013 | One repository: this package ships inside switch-migrator (supersedes 0001's placement) |
 | 0014 | MACs on flex-UNI ports: read from the I-SID FDB, matched by I-SID |
+| 0015 | A baseline may hold the per-port FDB; it is read, with the missing TUNNEL column recorded |

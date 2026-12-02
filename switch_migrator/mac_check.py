@@ -49,19 +49,26 @@ from switch_migrator.models import Platform
 log = logging.getLogger(__name__)
 
 # raw files that only a switch-migrator VOSS capture holds, and the one
-# migration-check needs instead - a baseline with the first and not the second
-# has a MAC table migration-check cannot read
+# migration-check's `snap` writes instead
 _VOSS_FDB_FILE = "show_interfaces_gigabitethernet_fdb_entry.txt"
 _FE_MAC_FILE = "show_vlan_mac_address_entry.txt"
 
 
-def unreadable_baselines(baselines: list[Path]) -> list[str]:
-    """Device folders of a baseline whose MAC table migration-check cannot read.
+def baselines_read_through_the_port_fdb(baselines: list[Path]) -> list[str]:
+    """Device folders whose MAC table is the per-port FDB and not the VLAN FDB.
 
-    A `--save-raw` capture of an old VOSS switch holds
-    `show interfaces gigabitEthernet fdb-entry`; migration-check reads
-    `show vlan mac-address-entry`. Every MAC of such a device would silently drop
-    out of the comparison, so it is named before anything runs.
+    A `--save-raw` capture of an old VOSS switch holds `show interfaces
+    gigabitEthernet fdb-entry`; migration-check's own `snap` writes `show vlan
+    mac-address-entry`. Since 2026-12-01 it reads **both** (fabric-weft decision
+    0026, `platforms/fabric_engine.PORT_FDB`), so such a baseline is usable -
+    these folders used to be listed here as unreadable, with every one of their
+    MACs dropping out of the comparison.
+
+    They are still worth naming before a run, because the per-port table prints
+    no TUNNEL column: a MAC learned over the fabric cannot be told from one on a
+    local port. On an old switch being migrated ONTO a fabric there is nothing
+    to miss, and where there is, the port carrying it is an uplink whose MACs
+    are not compared. migration-check records the same caveat per device.
     """
     out = []
     for base in baselines:

@@ -52,14 +52,23 @@ reconcile against LLDP, and list unplaced rows instead of dropping them.
   prints.
 * **LACP timeout**: the lab builds use `timeout-time short`; the generator uses
   the default. Waits on C4.7 (the company standard).
-* **Old VOSS baselines for the MAC check** (D9): a `--save-raw` folder of old
-  VOSS switches holds `fdb-entry`, which `migration_check` does not read.
-  `--mac-snapshot` is the way today. Since 2026-12-01 fabric-weft **can** read
-  that command (`parse_port_fdb`, decision 0026), so the blocker is now only in
-  `migration_check`: its Fabric Engine adapter reads `show vlan
-  mac-address-entry`, and `mac_check.unreadable_baselines` names a baseline that
-  has `fdb-entry` instead. Teaching the adapter the second command would close
-  this item without any new capture - the two tables are the same FDB, the
-  per-port one without `Port-cpp`.
+* ~~**Old VOSS baselines for the MAC check** (D9)~~ **done, 2026-12-01**
+  ([decision 0015](decisions/0015-port-fdb-baselines.md)). A `--save-raw` folder
+  of old VOSS switches holds `fdb-entry` and not `show vlan mac-address-entry`;
+  the Fabric Engine adapter now reads whichever of the two the folder has,
+  through fabric-weft's `parse_port_fdb` (its decision 0026). No new capture was
+  needed: the two tables are the same FDB, the per-port one without `Port-cpp`
+  and without the `TUNNEL` column. That missing column is recorded as a problem
+  on the device rather than assumed away, and switch-migrator's up-front warning
+  now says the MACs *are* compared
+  (`mac_check.baselines_read_through_the_port_fdb`).
 * **`show spanning-tree mstp port-role`** has no parser and nothing asks for one.
   `tools/weft-sweep.py` lists it every run, which is the point of the list.
+* **The per-port form of `fdb-entry`** - `show interfaces gigabitEthernet
+  fdb-entry <PORT>` - has never been captured, so the collector's fallback for
+  releases that refuse the whole-box form still uses the local shape-guessing
+  `parse_mac_table` rather than the library parser the whole-box path now uses
+  (`collectors/switch.py:_collect_vlan_fdb`). fabric-weft declares the argument
+  but matches the table on its `Port Fdb` title, and nobody has seen what the
+  per-port form prints. Waits on a capture of it from any release
+  (C2 in [CAPTURE-REQUESTS.md](CAPTURE-REQUESTS.md)).

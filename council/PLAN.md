@@ -21,6 +21,42 @@ Three verbs for the field engineer: **collect**, **plan**, **verify**.
 
 Each phase ends with something usable on a real migration, tests green.
 
+### Done 2026-12-01 — the command catalogue, and what it found (D35)
+
+Every command either package can send is in a data file read by the code
+(`switch_migrator/commands.toml`, `migration_check/commands.toml`), printed by
+`switch-migrator commands` / `migration-check commands` and by menu key `l`, and
+pinned to the code in both directions by `tests/test_commands_catalogue.py`. The
+dispatch stays in Python and that is the decision, not an omission (D35). The
+read-only gate is now one function both a config override and the catalogue pass.
+
+What the exercise turned up, all of it in hand-maintained prose nobody had
+re-read:
+
+* `--dry-run` had **never** listed the per-port FDB fallback, while
+  `_collect_vlan_fdb`'s docstring claimed for months that it did. The preview
+  now appends it from the catalogue, with `<PORT>` where the port goes.
+* REFERENCE.md's command table had the DvR controller at 5 commands when it is
+  7, and was missing four reads added since it was written. The table is gone;
+  the reasoning around it stayed.
+* A test fixture for the MAC cap was a made-up FDB header no switch prints.
+
+Also done the same day, each with its own test:
+
+* **`_collect_vlan_fdb` reads through fabric-weft** (`parse_port_fdb`, D27's
+  compare-first rule re-run first: six inputs, zero differences). The per-port
+  fallback deliberately still uses the local shape-guessing parser, because
+  nobody has ever captured that form - the one line of the swap left undone, and
+  said so in `docs/FOLLOW-UPS.md`. Output that holds MACs and yields no records
+  is now a warning naming what is lost.
+* **The MAC check reads a per-port-FDB baseline** (`docs/decisions/0015`),
+  closing follow-up 4 with no new capture. The missing `TUNNEL` column is
+  recorded as a problem on the device rather than assumed away.
+* **`tools/weft-sweep.py` checks the switch's own row count**, the oracle a
+  golden file cannot be (fabric-weft 0026). All 150 captures here pass, and so do
+  the library's 750. The oracle itself has a test, because its failure mode is
+  silence.
+
 ### Done 2026-11-25 — review round 2 (D12)
 
 Extract leaves out ZTP-owned lines, ERS draft numbering by stack unit and

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-from switch_migrator import mac_check
+from switch_migrator import catalogue, mac_check
 from switch_migrator.collectors.dvr import collect_dvr
 from switch_migrator.collectors.switch import Reads, collect_switch
 from switch_migrator.config import Config, Credentials, DvrTarget, SwitchTarget
@@ -235,20 +235,35 @@ def preview_commands(targets: list[SwitchTarget], cfg: Config, opts: CollectOpti
 
     `mac_for` names the switches a MAC snapshot would be recorded for; their
     list includes migration-check's commands, minus those already sent.
+
+    One command cannot be found that way: a preview has no ports, so the
+    per-port FDB fallback has nothing to walk. It is taken from `commands.toml`
+    with `<PORT>` where the port goes, so the list stays the whole truth - which
+    is the point of it. The catalogue is pinned to the collectors by
+    `tests/test_commands_catalogue.py`, so the two cannot disagree about what
+    that set is. It goes at the end of the COLLECTION's commands rather than the
+    end of the list, so a device's entry still reads as "everything the
+    collection asks" and then "what a MAC snapshot adds on top".
     """
     preview: dict[str, list[str]] = {}
     for target in targets:
         runner = DryRunRunner(target.name, target.platform,
                               command_overrides=cfg.command_overrides)
         memo = mac_check.AnswerMemo(runner) if target.name in mac_for else None
+        collected = 0
         try:
             # a preview drops nothing: what matters is the commands, not the text
             collect_switch(target, memo or runner, cfg, replace(opts.reads, keep_config=True))
+            collected = len(runner.commands)
             if memo is not None:
                 mac_check.send_remaining(target.platform, runner, memo)
         except Exception:  # broad on purpose: a preview must never fail the run
             log.exception("[%s] dry-run preview incomplete", target.name)
-        preview[target.name] = runner.commands
+            collected = collected or len(runner.commands)
+        kind = "voss" if target.platform is Platform.VOSS else "ers"
+        preview[target.name] = [*runner.commands[:collected],
+                                *_per_port_commands(kind),
+                                *runner.commands[collected:]]
     for dvr in (dvrs or []):
         runner = DryRunRunner(dvr.name, Platform.VOSS,
                               command_overrides=cfg.command_overrides)
@@ -256,8 +271,15 @@ def preview_commands(targets: list[SwitchTarget], cfg: Config, opts: CollectOpti
             collect_dvr(dvr.name, runner, FabricState())
         except Exception:  # broad on purpose: same
             log.exception("[%s] dry-run preview incomplete", dvr.name)
-        preview[f"{dvr.name} (DvR controller)"] = runner.commands
+        preview[f"{dvr.name} (DvR controller)"] = (runner.commands
+                                                   + _per_port_commands("dvr"))
     return preview
+
+
+def _per_port_commands(kind: str) -> list[str]:
+    """The commands a preview cannot reach, with `<PORT>` where the port goes."""
+    return [command.for_port(catalogue.PORT_PLACEHOLDER)
+            for command in catalogue.unreachable_by_preview(kind)]
 
 
 def render_dry_run(preview: dict[str, list[str]], console: Console) -> None:
@@ -274,7 +296,8 @@ def render_dry_run(preview: dict[str, list[str]], console: Console) -> None:
     console.print(f"[dim]{total} command(s) in total. Every one of them is a "
                   f"'show', the 'enable' privilege mode switch, or a "
                   f"terminal-paging setting - the tool never configures "
-                  f"anything. On releases that reject the bare "
-                  f"'show interfaces gigabitEthernet fdb-entry', each "
-                  f"operationally up port adds one more of that same read-only "
-                  f"command.[/dim]")
+                  f"anything. A line that carries {catalogue.PORT_PLACEHOLDER} is sent "
+                  f"once per operationally up port, and only on releases that "
+                  f"refuse the whole-box form of the same read-only command; "
+                  f"'switch-migrator commands' says what each line is for."
+                  f"[/dim]")

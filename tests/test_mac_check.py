@@ -172,13 +172,19 @@ def test_an_unreachable_switch_is_in_the_snapshot_with_every_command_failed(tmp_
     assert {e["status"] for e in devices["leaf-1"]["commands"].values()} == {"failed"}
 
 
-def test_old_voss_raw_folders_are_named_as_unreadable(tmp_path):
+def test_old_voss_raw_folders_are_named_as_read_through_the_port_fdb(tmp_path):
+    """They used to be named as UNREADABLE, with every MAC dropped. The library
+    reads that command since fabric-weft 0026, so they are usable - and still
+    named, because the per-port table has no TUNNEL column."""
     voss = tmp_path / "raw" / "old-voss"
     voss.mkdir(parents=True)
     (voss / "show_interfaces_gigabitethernet_fdb_entry.txt").write_text("")
     _old_ers_raw(tmp_path / "raw", "old-ers")
-    assert mac_check.unreadable_baselines([tmp_path / "raw"]) == [
+    assert mac_check.baselines_read_through_the_port_fdb([tmp_path / "raw"]) == [
         f"{tmp_path / 'raw'}/old-voss"]
+    # a folder that has the VLAN FDB as well is not named: nothing is missing
+    (voss / "show_vlan_mac_address_entry.txt").write_text("")
+    assert mac_check.baselines_read_through_the_port_fdb([tmp_path / "raw"]) == []
 
 
 def test_every_command_migration_check_asks_for_is_a_show():

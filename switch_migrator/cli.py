@@ -23,6 +23,7 @@ from switch_migrator import (
     __version__,
     anonymize,
     cabling_sheet,
+    catalogue,
     config_check,
     explain,
     handover,
@@ -103,6 +104,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
                "and one that only looks at what they already wrote:\n"
                "  status         which of those steps this output folder holds,\n"
                "                 and what is left (= --status; reads no device)\n"
+               "  commands       every command this tool can send and what each\n"
+               "                 one is read for (reads no device, no config)\n"
                "No arguments at all opens the interactive menu.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -471,14 +474,14 @@ def _check_mac_args(args: argparse.Namespace, from_snapshot: Path | None,
     missing = [str(p) for p in args.mac_baseline if not p.is_dir()]
     if missing:
         raise ConfigError(f"--mac-baseline: no such folder: {', '.join(missing)}")
-    unreadable = mac_check.unreadable_baselines(list(args.mac_baseline))
-    if unreadable and console is not None:
+    port_fdb = mac_check.baselines_read_through_the_port_fdb(list(args.mac_baseline))
+    if port_fdb and console is not None:
         console.print(
-            f"[bold yellow]MAC baseline:[/bold yellow] {len(unreadable)} old VOSS "
-            f"folder(s) hold only 'show interfaces gigabitEthernet fdb-entry', which "
-            f"migration-check cannot read - their MACs are left out of the "
-            f"comparison: {', '.join(unreadable)}. Take VOSS baselines with "
-            f"--mac-snapshot.")
+            f"[bold yellow]MAC baseline:[/bold yellow] {len(port_fdb)} old VOSS "
+            f"folder(s) hold 'show interfaces gigabitEthernet fdb-entry' and not "
+            f"'show vlan mac-address-entry'. Their MACs ARE compared, but that "
+            f"table prints no TUNNEL column, so a MAC learned over the fabric "
+            f"counts as local: {', '.join(port_fdb)}")
 
 
 def _check_verify_args(args: argparse.Namespace) -> None:
@@ -1153,6 +1156,7 @@ def expand_verb(argv: list[str]) -> list[str]:
 _OFFLINE_VERBS: dict[str, Callable[[list[str]], int]] = {
     "anonymize": anonymize.main,          # a capture folder in, an anonymised one out
     "explain-config": explain.main,       # what the config generator emits, from the real code
+    "commands": catalogue.main,           # every command it can send, from commands.toml
 }
 
 

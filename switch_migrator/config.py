@@ -387,6 +387,34 @@ def _inventory(data: dict[str, Any], path: Path) -> Path | None:
 _COMMAND_CHAINS = ("\n", "\r", ";")
 
 
+# The prefixes a command of ours may start with. `show` is the read itself;
+# `enable` and `terminal`/`term` are the session setup every read needs.
+_READ_ONLY_PREFIXES = ("show", "terminal", "term ", "enable")
+
+
+def read_only_command(command: str, what: str = "a command") -> str:
+    """`command`, stripped, once it is proved to be a single read-only command.
+
+    The one gate the tool's read-only claim rests on, and both places a command
+    can come from go through it: a `commands:` override in config.yaml, and
+    `commands.toml`, the catalogue of what the code itself sends
+    (`catalogue.py`). One rule, one message, one place to change it.
+    """
+    text = command.strip()
+    if any(chain in text for chain in _COMMAND_CHAINS):
+        raise ConfigError(
+            f"{what} holds more than one command ({text!r}) - it must be a single "
+            f"read-only command, so it may not contain a newline or ';'. Only the "
+            f"first part is checked for being read-only; the rest would be sent "
+            f"unchecked.")
+    if not text.startswith(_READ_ONLY_PREFIXES):
+        raise ConfigError(
+            f"{what} = '{text}' is not a read-only command - it must start with "
+            f"'show', 'terminal'/'term' or 'enable', because the tool's read-only "
+            f"claim covers everything it sends")
+    return text
+
+
 def _command_overrides(data: dict[str, Any], path: Path) -> dict[str, str]:
     raw = data.get("commands") or {}
     if not isinstance(raw, dict):
@@ -394,20 +422,8 @@ def _command_overrides(data: dict[str, Any], path: Path) -> dict[str, str]:
                           f"original -> replacement command")
     overrides: dict[str, str] = {}
     for original, replacement in raw.items():
-        command = str(replacement).strip()
-        if any(chain in command for chain in _COMMAND_CHAINS):
-            raise ConfigError(
-                f"{path}: commands['{original}'] holds more than one command "
-                f"({command!r}) - an override is a single read-only command, so "
-                f"it may not contain a newline or ';'. Only the first part is "
-                f"checked for being read-only; the rest would be sent "
-                f"unchecked.")
-        if not command.startswith(("show", "terminal", "term ", "enable")):
-            raise ConfigError(
-                f"{path}: commands['{original}'] = '{command}' is not a read-only "
-                f"command - overrides must start with 'show', 'terminal'/"
-                f"'term' or 'enable', because the tool's read-only claim "
-                f"covers everything it sends")
+        command = read_only_command(str(replacement),
+                                    f"{path}: commands['{original}']")
         overrides[str(original).strip()] = command
     return overrides
 

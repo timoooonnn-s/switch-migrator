@@ -30,6 +30,7 @@ from rich.table import Table as RichTable
 from switch_migrator import (
     anonymize,
     cabling_sheet,
+    catalogue,
     config_check,
     connection,
     mac_check,
@@ -322,6 +323,8 @@ _ENTRIES = [
     ("7", "Everything", "run 3-6 in one go with the collected data"),
     ("8", "Snapshot", "save this session's data, or load an earlier one"),
     ("9", "Dry run", "list every command a collection would send - connects to nothing"),
+    ("l", "Command catalogue", "every command this tool can send at all, and what "
+                               "each one is read for - needs nothing selected"),
     ("w", "Window status", "which steps this output folder already holds, and "
                            "what is left"),
     ("d", "Changes since plan", "old switches now vs the snapshot the plan was made from"),
@@ -870,6 +873,18 @@ def action_dry_run(s: Session, console: Console) -> None:
         mac_for={t.name for t in s.selected} if want_mac_snapshot else ()), console)
 
 
+def action_commands(console: Console) -> None:
+    """Every command the tool can send, from `commands.toml`.
+
+    The counterpart to option 9: that one answers "what would THIS inventory be
+    asked", by running the real collectors, and so needs switches selected. This
+    one answers "what can this tool send at all", needs nothing, and carries the
+    line that says what each command is read for.
+    """
+    for line in catalogue.lines():
+        console.print(line)
+
+
 def action_health(s: Session, console: Console) -> None:
     """Go/no-go on the collected data. Sends nothing to any device."""
     report = build_report(s.audits, s.fabric or FabricState(), s.cfg,
@@ -1173,9 +1188,11 @@ def action_mac_compare(s: Session, console: Console) -> None:
     if missing:
         console.print(f"[red]No such folder: {', '.join(missing)}[/red]")
         return
-    for folder in mac_check.unreadable_baselines(baselines):
-        console.print(f"[yellow]{folder}: an old VOSS --save-raw capture; its MAC "
-                      f"table cannot be read and is left out.[/yellow]")
+    for folder in mac_check.baselines_read_through_the_port_fdb(baselines):
+        console.print(f"[yellow]{folder}: an old VOSS --save-raw capture. Its MACs "
+                      f"are read from the per-port FDB, which has no TUNNEL "
+                      f"column - a MAC learned over the fabric counts as "
+                      f"local.[/yellow]")
 
     # the sheet is optional here: without it a MAC only has to be back in the
     # right VLAN somewhere, with it the verdicts are port-exact
@@ -1215,9 +1232,11 @@ def _ask_mac_baselines(s: Session, console: Console) -> tuple[list[Path], bool]:
         console.print(f"[yellow]No such folder: {', '.join(missing)} - the MAC "
                       f"check is skipped.[/yellow]")
         return [], False
-    for folder in mac_check.unreadable_baselines(baselines):
-        console.print(f"[yellow]{folder}: an old VOSS --save-raw capture; its MAC "
-                      f"table cannot be read and is left out.[/yellow]")
+    for folder in mac_check.baselines_read_through_the_port_fdb(baselines):
+        console.print(f"[yellow]{folder}: an old VOSS --save-raw capture. Its MACs "
+                      f"are read from the per-port FDB, which has no TUNNEL "
+                      f"column - a MAC learned over the fabric counts as "
+                      f"local.[/yellow]")
     watching = bool(baselines) and _yes(
         console, f"Re-read the new switches until every MAC is back? (every "
                  f"{s.cfg.mac_check.interval_seconds:g} s, at most "
@@ -1576,6 +1595,7 @@ def _menu_actions(s: Session, console: Console,
         "7": lambda: action_everything(s, console),
         "8": lambda: action_snapshot(s, console),
         "9": lambda: action_dry_run(s, console),
+        "l": lambda: action_commands(console),
         "w": lambda: action_window(s, console),
         "h": lambda: action_health(s, console),
         "m": lambda: action_generate_mlt(s, console),

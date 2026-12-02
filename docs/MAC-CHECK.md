@@ -16,6 +16,11 @@ MISSING (5), by old port
 ```
 
 Read-only: only `show` commands are sent. BOSS (ERS) and Fabric Engine / VOSS.
+`migration-check commands` prints every one of them with what it is read for and
+whether a device that will not answer it can be compared at all; the list lives
+in [`migration_check/commands.toml`](../migration_check/commands.toml) and a test
+pins it to the adapters in both directions
+([why](DEVELOPMENT.md#the-command-catalogue)).
 
 This was its own repository, `pre-migration-checker`. It is now the
 [`migration_check/`](../migration_check) package of switch-migrator
@@ -113,6 +118,13 @@ Three ways in, all documented under
   in its old VLAN when that VLAN maps to the I-SID: the switches' own `show vlan i-sid`,
   the cabling sheet's `VLAN -> I-SID` column (from switch-migrator), or `--isid-map
   VLAN=ISID`. An I-SID with no pair is named in the report.
+- **Two spellings of one FDB** (0015): a baseline folder that holds `show
+  interfaces gigabitEthernet fdb-entry` and not `show vlan mac-address-entry` -
+  which is what switch-migrator's `--save-raw` writes for an old VOSS switch - is
+  read through the first. The same rows, but it prints no `TUNNEL` column, so a
+  MAC learned over the fabric counts as local; that is recorded as a problem on
+  the device rather than assumed away. A folder with both uses the VLAN FDB,
+  which is the fuller table.
 - **Lenient and loud** (0007): an unread line, a rejected command or a missing file is a
   problem printed at the top and makes the exit code 1.
 
@@ -120,8 +132,9 @@ Three ways in, all documented under
 
 - quiet devices (above) · MACs behind ELAN / Switched UNI endpoints on a Fabric Engine
   switch whose I-SID MAC table was not read (an older snapshot) ·
-  devices that fail NAC · anything that is not in a MAC table (power, link without
-  traffic).
+  whether a MAC was learned over the fabric, on a device read through the per-port
+  FDB (0015) · devices that fail NAC · anything that is not in a MAC table (power,
+  link without traffic).
 
 ## Development
 

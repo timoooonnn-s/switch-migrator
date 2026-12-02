@@ -38,7 +38,9 @@ migration-check = "migration_check.cli:main"
 include = ["switch_migrator*", "migration_check*"]
 
 [tool.setuptools.package-data]
-migration_check = ["py.typed"]
+migration_check = ["py.typed", "commands.toml"]
+# the catalogue of every command the tool can send, read at import (catalogue.py)
+switch_migrator = ["commands.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

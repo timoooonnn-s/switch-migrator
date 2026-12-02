@@ -1,0 +1,218 @@
+# Every command switch-migrator can send to a device.
+#
+# WHAT THIS FILE IS. A catalogue: one entry per command, with the platform it is
+# sent on and what it is read for. It is what `switch-migrator commands` prints,
+# and it is what `--dry-run` falls back on for the one command a preview cannot
+# reach (see `unreached` below).
+#
+# WHAT THIS FILE IS NOT. It does not decide what is sent. The collectors do, in
+# Python, where ruff and mypy can see them - because which command to try, in
+# what order, with which parser and whether its absence is a finding is logic,
+# and logic in a data file is a program nothing checks. `tests/
+# test_commands_catalogue.py` pins this file to the code in BOTH directions: a
+# command sent but not listed here fails, and a command listed here that no
+# longer exists in the code fails. So it cannot drift, and it cannot lie.
+#
+# TO CHANGE WHAT A DEVICE IS ASKED, on a site, without touching code: put the
+# replacement under `commands:` in config.yaml, keyed by the `send` value below.
+# That is read at load, checked for being read-only, and applies to collection,
+# raw capture, dry run and offline replay alike (connection.py `_map`).
+#
+# FIELDS
+#   send        the exact text sent, and the key an override in config.yaml uses.
+#               `{port}` is the one argument any command takes.
+#   on          which devices it is sent to: voss, ers, dvr (a DvR controller,
+#               which is a VOSS box read for the fabric rather than for itself).
+#   reads       what it is asked for, in one line.
+#   unreached   present only when `--dry-run` cannot list this command by
+#               walking the collectors, with the reason. `--dry-run` appends
+#               these from here, so its answer stays complete.
+#
+# EVERY command here is read-only: `show`, or the session setup `enable` /
+# `terminal`. Nothing else loads (catalogue.py, same rule as a config override).
+# The MAC check has its own catalogue, migration_check/commands.toml: it is a
+# tool in its own right and imports nothing from this package (D14).
+
+# --------------------------------------------------------------------------
+# session setup - sent once per connection, before any read
+# --------------------------------------------------------------------------
+
+[[command]]
+send = "enable"
+on = ["voss", "ers", "dvr"]
+reads = "privileged mode, which the show commands below need on most releases"
+
+[[command]]
+send = "terminal more disable"
+on = ["voss", "dvr"]
+reads = "turns paging off, so a long table arrives in one piece"
+
+[[command]]
+send = "term more dis"
+on = ["voss", "dvr"]
+reads = "the same, abbreviated - for releases that reject the long spelling"
+
+[[command]]
+send = "terminal length 0"
+on = ["ers"]
+reads = "turns paging off on BOSS, which spells it differently"
+
+# --------------------------------------------------------------------------
+# VOSS / Fabric Engine
+# --------------------------------------------------------------------------
+
+[[command]]
+send = "show interfaces gigabitEthernet state"
+on = ["voss"]
+reads = "every port's admin and operational state - first choice of two spellings"
+
+[[command]]
+send = "show interfaces gigabitEthernet interface"
+on = ["voss"]
+reads = "the same ports, the older spelling - tried when the first is refused"
+
+[[command]]
+send = "show mlt"
+on = ["voss", "ers"]
+reads = "MLT and SMLT ids with their member ports"
+
+[[command]]
+send = "show virtual-ist"
+on = ["voss"]
+reads = "the vIST peer and whether the session is up"
+
+[[command]]
+send = "show vlan i-sid"
+on = ["voss", "dvr"]
+reads = "this switch's own VLAN <-> I-SID bindings"
+
+[[command]]
+send = "show vlan basic"
+on = ["voss"]
+reads = "every VLAN with its name and type (which marks the B-VLANs)"
+
+[[command]]
+send = "show vlan members"
+on = ["voss"]
+reads = "which ports are in which VLAN"
+
+[[command]]
+send = "show interfaces gigabitEthernet i-sid"
+on = ["voss"]
+reads = "per-port flex-UNI attachments: I-SID, c-vid, untagged-traffic"
+
+[[command]]
+send = "show running-config"
+on = ["voss", "ers"]
+reads = "the only source that tells tagged from untagged; also --extract-config"
+
+[[command]]
+send = "show interfaces gigabitEthernet auto-sense"
+on = ["voss"]
+reads = "which ports are still in auto-sense, which --preflight refuses to MLT"
+
+[[command]]
+send = "show sys-info"
+on = ["voss", "ers"]
+reads = "model, release and uptime - which release a report rests on"
+
+[[command]]
+send = "show lldp neighbor summary"
+on = ["voss", "ers"]
+reads = "the neighbour of every port, one per line - first choice on VOSS"
+
+[[command]]
+send = "show lldp neighbor"
+on = ["voss", "ers"]
+reads = "the same neighbours as blocks - first choice on ERS, fallback on VOSS"
+
+[[command]]
+send = "show i-sid"
+on = ["voss", "dvr"]
+reads = "the I-SIDs this switch knows, with their type"
+
+[[command]]
+send = "show interfaces gigabitEthernet fdb-entry"
+on = ["voss"]
+reads = "the forwarding database per front port: which MAC is on which port"
+
+[[command]]
+send = "show interfaces gigabitEthernet fdb-entry {port}"
+on = ["voss"]
+reads = "the same, one port at a time - only when the release refused the bare form"
+unreached = """a preview answers every command with empty text, and no text at \
+all is not an answer, so the collector falls through to this fallback with no \
+port list to walk - there are no ports in a preview. Listed from here instead."""
+
+[[command]]
+send = "show i-sid mac-address-entry"
+on = ["voss"]
+reads = "the I-SID forwarding database - where a flex-UNI port's MACs are"
+
+[[command]]
+send = "show vlan mac-address-entry"
+on = ["voss"]
+reads = "the VLAN forwarding database, for the MAC baseline a migration is checked against"
+
+[[command]]
+send = "show interfaces gigabitEthernet name"
+on = ["voss"]
+reads = "the port descriptions, so a MAC check can name the port a cable was on"
+
+[[command]]
+send = "show ip arp"
+on = ["voss"]
+reads = "the ARP table, so a MAC in the check can be reported with its IP"
+
+[[command]]
+send = "show pluggable-optical-modules basic"
+on = ["voss"]
+reads = "the optic in each cage, for the cabling sheet's media column"
+
+[[command]]
+send = "show interfaces gigabitEthernet statistics"
+on = ["voss"]
+reads = "the port counters, which say whether a port has been used at all"
+
+# --------------------------------------------------------------------------
+# ERS / BOSS
+# --------------------------------------------------------------------------
+
+[[command]]
+send = "show interfaces"
+on = ["ers"]
+reads = "every port's state, speed and duplex"
+
+[[command]]
+send = "show ist"
+on = ["ers"]
+reads = "the IST peer of an SMLT pair"
+
+[[command]]
+send = "show vlan"
+on = ["ers"]
+reads = "every VLAN with its member ports - one table, unlike VOSS"
+
+[[command]]
+send = "show mac-address-table"
+on = ["ers"]
+reads = "the forwarding database: which MAC is on which port"
+
+[[command]]
+send = "show interfaces gbic-info"
+on = ["ers"]
+reads = "the optic in each cage, for the cabling sheet's media column"
+
+# --------------------------------------------------------------------------
+# A DvR controller, read for the fabric rather than for itself
+# --------------------------------------------------------------------------
+
+[[command]]
+send = "show dvr interfaces"
+on = ["dvr"]
+reads = "every DvR interface in the domain, with its L2 I-SID <-> VLAN pair"
+
+[[command]]
+send = "show isis spbm i-sid all"
+on = ["dvr"]
+reads = "every I-SID that exists anywhere in the fabric"

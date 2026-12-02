@@ -15,7 +15,7 @@ fixture suite reports as "captured, parser still to write".
 migration (D27) compared the four record types the collector builds, over the captures
 that carry them - it said nothing about `show lacp interface`, `show running-config`,
 `show isis spbm` or any other command on any capture nobody had tried. Running the
-library over all of them found two defects in an afternoon:
+library over all of them found three defects in an afternoon:
 
 * `show lacp interface` on 9.4 prints `LACP Extention` on some builds and
   `LACP Extension` on others. The parser needs all five of that command's tables, so
@@ -40,15 +40,30 @@ list, and fix or record each line.
 
 Every capture is parsed in STRICT mode: in a sweep a skipped line is a finding, not a
 tolerable gap (fabric-weft decision 0005).
+
+**The switch counts its own rows.** Most of these tables end in `N out of M ... entries
+displayed`. That footer is an oracle a golden file cannot be: a golden records what the
+parser DID, so a parser that silently drops rows gets a golden that agrees with it.
+A capture whose parser built FEWER records than the switch said it printed is reported as
+TOO FEW RECORDS. fabric-weft runs the same check over its own corpus
+(`tests/test_counts.py`, its decision 0026, where it caught a table split by a page break
+costing five MAC addresses with `complete=True`); this runs it over the ~150 Fabric Engine
+captures that live HERE and that check has never seen.
+
+The comparison is one-sided and takes the LARGEST tally in the file, not their sum:
+multi-table output repeats a tally per table (plain `show mlt` prints four, the bare
+`show interfaces gigabitEthernet` eight), and a parser legitimately builds more records
+than one table's footer counts.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
-from fabric_weft import DeviceError, ParseError, UnknownCommandError
+from fabric_weft import DeviceError, ParseError, ParseResult, UnknownCommandError
 from fabric_weft.registry import Parser, find_parser, supported_commands
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -149,6 +164,33 @@ def parser_of(capture: Path) -> tuple[Parser[object] | None, str, str]:
         return None, command, str(error).split(";")[0]
 
 
+# `12 out of 16 entries in all fdb(s) displayed`, `All 1 out of 1 Total Num of mlt
+# displayed`. The switch's own count of the rows it printed.
+_DISPLAYED = re.compile(r"^\s*(?:All\s+)?(\d+)\s+out\s+of\s+(\d+)\b.*displayed",
+                        re.IGNORECASE | re.MULTILINE)
+
+
+def counted(text: str) -> int | None:
+    """The largest row count the switch claimed in this output, or None."""
+    shown = [int(count) for count, _ in _DISPLAYED.findall(text)]
+    return max(shown) if shown else None
+
+
+def read(run: Parser[object], text: str, command: str
+         ) -> tuple[ParseResult[object] | None, tuple[bool, str, str]]:
+    """(what the parser built, the verdict when it built nothing)."""
+    try:
+        return run(text, strict=True, command=command), (False, "", "")
+    except DeviceError as error:
+        # the switch refused the command when it was captured: the capture is the refusal
+        return None, (False, "device error", str(error))
+    except ParseError as error:
+        return None, (True, "PARSE ERROR", " ".join(str(error).split()))
+    except Exception as error:
+        # a sweep reports, it does not crash: a parser raising anything else is a finding
+        return None, (True, f"RAISED {type(error).__name__}", " ".join(str(error).split()))
+
+
 def verdict(capture: Path) -> tuple[bool, str, str]:
     """(needs a look, one-line verdict, detail)."""
     run, command, problem = parser_of(capture)
@@ -156,16 +198,16 @@ def verdict(capture: Path) -> tuple[bool, str, str]:
         if not problem:
             return False, "not a command's output", ""
         return True, "NO PARSER" if command else "NO COMMAND", problem
-    try:
-        result = run(capture.read_text(errors="replace"), strict=True, command=command)
-    except DeviceError as error:
-        # the switch refused the command when it was captured: the capture is the refusal
-        return False, "device error", str(error)
-    except ParseError as error:
-        return True, "PARSE ERROR", " ".join(str(error).split())
-    except Exception as error:
-        # a sweep reports, it does not crash: a parser raising anything else is a finding
-        return True, f"RAISED {type(error).__name__}", " ".join(str(error).split())
+    text = capture.read_text(errors="replace")
+    result, failed = read(run, text, command)
+    if result is None:
+        return failed
+    claimed = counted(text)
+    if claimed is not None and len(result) < claimed:
+        return True, f"TOO FEW RECORDS ({len(result)} of {claimed})", (
+            f"the switch said it displayed {claimed} rows and {len(result)} records "
+            f"were built - rows were dropped WITHOUT a parse error, which is the one "
+            f"failure a golden file cannot catch (fabric-weft decision 0026)")
     return False, f"ok, {len(result)} records", command
 
 

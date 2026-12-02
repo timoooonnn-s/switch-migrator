@@ -364,6 +364,7 @@ directory you started it in (`--where` prints which).
   7  Everything            run 3-6 in one go with the collected data
   8  Snapshot              save this session's data, or load an earlier one
   9  Dry run               list every command a collection would send
+  l  Command catalogue     every command the tool can send at all, and what for
   d  Changes since plan    old switches now vs the snapshot the plan was made from
   h  Health check          go/no-go before the window: what is already broken?
   k  Check new-switch config  before the paste: does it fit? after: did it take?
@@ -1327,6 +1328,19 @@ the tool actually does. Because empty answers send the collectors down every
 fallback branch, what you see is the full set of commands that *could* be
 sent — not just the subset one release happens to accept.
 
+One branch cannot be walked that way: a preview has no ports, so the per-port
+FDB fallback finds nothing to iterate. That command is appended from
+[`commands.toml`](../switch_migrator/commands.toml) and printed with `<PORT>`
+where the port would go — it is sent once per operationally up port, and only on
+a release that refuses the whole-box form of the same read. Before the catalogue
+existed this command was simply absent from every dry run.
+
+`switch-migrator commands` is the other half of the same question: `--dry-run`
+answers *what would this inventory be asked*, which needs an inventory;
+`commands` answers *what can this tool send at all*, needs nothing, and says
+what each command is read for — see
+[Commands sent to the devices](#commands-sent-to-the-devices).
+
 ### Run manifest (`--manifest`)
 
 Writes `<output>/manifest-<stamp>.json`: tool version, start/end time and
@@ -1401,61 +1415,77 @@ a failed link in the verification), `2` = config error.
 
 ## Commands sent to the devices
 
-Every device first gets `enable` (both platforms log in at user-EXEC `>`, where
-whole command trees the tool needs simply do not exist) and its paging-disable
-command. Then, per platform:
+Every command this tool can send is listed in
+**[`switch_migrator/commands.toml`](../switch_migrator/commands.toml)**, with the
+platform it goes to and what it is read for, and
 
-| Read | VOSS | ERS / BOSS |
-|---|---|---|
-| paging off | `terminal more disable` (fallback `term more dis`) | `terminal length 0` |
-| port state | `show interfaces gigabitEthernet state` **and** `... interface` | `show interfaces` |
-| aggregation | `show mlt` | `show mlt` |
-| peer link | `show virtual-ist` | `show ist` |
-| VLANs | `show vlan i-sid`, `show vlan basic`, `show vlan members` | `show vlan` (incl. `Port Members`) |
-| per-port VLAN/I-SID | `show interfaces gigabitEthernet i-sid` | — |
-| neighbors | `show lldp neighbor summary` → `show lldp neighbor` | `show lldp neighbor` → `... summary` |
-| learned MACs † | `show interfaces gigabitEthernet fdb-entry` **and** `show i-sid mac-address-entry` (flex-UNI MACs are only in the I-SID FDB) | `show mac-address-table` |
-| optics † | `show pluggable-optical-modules basic` | `show interfaces gbic-info` (parser from the documentation until a capture confirms it) |
-| traffic counters † | `show interfaces gigabitEthernet statistics` | — |
-| model, release, uptime | `show sys-info` | `show sys-info` |
-| config ‡ | `show running-config` | `show running-config` |
+```bash
+switch-migrator commands            # all of them, by platform
+switch-migrator commands voss       # one platform
+```
 
-† only with `--migration-sheets` or `--verify-migration` (the MAC, optic and
-usage columns need them)  ‡ with `--extract-config` **or**
-`--migration-sheets` — the config is the only source of tagged-vs-untagged
+prints it. It reads no config of yours and connects to nothing.
 
-`show sys-info` is read on **every** run, not only the ones that pull MACs.
-The tables 9.x prints are not the tables 8.x prints, so which release produced
-the output is part of what a report rests on — and a report is read months
-after the window. The model and release land in the run manifest and on the
-Coverage sheet; a device that will not answer the command is listed there as a
-source that did not, because then nothing can say which release the rest of
-its columns describe.
+The file does not decide what is sent - the collectors do, in Python - but a
+test pins the two together in both directions, so it cannot drift away from what
+the tool does and it cannot leave a command out
+([why it is built that way](DEVELOPMENT.md#the-command-catalogue)).
 
-On the **DvR controllers**: `show dvr interfaces`, `show isis spbm i-sid all`,
-`show i-sid`, `show vlan i-sid`.
+To change what a device is asked, without touching code, put the replacement
+under `commands:` in config.yaml keyed by the text in the `send` column - see
+[Configuration](#the-files). It is checked for being read-only at load, and it
+applies to collection, raw capture, dry run and offline replay alike.
 
-A plain audit run is at most **14 commands** per VOSS switch and **9** per ERS,
-fallback spellings included; with `--migration-sheets` and `--extract-config`
-at most **19** and **11** (on a VOSS release that refuses the whole-box
-`fdb-entry`, plus one per up port). Each DvR controller gets **5**. `--dry-run`
-is the authority - it runs the real collectors. Two commands separated by `→` are a fallback chain — the
-second is only sent if the device rejects the first.
+**Reading the list.** `enable` comes first on every device (both platforms log
+in at user-EXEC `>`, where whole command trees the tool needs do not exist),
+then the paging-disable command, then the reads. A command marked `*` in
+`switch-migrator commands`, or printed with `<PORT>` by `--dry-run`, is sent once
+per operationally up port and only on a release that refuses the whole-box form
+of the same read. Two commands that read the same thing are a **fallback chain**:
+the second is sent only if the device rejects the first, and the two are read by
+different parsers. Which variant a given 8.x release accepts really does vary -
+captures show boxes rejecting the plain interfaces form, or the block-style LLDP
+command, while accepting the alternative - which is why the chains exist.
 
-`show vlan members` (VOSS) and the `Port Members` line of `show vlan` (ERS)
-feed the per-VLAN member-port column of the inventory report. Both are optional
-and silently skipped on releases that don't support them.
+**How many.** `--dry-run` is the authority, because it runs the real collectors
+against a runner that answers everything empty and so walks every fallback
+branch:
 
-`--dry-run` prints the exact list for your inventory, produced by the real
-collectors rather than copied from this table.
+```bash
+switch-migrator -i switches.yaml --dry-run
+```
 
-Which command variants a given 8.x release accepts varies (real captures show
-boxes rejecting the plain interfaces form or the block-style LLDP command
-while accepting the alternatives) — hence the fallback chains. A DvR
-controller only counts as an **authoritative** fabric source when the
+As of this writing: 15 per VOSS switch and 9 per ERS for a plain audit, 21 and
+12 with `--migration-sheets`, 24 and 12 when a MAC snapshot is taken too, and 7
+per DvR controller. Those are here to set expectations, not to be trusted - the
+last hand-written counts in this file were wrong by the time anyone read them.
+
+Not every read happens on every run. The MAC tables, the optics and the traffic
+counters need `--migration-sheets` or `--verify-migration`; the running-config
+needs `--extract-config`, `--migration-sheets` or `--check-config`, because it is
+the only source that tells tagged from untagged; the auto-sense state is read by
+`--check-config` only. `show sys-info` is read on **every** run, not only the
+ones that pull MACs: the tables 9.x prints are not the tables 8.x prints, so
+which release produced the output is part of what a report rests on - and a
+report is read months after the window. The model and release land in the run
+manifest and on the Coverage sheet; a device that will not answer it is listed
+there as a source that did not, because then nothing can say which release the
+rest of its columns describe.
+
+A DvR controller only counts as an **authoritative** fabric source when the
 fabric-wide `show isis spbm i-sid all` succeeded; a controller that only
 delivered its local attachments is merged but flagged as partial, so it can
 never cause false `MISSING_ON_DVR` verdicts on its own.
+
+Commands that a given platform or release does not support (e.g. `show ist` on a
+non-SMLT ERS, `show virtual-ist` on a non-vIST VOSS) are reported as warnings,
+not failures.
+
+The MAC check has a catalogue of its own,
+[`migration_check/commands.toml`](../migration_check/commands.toml), printed by
+`migration-check commands`. Two files rather than one because that package
+imports nothing from this one (D14) - the price of a boundary that lets the MAC
+check be installed and run on its own.
 
 Notes on syntax (checked against the Extreme VOSS/Fabric Engine command
 references and real device output):
@@ -1487,13 +1517,13 @@ references and real device output):
 * `show interfaces gigabitEthernet i-sid` supplements `show vlan i-sid` with
   port-level bindings, catching CVLAN/switched-UNI services; conflicting
   bindings between the two sources are flagged as warnings.
+* `show vlan members` (VOSS) and the `Port Members` line of `show vlan` (ERS)
+  feed the per-VLAN member-port column of the inventory report. Both are
+  optional: a release that does not support them leaves that column empty
+  rather than failing the run.
 * `show dvr interfaces` needs no extra keyword — `l3isid <0-16777215>` exists
   only as an optional filter, and the unfiltered form lists every DvR
   interface with its `L2ISID`/`VLAN`/`GW IPv4` columns.
-
-Commands that a given platform/release doesn't support (e.g. `show ist` on a
-non-SMLT ERS, `show virtual-ist` on a non-vIST VOSS) are reported as warnings,
-not failures.
 
 ## Design notes / limitations
 

@@ -1,0 +1,104 @@
+# Every command migration-check sends to a switch.
+#
+# A catalogue, not a program: it does not decide what is sent. `platforms/
+# fabric_engine.py` and `platforms/boss.py` do, in Python, each command bound to
+# the parser that reads it and to whether its absence makes the device
+# unreadable - which is logic, and logic in a data file is a program nothing
+# checks. `tests/test_commands_catalogue.py` pins this file to those two modules
+# in both directions, so it cannot drift and it cannot lie.
+#
+# `migration-check commands` prints it. There is no override mechanism here:
+# this tool has no config file (decision 0001), and a command it cannot send is
+# a release it does not support yet.
+#
+# WHY A SECOND FILE. switch_migrator/commands.toml is the catalogue of the
+# migration tool. This package is a tool in its own right and imports nothing
+# from that one (D14), so it carries its own - including its own copy of the
+# read-only check. One file would be nicer to read; one file would also be an
+# import across the boundary D14 exists to keep.
+#
+# FIELDS
+#   send        the exact text sent
+#   on          fabric-engine, boss, or both
+#   reads       what it is asked for, in one line
+#   required    true when a device that does not answer it cannot be compared at
+#               all (`REQUIRED` in the platform module); false when its absence
+#               only thins the result
+
+[[command]]
+send = "show vlan mac-address-entry"
+on = ["fabric-engine"]
+reads = "the forwarding database: which MAC was seen on which port, before and after"
+required = true
+
+[[command]]
+send = "show mac-address-table"
+on = ["boss"]
+reads = "the same forwarding database, as BOSS spells it"
+required = true
+
+[[command]]
+send = "show lldp neighbor"
+on = ["fabric-engine", "boss"]
+reads = "the neighbour of every port, so a moved uplink is told from a moved access port"
+required = true
+
+[[command]]
+send = "show mlt"
+on = ["fabric-engine", "boss"]
+reads = "MLT and SMLT ids with their members, so a MAC on a trunk is not reported as moved"
+required = true
+
+[[command]]
+send = "show vlan basic"
+on = ["fabric-engine"]
+reads = "every VLAN with its type, which is how the fabric's own B-VLAN MACs are left out"
+required = true
+
+[[command]]
+send = "show vlan"
+on = ["boss"]
+reads = "every VLAN with its member ports - one table on BOSS"
+required = true
+
+[[command]]
+send = "show interfaces"
+on = ["boss"]
+reads = "every port's state, so a port that is simply down is not read as a lost MAC"
+required = true
+
+[[command]]
+send = "show interfaces gigabitEthernet state"
+on = ["fabric-engine"]
+reads = "the same port states on Fabric Engine"
+required = false
+
+[[command]]
+send = "show interfaces gigabitEthernet name"
+on = ["fabric-engine"]
+reads = "the port descriptions, so a report can name the port a cable was on"
+required = false
+
+[[command]]
+send = "show interfaces gigabitEthernet i-sid"
+on = ["fabric-engine"]
+reads = "the flex-UNI attachments of each port, which pair an I-SID with a port"
+required = false
+
+[[command]]
+send = "show ip arp"
+on = ["fabric-engine"]
+reads = "the ARP table, so a MAC can be reported with the IP it was last seen using"
+required = false
+
+[[command]]
+send = "show i-sid mac-address-entry"
+on = ["fabric-engine"]
+reads = "the I-SID forwarding database - where an untagged flex-UNI port's MACs are (0014)"
+required = false
+
+[[command]]
+send = "show vlan i-sid"
+on = ["fabric-engine"]
+reads = "this switch's VLAN <-> I-SID pairs, to match a flex-UNI MAC back to its old VLAN"
+required = false
