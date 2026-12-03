@@ -33,8 +33,8 @@ def test_every_configurable_line_is_named_with_its_config_key() -> None:
     for key, _, _ in explain.WHERE_TO_CHANGE:
         assert key in text, key
     # and the current value of the one that is a list of literal lines
-    assert "slpp-guard enable timeout 0" in text
-    assert "f{slot}{port}" in text
+    assert "slpp-guard enable timeout 0" in text     # the MLT member set
+    assert "f{slot}{port:02d}" in text
 
 
 def test_it_says_what_it_does_not_put_in_config_yaml_and_why() -> None:

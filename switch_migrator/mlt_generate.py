@@ -15,17 +15,36 @@ Two things it deliberately does NOT do:
   members ended up on two different new switches, or whose id collides with a
   different MLT, is reported as a problem instead.
 
-Emitted syntax follows the sections a VOSS/Fabric Engine box prints in its own
-`show running-config` (MLT CONFIGURATION, then MLT INTERFACE CONFIGURATION):
+Emitted syntax and ORDER follow the production paste (capture C6, 2026-12-03),
+not the four sections a `show running-config` prints: one block per MLT, holding
+its member ports, then the MLT, then `interface mlt`.
 
-    mlt 35 enable name "MLT035"
-    mlt 35 member 1/1,1/2
+    interface GigabitEthernet 1/1
+    no flex-uni enable
+    encapsulation dot1q
+    untagged-frames-discard
+    default-vlan-id 0
+    no shutdown
+    lacp key 401 aggregation enable timeout-time short
+    lacp enable
+    slpp-guard enable timeout 0
+    spanning-tree bpduguard enable timeout 0
+    no spanning-tree mstp force-port-state enable
+    y
+    exit
 
-    interface mlt 35
+    mlt 401 enable name "f101"
+    mlt 401 encapsulation dot1q
+
+    interface mlt 401
     smlt
-    lacp enable key 35
+    lacp enable key 401
     flex-uni enable
     exit
+
+The bare `y` is not a typo: `no spanning-tree mstp force-port-state enable`
+asks the CLI's (y/n) question and, unanswered, eats the NEXT line of the paste
+(`standard.with_confirmations`).
 
 SMLT: the access MLTs on these leaves are SMLT pairs, so the same MLT id has to
 exist on BOTH vIST peers with the same members-facing-the-same-device. The
@@ -36,6 +55,7 @@ failure wearing the costume of a redundant one.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -65,21 +85,31 @@ class MltPlan:
     isids: list[int] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     tagged: bool = False            # carries c-vids: 'mlt N encapsulation dot1q'
+    # Per-member annotations the per-new-switch config adds, keyed by new port:
+    # the comment lines above the port's block (where the link came from, what
+    # is flagged about it) and the `name "..."` a management switch gets. They
+    # live here so ONE function renders a member port - the two generators used
+    # to build that block separately, which is how the --plan one ended up
+    # emitting four of its twelve lines (2026-12-03).
+    member_notes: dict[str, list[str]] = field(default_factory=dict)
+    member_names: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
 class MltSections:
-    """The parts of the MLT config for one switch, in paste order.
+    """The MLT config for one switch, in paste order.
 
-    `ports_first` turns auto-sense off on every member port: a factory-default
-    Fabric Engine has it on everywhere and refuses `mlt N member` on such a
-    port ("Manual configuration not allowed on Auto-Sense port" - 9.4 lab).
-    `ports_last` holds the LACP member lines, which go on the port, after the
-    MLT exists."""
+    `ports_first` turns auto-sense off on every member port; off by default, see
+    `auto_sense_off`. `blocks` is ONE list per MLT, holding its member ports,
+    then its definition, then its `interface mlt` block - the grouping the
+    production paste uses (the user, 2026-12-03: "keep it like my output was
+    sorted. This paste works"), instead of the four separate sections a
+    `show running-config` prints. Grouping it per MLT also means the MLT exists
+    within three lines of the ports that join it, so a refused line is read
+    next to what it belongs to.
+    """
     ports_first: list[str] = field(default_factory=list)
-    definitions: list[str] = field(default_factory=list)
-    interfaces: list[str] = field(default_factory=list)
-    ports_last: list[str] = field(default_factory=list)
+    blocks: list[list[str]] = field(default_factory=list)
 
 
 @dataclass
@@ -354,8 +384,15 @@ _HEADER = """\
 
 
 # LACP on globally. A fresh 9.4 switch has it off and no port runs LACP
-# without it (lab); the lab builds set it last, after every LACP port.
+# without it (lab); the lab builds set it last, after every LACP port. Both
+# production captures already have it, so on a ZTP'd switch this line is
+# idempotent - it is emitted for the switch that does not.
 LACP_ON = ["lacp enable"]
+
+# On the member port, from capture C6 and from the old VSP-8404 being migrated,
+# which uses the same suffix on all 18 of its LACP ports. Was left at the
+# default until 2026-12-03 (follow-up "LACP timeout", question C4.7).
+LACP_TIMEOUT = "timeout-time short"
 
 
 def _runs(ports: list[str]) -> list[str]:
@@ -382,14 +419,28 @@ def _runs(ports: list[str]) -> list[str]:
 
 
 def auto_sense_off(ports: list[str]) -> list[str]:
-    """`no auto-sense enable` on every port the config touches - a safety net.
+    """`no auto-sense enable` on every port the config touches - a safety net,
+    emitted only when `plan.auto_sense_off` asks for it.
 
-    The data centre runs with auto-sense off (it is used during ZTP only, and
-    switched off right after), and on a port where it is off the line is
-    silently accepted (9.4 lab, round 3). But a port where it was left on
-    refuses to become an MLT member ("Manual configuration not allowed on
-    Auto-Sense port"), so one forgotten port would cost a refused line on the
-    night. Ranges keep it to a block per run of ports."""
+    On a port where auto-sense is already off the line is silently accepted (9.4
+    lab, round 3), while a port where it was left on refuses to become an MLT
+    member ("Manual configuration not allowed on Auto-Sense port"). So it looked
+    free, and it was emitted for every port of every file.
+
+    It is **off by default since 2026-12-03.** The data centre runs with
+    auto-sense off - it is used during ZTP and switched off by hand right after -
+    and neither production capture has a `no auto-sense enable` line anywhere:
+    not the finished DvR leaf (VSP-7400, 9.1.2), on which 43 of 48 ports carry
+    no port config at all, and not the access port of capture C6. The refusal
+    behind the safety net is a 9.4 GNS3 lab observation on a FACTORY-DEFAULT
+    node, which is not the state a ZTP'd switch arrives in. A block of three
+    lines per run of ports, on every port of every file, to guard a state the
+    estate does not have is noise in a file whose whole job is to be read by a
+    person at 03:00 - and noise in a paste script is not free, it is what makes
+    the lines that matter skippable. Turn it back on per site with
+    `plan.auto_sense_off: true` if a build ever arrives with auto-sense on.
+
+    Ranges keep it to a block per run of ports."""
     out: list[str] = []
     for run in _runs(ports):
         out += [f"interface GigabitEthernet {run}", "no auto-sense enable", "exit"]
@@ -410,43 +461,104 @@ def _about(p: MltPlan) -> list[str]:
     return out + [f"# [!] {problem}" for problem in p.problems]
 
 
-def render_sections(plans: list[MltPlan]) -> MltSections:
-    """The sections a VOSS box prints for its MLTs, for one switch.
+def member_port_block(p: MltPlan, port: str,
+                      member_lines: Sequence[str]) -> list[str]:
+    """One port joining MLT `p.mlt_id`, as the production paste writes it.
+
+    This block had four of its twelve lines until 2026-12-03, and the four were
+    the LACP ones. `--plan` applied `plan.port_lines` to a plain access port and
+    NOTHING to a member port, so a member port arrived with no `default-vlan-id
+    0`, no guards and - the one that costs a window - no `no flex-uni enable`.
+
+    `no flex-uni enable` is the ZTP baseline being undone. A switch comes out of
+    ZTP with `flex-uni enable` on its access ports; on an MLT the flex-UNI
+    endpoint is the MLT, not the port, so the port's own flex-UNI has to go
+    before it can join. Nothing in the file said so, and the missing line is not
+    the kind that fails loudly later - it fails at paste time, in a window.
+
+    Order is capture C6's, with one deliberate difference: C6 has
+    `slpp-guard enable timeout 0` BEFORE the two LACP lines and the spanning-tree
+    guards after them, which a single editable list cannot express. All three are
+    independent per-port attributes with no ordering relation to LACP, so the
+    whole `member_lines` set is emitted together after the LACP lines. If a
+    switch ever refuses one there, that is the line to move.
+    """
+    out = [*p.member_notes.get(port, []), f"interface GigabitEthernet {port}"]
+    name = p.member_names.get(port, "")
+    if name:
+        out.append(f'name "{name}"')
+    out.append("no flex-uni enable")
+    out.append("encapsulation dot1q")
+    if p.tagged:
+        # a trunk discards what arrives untagged; an access member must not,
+        # or the untagged service it exists for never reaches the I-SID
+        out.append("untagged-frames-discard")
+    out.append("default-vlan-id 0")
+    out.append("no shutdown")
+    if p.lacp:
+        out += [f"lacp key {p.mlt_id} aggregation enable {LACP_TIMEOUT}",
+                "lacp enable"]
+    out += standard.with_confirmations(member_lines)
+    out.append("exit")
+    return out
+
+
+def mlt_block(p: MltPlan) -> list[str]:
+    """One MLT's own two blocks: the definition, then `interface mlt`.
 
     A static MLT gets `mlt N member`. An LACP MLT does not: its members join
-    from the port side (`lacp key N aggregation enable`, `lacp enable`), the
-    form a 9.4 switch accepted. Tagging is `mlt N encapsulation dot1q` at the
-    global level - the form the switch prints; inside `interface mlt` it is
-    invalid input. Shared by --generate-mlt and the per-new-switch config."""
-    sec = MltSections(ports_first=auto_sense_off([m for p in plans for m in p.members]))
+    from the port side, the form a 9.4 switch accepted (D19). Tagging is
+    `mlt N encapsulation dot1q` at the global level - the form the switch
+    prints; inside `interface mlt` it is invalid input - and it is emitted
+    whether or not the MLT carries c-vids, because both production MLT blocks
+    have it, the tagged one and the untagged one (capture C6).
+    """
+    out: list[str] = []
+    if p.lacp:
+        out.append(f"# members join from the port side (LACP key "
+                   f"{p.mlt_id}): {','.join(p.members)}")
+    out.append(f'mlt {p.mlt_id} enable name "{p.name}"')
+    if not p.lacp:
+        out.append(f"mlt {p.mlt_id} member {','.join(p.members)}")
+    out.append(f"mlt {p.mlt_id} encapsulation dot1q")
+    out.append("")
+    out.append(f"interface mlt {p.mlt_id}")
+    if p.smlt:
+        out.append("smlt")
+    if p.lacp:
+        out.append(f"lacp enable key {p.mlt_id}")
+    if p.flex_uni:
+        out.append("flex-uni enable")
+    out.append("exit")
+    return out
+
+
+def render_sections(plans: list[MltPlan],
+                    member_lines: Sequence[str] = standard.DEFAULT_MLT_MEMBER_LINES,
+                    auto_sense: bool = False) -> MltSections:
+    """The MLT config for one switch, one block per MLT: its member ports, its
+    definition, its `interface mlt` block. Shared by `--generate-mlt` and the
+    per-new-switch config, so one member port block exists rather than two."""
+    sec = MltSections()
+    if auto_sense:
+        sec.ports_first = auto_sense_off([m for p in plans for m in p.members])
     for p in plans:
-        sec.definitions += ["", *_about(p), f"mlt {p.mlt_id} enable name \"{p.name}\""]
-        if p.lacp:
-            sec.definitions.append(f"# members join from the port side (LACP key "
-                                   f"{p.mlt_id}): {','.join(p.members)}")
-        else:
-            sec.definitions.append(f"mlt {p.mlt_id} member {','.join(p.members)}")
-        if p.tagged:
-            sec.definitions.append(f"mlt {p.mlt_id} encapsulation dot1q")
-    for p in plans:
-        sec.interfaces.append("")
-        sec.interfaces.append(f"interface mlt {p.mlt_id}")
-        if p.smlt:
-            sec.interfaces.append("smlt")
-        if p.lacp:
-            sec.interfaces.append(f"lacp enable key {p.mlt_id}")
-        if p.flex_uni:
-            sec.interfaces.append("flex-uni enable")
-        sec.interfaces.append("exit")
-        if p.lacp:
-            for port in p.members:
-                sec.ports_last += [f"interface GigabitEthernet {port}",
-                                   f"lacp key {p.mlt_id} aggregation enable",
-                                   "lacp enable", "exit"]
+        block = ["", *_about(p)]
+        for port in p.members:
+            block += [*member_port_block(p, port, member_lines), ""]
+        block += mlt_block(p)
+        sec.blocks.append(block)
     return sec
 
 
-def render(result: MltGenerateResult, source: str = "") -> str:
+def any_lacp(plans: list[MltPlan]) -> bool:
+    """True when a global `lacp enable` has to close the file."""
+    return any(p.lacp for p in plans)
+
+
+def render(result: MltGenerateResult, source: str = "",
+           member_lines: Sequence[str] = standard.DEFAULT_MLT_MEMBER_LINES,
+           auto_sense: bool = False) -> str:
     out = [_HEADER.format(source=source or "cabling sheet").rstrip()]
     if result.problems:
         out.append("\n#\n# PROBLEMS FOUND - read these first\n#")
@@ -457,18 +569,16 @@ def render(result: MltGenerateResult, source: str = "") -> str:
         return "\n".join(out) + "\n"
 
     for switch, plans in sorted(result.by_switch.items()):
-        sec = render_sections(plans)
+        sec = render_sections(plans, member_lines, auto_sense)
         out.append(f"\n#\n# ===== {switch} =====\n#")
-        out.append("#\n# PORTS: AUTO-SENSE OFF - a safety net; a port left in "
-                   "auto-sense refuses MLT members\n#")
-        out += sec.ports_first
-        out.append("\n#\n# MLT CONFIGURATION\n#")
-        out += sec.definitions
-        out.append("\n#\n# MLT INTERFACE CONFIGURATION\n#")
-        out += sec.interfaces
-        if sec.ports_last:
-            out.append("\n#\n# LACP MEMBER PORTS\n#")
-            out += sec.ports_last
+        if sec.ports_first:
+            out.append("#\n# PORTS: AUTO-SENSE OFF - a safety net; a port left in "
+                       "auto-sense refuses MLT members\n#")
+            out += sec.ports_first
+        out.append("#\n# MLT CONFIGURATION - member ports, then the MLT, per MLT\n#")
+        for block in sec.blocks:
+            out += block
+        if any_lacp(plans):
             out.append("\n#\n# LACP CONFIGURATION - on globally, last\n#")
             out += LACP_ON
     return "\n".join(out).rstrip() + "\n"

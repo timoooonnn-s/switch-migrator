@@ -525,15 +525,27 @@ def _check_plan_args(args: argparse.Namespace, cfg: Config) -> PlanSetup:
     return PlanSetup(layout, pins_from_sheet(rows), uids_from_sheet(rows))
 
 
-def _run_generate_mlt(args: argparse.Namespace, console: Console) -> int:
-    """--generate-mlt: cabling sheet in, MLT config blocks out. No device."""
+def _run_generate_mlt(args: argparse.Namespace, cfg: Config,
+                      console: Console) -> int:
+    """--generate-mlt: cabling sheet in, MLT config blocks out. No device.
+
+    It takes the config for the same reason the per-new-switch renderer does:
+    the MLT name template, the member port's hygiene lines and the auto-sense
+    switch are all `plan:` settings, and the two files this tool writes have to
+    agree about them. `--generate-mlt` used the hard-coded defaults until
+    2026-12-03, so a site that had changed `plan.mlt_name` got one name in
+    `config/new/<switch>.cfg` and another in `config/mlt-blocks.cfg`.
+    """
     try:
         sheet = _load_sheet(args.generate_mlt, args)
     except cabling_sheet.SheetError as exc:
         console.print(f"[bold red]Cabling sheet:[/bold red] {exc}")
         return 2
-    result = mlt_generate.plan(sheet, smlt=not args.no_smlt)
-    text = mlt_generate.render(result, source=str(args.generate_mlt))
+    result = mlt_generate.plan(sheet, smlt=not args.no_smlt,
+                               name_template=cfg.plan.mlt_name)
+    text = mlt_generate.render(result, source=str(args.generate_mlt),
+                               member_lines=cfg.plan.mlt_member_lines,
+                               auto_sense=cfg.plan.auto_sense_off)
     path = args.output_dir / "config" / "mlt-blocks.cfg"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -919,11 +931,48 @@ def _collect_or_load(args: argparse.Namespace, run: _Run, opts: CollectOptions,
                           "--no-fabric for an inventory report without the fabric "
                           "comparison.[/dim]")
             return 1
-        console.print(f"Fabric state: {len(fabric.isids)} I-SIDs from "
-                      f"{', '.join(fabric.dvrs_ok)}"
-                      + (f" [yellow]({len(fabric.dvr_errors)} DvR error(s))[/yellow]"
-                         if fabric.dvr_errors else ""))
+        _print_fabric_state(fabric, console)
     return collected
+
+
+#: DvR errors printed in full under the fabric-state line; the rest are counted
+_DVR_ERRORS_SHOWN = 5
+
+
+def _print_fabric_state(fabric: FabricState, console: Console) -> None:
+    """What was actually read from the controllers, in numbers an operator can
+    act on, and every error in words.
+
+    The I-SID count on its own hid the failure that mattered: `show isis spbm
+    i-sid all` says an I-SID EXISTS, `show dvr interfaces` says which VLAN it
+    carries, and only the second one can be lost while the first succeeds. On
+    2026-12-03 it was, on every controller at once, and the line read
+    "Fabric state: 1174 I-SIDs from dvr-01, dvr-02 (1 DvR error(s))" - a
+    healthy-looking number, a yellow count, and no VLAN attachments at all
+    behind it. So the attachments are counted separately and in red when there
+    are none, and the errors are printed rather than tallied: a DvR error is
+    never routine, and burying it in the Issues sheet meant nobody read it
+    until the plan was wrong.
+    """
+    from_dvr = sum(1 for rec in fabric.isids.values() if "dvr" in rec.sources)
+    colour = "red" if not from_dvr else "bold"
+    console.print(f"Fabric state: {len(fabric.isids)} I-SIDs, "
+                  f"[{colour}]{from_dvr}[/{colour}] of them from DvR "
+                  f"interfaces, read from {', '.join(fabric.dvrs_ok)}")
+    if not from_dvr:
+        console.print("[bold red]  Not one DvR interface was read from any "
+                      "controller. The I-SIDs above come from IS-IS and the "
+                      "controllers' own attachments only, so the fabric's "
+                      "VLAN <-> I-SID statement is missing and VLANs that ARE "
+                      "in the fabric will compare as not attached. Fix the "
+                      "error(s) below before planning from this run."
+                      "[/bold red]")
+    for err in fabric.dvr_errors[:_DVR_ERRORS_SHOWN]:
+        console.print(f"  [yellow]{err}[/yellow]")
+    if len(fabric.dvr_errors) > _DVR_ERRORS_SHOWN:
+        console.print(f"  [yellow]... and "
+                      f"{len(fabric.dvr_errors) - _DVR_ERRORS_SHOWN} more DvR "
+                      f"error(s); all of them are in the Issues sheet[/yellow]")
 
 
 def _print_verification(report: verify.VerifyReport, console: Console) -> None:
@@ -1242,7 +1291,7 @@ def _dispatch(args: argparse.Namespace, console: Console) -> int:
         return _run_dry_run(args, run, console)
     # generating the MLT blocks is pure paperwork: sheet in, config out
     if args.generate_mlt:
-        return _run_generate_mlt(args, console)
+        return _run_generate_mlt(args, run.cfg, console)
     return _run(args, run, console)
 
 

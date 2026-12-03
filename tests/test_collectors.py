@@ -306,3 +306,59 @@ def test_ers_modules_come_from_gbic_info(tmp_path, cfg):
                            OfflineRunner("ers1", tmp_path), cfg, Reads(macs=True))
     assert all(p.cable == "" for p in audit.ports)
     assert not [w for w in audit.warnings if "gbic" in w]
+
+
+# --------------------------------------------------------------------------- #
+# the DvR table that could not be read at all (production, 2026-12-03)
+# --------------------------------------------------------------------------- #
+
+def test_a_real_controller_header_is_read(tmp_path: Path):
+    """A 9.1 Controller spells the gateway column `GW IPv4`; the library looked
+    for `GW-IPV4`, found no column and skipped the table, so a controller with
+    61 DvR interfaces contributed none. Fixed in fabric-weft (decision 0027);
+    pinned here because this is the consumer that goes blind when it breaks."""
+    device = tmp_path / "dvr-01"
+    device.mkdir()
+    for name in ("show_isis_spbm_i_sid_all.txt", "show_i_sid.txt",
+                 "show_vlan_i_sid.txt"):
+        shutil.copy(FIXTURES / "voss" / name, device / name)
+    (device / "show_dvr_interfaces.txt").write_text(
+        "                                                              "
+        "                          Admin        SPBMC      IGMP\n"
+        "Interface       Mask           L3ISID     VRFID    L2ISID     VLAN"
+        "     GW IPv4          State        State      Version\n"
+        + "-" * 120 + "\n"
+        "10.20.7.1       255.255.255.0  3700040    40       2700040    300"
+        "      10.20.7.1        enable       disable    2\n"
+        "\n1 out of 1 Total Num of DVR Interfaces displayed\n")
+
+    fabric = FabricState()
+    collect_dvr("dvr-01", OfflineRunner("dvr-01", tmp_path), fabric)
+    assert fabric.dvr_errors == []
+    assert fabric.dvrs_ok == ["dvr-01"]
+    assert fabric.isids[2700040].cvids == {300}
+    assert "dvr" in fabric.isids[2700040].sources
+
+
+def test_losing_the_whole_dvr_table_does_not_read_as_one_bad_row(tmp_path: Path):
+    """The wording is the fix. The table-level failure arrived as a skipped
+    line with no text, and was reported as "a row could not be read … ''" -
+    so 61 lost interfaces looked like one unreadable line, the fabric-wide
+    I-SID read still set `dvrs_ok`, and the run carried on and planned.
+    """
+    device = tmp_path / "dvr-01"
+    device.mkdir()
+    # a table whose header has none of the expected columns: the same shape of
+    # failure as an unknown spelling, without pinning one spelling as broken
+    (device / "show_dvr_interfaces.txt").write_text(
+        "=" * 60 + "\n            DVR Interfaces\n" + "=" * 60 + "\n"
+        "WHO     WHAT      WHERE\n" + "-" * 60 + "\n"
+        "a       b         c\n")
+
+    fabric = FabricState()
+    collect_dvr("dvr-01", OfflineRunner("dvr-01", tmp_path), fabric)
+    assert not [rec for rec in fabric.isids.values() if "dvr" in rec.sources]
+    message = fabric.dvr_errors[0]
+    assert "WHOLE" in message
+    assert "not one row, the table" in message
+    assert "Do not plan from this run" in message

@@ -942,7 +942,9 @@ def action_generate_mlt(s: Session, console: Console) -> None:
         console.print(f"[yellow]![/yellow] {problem}")
     out = s.output_dir / "config" / "mlt-blocks.cfg"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(mlt_generate.render(result, source=str(path)),
+    out.write_text(mlt_generate.render(result, source=str(path),
+                                       member_lines=s.cfg.plan.mlt_member_lines,
+                                       auto_sense=s.cfg.plan.auto_sense_off),
                    encoding="utf-8")
     console.print(f"[green]{len(result.plans)} MLT(s)[/green] from "
                   f"{len(sheet.migrated)} re-patched link(s)")

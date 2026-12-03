@@ -34,7 +34,7 @@ Inferred by the council, **please confirm or correct**:
 | R8 pair full | Report it; usually known or decided from this output. | Several pairs on `--new-switch` are filled in order; the rest is reported as overflow. |
 | R9 I-SID or VLAN config | The user's choice, **I-SID by default**. | Phase 3 renderer option, default flex-UNI I-SID. |
 | R10 vIST / NNI | ZTP, or the user by hand. | Out of scope for this tool. |
-| R11 MLT names | `f<port>` is fine, **make it easy to change**. | `plan.mlt_name` template in config.yaml, default `f{slot}{port}` (port 1/10 -> `f110`). |
+| R11 MLT names | `f<port>` is fine, **make it easy to change**. | `plan.mlt_name` template in config.yaml, default `f{slot}{port:02d}` (1/1 -> `f101`, 1/10 -> `f110`; the padding was wrong until C6 showed a real one, D36). |
 | R12 port-preparer | **Copy what is needed**; port-preparer was an experiment. | D4 changed: `switch_migrator/standard.py` holds the copied conventions. |
 
 ## Round 2 — still open
@@ -171,14 +171,19 @@ some tables are parsed by column position.
 | C5 | AixBOMS | export of the same switch as C3 or C4 (R13) | Importer design, and a matched pair to test reconciliation against. **Now also the source of `Link.location`**: D26 balances the new pairs on the end device's rack, and AixBOMS is the only thing that knows it. Until it arrives the old vIST pair is used instead, which is right only while the new leaves go where the old ones were |
 | C6 | A finished Fabric Engine access port, as the DC really configures it | the port's own config block, verbatim - `interface gigabitEthernet 1/x` through `exit`, plus the MLT block if it is a LAG member | `plan.port_lines` is a guess reconstructed from one production port. R21 cannot be answered without it, and every generated access port in the estate carries whatever it says |
 
-**Status 2026-11-30:** the user is supplying **C6** and a production FE
-`show running-config` (**C2/C4**) the same day. C1, C3 and C5 are still open -
-C3 and C5 wait on other people and on a retiring estate, C1 on the next build.
+**Status 2026-12-03:** **C2, C4 and C6 arrived** and are closed, along with
+C4.7 and R21; the AixBOMS export of the VSP-8404 (the C5 row here, C3 in
+`docs/CAPTURE-REQUESTS.md`) arrived as CSV. What they found is **D36**: six
+defects, four of them in code the test suite was green over. **C1** (a switch
+fresh from ZTP) is now the most valuable one outstanding - it is the only
+thing that can confirm the baseline the generated file subtracts. The ERS
+capture (C3 here, B1-B3 there) still waits on a retiring estate.
 
-C3 + C5 **of the same switch** would be the single most valuable thing you
-can send: it is the first real end-to-end case. C2/C4 is the most valuable
-thing that needs nobody but the user, which is why it is the one being taken
-first.
+The lesson worth keeping from this round: both parts that had never met a real
+switch were broken. The DvR parser could not read a real Controller's header at
+all, and an MLT member port was generated with four of its twelve lines. A
+green suite over invented input proves only that the code does what its author
+thought.
 
 ---
 
@@ -193,7 +198,21 @@ needs SLPP configured in the core, and SLPP transmits per platform VLAN,
 which an all-flex-UNI leaf does not have. The documented mechanism that does
 work with STP off is `spanning-tree bpduguard enable` + a timeout.
 *Needs:* does SLPP run in this fabric on VLANs that reach these I-SIDs, and
-should bpduguard join the set? Being answered by C6.
+should bpduguard join the set?
+**Answered 2026-12-03 by C6** (D36). The audit was half right and the fix was
+not the one it proposed. The real blocks the DC pastes carry
+`slpp-guard enable` and `spanning-tree bpduguard enable` **and**
+`no spanning-tree mstp force-port-state enable` - so bpduguard does join the
+set, `edge-port true` is gone (the audit was right to suspect it; the
+production leaf has it on its flex-UNI ports, but the DC's own paste for a new
+port does not), and `slpp-guard` stays, inert or not, because it is what the
+standard says. Two sets exist, not one: an MLT member port gets `timeout 0` on
+both guards, a plain port gets neither. Whether SLPP actually runs in the core
+is still unknown and no longer blocks anything: the line is in the standard
+either way. The one thing C6 added that no audit had guessed is that
+`no spanning-tree mstp force-port-state enable` **asks `(y/n)`**, so the
+generated file needs a bare `y` after it or the rest of the block is eaten by
+the prompt - `standard.with_confirmations`.
 
 **R22. One or two new pairs per window, and one or two models.** Two halves,
 both verified in `plan.py`. *Part 1 answered 2026-11-30 (user): balance it -

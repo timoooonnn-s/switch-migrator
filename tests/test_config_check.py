@@ -132,3 +132,18 @@ def test_a_real_paste_is_checked_line_for_line() -> None:
         + (lab / "paste_log_lab_a.txt").read_text().count("% Invalid input")
     assert refused == len({(f.context, f.statement.rsplit(" ", 1)[0])
                            for f in result.missing})
+
+
+def test_the_answer_to_a_prompt_is_not_a_missing_statement():
+    """The generated file answers the (y/n) question that `no spanning-tree
+    mstp force-port-state enable` asks. A switch never prints `y` back, so
+    counting it would report one MISSING 'y' per port block - noise that would
+    bury the refused lines this check exists to find."""
+    generated = C.statements(
+        "interface GigabitEthernet 1/1\n"
+        "flex-uni enable\n"
+        "no spanning-tree mstp force-port-state enable\n"
+        "y\n"
+        "exit\n")
+    assert generated["interface gigabitethernet 1/1"] == {
+        "flex-uni enable", "no spanning-tree mstp force-port-state enable"}

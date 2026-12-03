@@ -12,6 +12,8 @@ Confusing the two is how a tool ends up calling 300 switches broken.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -116,9 +118,15 @@ def isid_matches_vlan(isid: int, vlan_id: int) -> bool:
 
 MLT_NEW_BASE = 400
 MLT_ID_MAX = 512
-# the default MLT name, as observed in production: f110 = server LAG on 1/10.
-# Changed with `plan.mlt_name` in config.yaml.
-DEFAULT_MLT_NAME = "f{slot}{port}"
+# The default MLT name, as observed in production: f110 = server LAG on 1/10,
+# f101 = server LAG on 1/1. Changed with `plan.mlt_name` in config.yaml.
+#
+# The PORT IS ZERO-PADDED TO TWO DIGITS. It was not until 2026-12-03, and the
+# only test of this function used port 1/10 - the one width where padding makes
+# no difference - so ports 1/1 to 1/9 were named `f11`..`f19` for as long as the
+# rule existed, against a production standard of `f101`..`f109`. A name is not
+# cosmetic here: it is how an engineer finds the LAG a server hangs off.
+DEFAULT_MLT_NAME = "f{slot}{port:02d}"
 
 
 def _slot_port(port_id: str) -> tuple[int, int]:
@@ -159,3 +167,105 @@ def is_legacy_mlt_id(mlt_id: int) -> bool:
 def lacp_key_for(mlt_id: int) -> int:
     """The LACP key is the MLT id (production: `mlt 197` / `lacp enable key 197`)."""
     return mlt_id
+
+
+# --- the hygiene lines every new UNI port carries -------------------------------
+#
+# Read off a finished production switch on 2026-12-03 (capture C6: one access
+# port and one MLT member port, verbatim), which is what answers R21. Both sets
+# are `plan.port_lines` / `plan.mlt_member_lines` in config.yaml, because this
+# is the part of a port that the estate may change without the tool changing.
+#
+# Two captures of the estate DISAGREE and the newer one wins (the user's call,
+# 2026-12-03, "per case honestly but take the newer output as current
+# standard"):
+#
+#   * the production DvR leaf (VSP-7400, 9.1.2, Nov 2025) has
+#     `spanning-tree bpduguard enable` + `spanning-tree mstp edge-port true` on
+#     every access port and NO `slpp-guard` anywhere;
+#   * C6, read a year later, has `slpp-guard enable` +
+#     `spanning-tree bpduguard enable` +
+#     `no spanning-tree mstp force-port-state enable`, and no `edge-port true`.
+#
+# So `edge-port true` is gone. R21 suspected it of being a stored no-op on a
+# Switched UNI port (Spanning Tree is disabled there), and the current standard
+# simply does not set it. `bpduguard` joins the set, which is what R21 asked:
+# it is the mechanism that works with STP off, and the leaf has it on all 48
+# ports, configured or not.
+#
+# The MLT member set is the same three lines with `timeout 0` on the two guards.
+# The asymmetry is the estate's and is deliberate ("it isn't that deep", the
+# user, 2026-12-03), so it is carried as observed rather than normalised.
+DEFAULT_PORT_LINES: tuple[str, ...] = (
+    "slpp-guard enable",
+    "spanning-tree bpduguard enable",
+    "no spanning-tree mstp force-port-state enable",
+)
+DEFAULT_MLT_MEMBER_LINES: tuple[str, ...] = (
+    "slpp-guard enable timeout 0",
+    "spanning-tree bpduguard enable timeout 0",
+    "no spanning-tree mstp force-port-state enable",
+)
+
+
+# --- commands the CLI stops to confirm -----------------------------------------
+#
+# Not a naming rule: device behaviour, and the one piece of it a generated file
+# cannot ignore. These files are PASTED, and a command that asks a question
+# consumes the next line of the paste as its answer:
+#
+#     node-a:1(config-if)#no spanning-tree mstp force-port-state enable
+#
+#     Disabling CIST would also disable all other MST instances.
+#     Are you sure you want to continue (y/n) ? no shutdown
+#
+# (`tests/fixtures/voss_94_lab3/round5_transcript.md:184,883,959`, our own lab.)
+# Two things then go wrong at once and neither is reported: the command is
+# cancelled, because `no shutdown` is not `y`, AND the `no shutdown` never
+# runs. The switch's running-config afterwards is missing both lines, and
+# `--check-config` reports two MISSING statements with no hint that one line
+# ate the other.
+#
+# So every generated block answers the question itself. `port_lines` is config
+# somebody types into config.yaml, so this is applied to whatever they put
+# there, not to a fixed list of our own.
+#
+# The error is asymmetric, which is why these patterns match generously: a `y`
+# the switch did not ask for is answered with '% Invalid input detected' and
+# costs a line of noise, while a missing `y` silently eats the next line of
+# configuration. When in doubt, answer.
+CONFIRMATION = "y"
+
+_CONFIRMS: tuple[re.Pattern[str], ...] = (
+    # `no spanning-tree mstp force-port-state enable`, its `msti <n>` variant
+    # (round1_transcript.md:623) and the abbreviations the CLI accepts
+    # (`no spann mstp force ena`, round5_transcript.md:205) - every word may be
+    # cut short, so this matches on prefixes rather than the full spelling.
+    # `no spanning-tree bpduguard enable` does NOT prompt (round4b:1312).
+    re.compile(r"^no\s+spann\S*\s+(?:\S+\s+)*?forc\S*(?:\s|$)", re.IGNORECASE),
+)
+# Commands regarding IS-IS also prompt, and nothing here emits one: this file's
+# generators write ports, MLTs and I-SID services only, and IS-IS/NNI config is
+# ZTP's. If that ever changes, the pattern belongs above and not in the caller.
+
+
+def asks_to_confirm(line: str) -> bool:
+    """True when the CLI answers this line with a (y/n) question."""
+    return any(pattern.match(line.strip()) for pattern in _CONFIRMS)
+
+
+def is_confirmation(line: str) -> bool:
+    """True for a bare answer to such a question. Not configuration: a reader
+    comparing a generated file against a running-config has to skip it, or
+    every port block reports a MISSING statement called 'y'."""
+    return line.strip().lower() in {CONFIRMATION, "yes", "n", "no"}
+
+
+def with_confirmations(lines: Iterable[str]) -> list[str]:
+    """`lines`, each followed by `y` where the CLI stops to ask."""
+    out: list[str] = []
+    for line in lines:
+        out.append(line)
+        if asks_to_confirm(line):
+            out.append(CONFIRMATION)
+    return out

@@ -45,6 +45,18 @@ class VossConfigModel:
     port_names: dict[str, str] = field(default_factory=dict)
     mlt_members: dict[int, list[str]] = field(default_factory=dict)
     mlt_names: dict[int, str] = field(default_factory=dict)
+    # 'vlan mlt <vid> <mlt id>': VLAN membership of an MLT on a traditional
+    # (non-flex-UNI) BEB. The MLT's counterpart to `vlan members`, and the only
+    # statement there is for it - a legacy VOSS switch does not repeat the MLT's
+    # VLANs on its member ports
+    mlt_vlans: dict[int, list[int]] = field(default_factory=dict)
+    # 'mlt <id> encapsulation dot1q': the MLT is a trunk
+    mlt_dot1q: set[int] = field(default_factory=set)
+    # 'lacp key <n>' on a port. On a legacy VOSS switch an LACP MLT has NO
+    # `mlt <id> member` line at all - its members join from the port side - so
+    # this is the only statement that says which ports an MLT has. All 18 MLTs
+    # of the VSP-8404 being migrated are of that shape
+    port_lacp_key: dict[str, int] = field(default_factory=dict)
     # ('port', '1/4') / ('mlt', '197') -> {isid: FlexService}
     flex: dict[tuple[str, str], dict[int, FlexService]] = field(default_factory=dict)
 
@@ -165,6 +177,11 @@ def _parse_port_block_line(model: VossConfigModel, line: str,
     if re.match(r"flex-uni enable", line, re.IGNORECASE):
         model.port_flex_uni.update(ports)
         return
+    m = re.match(r"lacp key\s+(\d+)", line, re.IGNORECASE)
+    if m:
+        for p in ports:
+            model.port_lacp_key[p] = int(m.group(1))
+        return
     m = re.match(r'name\s+"(.*)"', line)
     if m:
         for p in ports:
@@ -200,6 +217,23 @@ def _parse_global_line(model: VossConfigModel, line: str) -> None:
         _vlan_members(model, m)
         return
 
+    # 'vlan mlt 932 203' - a VLAN on an MLT, the MLT's `vlan members`. Must be
+    # matched BEFORE `vlan members`, whose regex would otherwise read 'mlt' as
+    # the operation keyword. Unparsed until 2026-12-03: on a traditional BEB
+    # this is the only place an MLT's VLANs are written down, so an MLT whose
+    # member ports were not also listed in `vlan members` came out carrying no
+    # service at all. (On the VSP-8404 being migrated every member port IS also
+    # a `vlan members` port, 20 statements out of 20, so nothing was lost there
+    # - which is exactly why this went unnoticed.)
+    m = re.match(r"vlan mlt\s+(\d+)\s+(\d+)\s*$", line, re.IGNORECASE)
+    if m:
+        vid, mlt_id = int(m.group(1)), int(m.group(2))
+        if is_vlan_id(vid):
+            current = model.mlt_vlans.setdefault(mlt_id, [])
+            if vid not in current:
+                current.append(vid)
+        return
+
     # 'mlt 197 enable name "srv-lag"' / 'mlt 35 member 1/11,1/12'
     m = re.match(r"mlt\s+(\d+)\s+(.*)", line, re.IGNORECASE)
     if m:
@@ -224,6 +258,45 @@ def _mlt(model: VossConfigModel, mlt_id: int, rest: str) -> None:
     members = re.search(r"member\s+(\S+)", rest)
     if members:
         model.mlt_members[mlt_id] = expand_port_list(members.group(1))
+    if re.search(r"encapsulation\s+dot1q", rest, re.IGNORECASE):
+        model.mlt_dot1q.add(mlt_id)
+
+
+def mlt_member_ports(model: VossConfigModel, mlt_id: int) -> list[str]:
+    """The ports of one MLT: its `member` line, else the ports whose `lacp key`
+    names it. An LACP MLT has no member line - the members join from the port
+    side - so without the LACP keys a legacy LACP MLT has no ports at all."""
+    named = model.mlt_members.get(mlt_id)
+    if named:
+        return list(named)
+    return sorted(port for port, key in model.port_lacp_key.items()
+                  if key == mlt_id)
+
+
+# BOTH first: a VLAN that is a trunk's default VLAN egresses tagged AND
+# untagged, which `new_switch_config` handles explicitly (and raises a problem
+# for), while reading it as plain untagged moves the service to
+# `untagged-traffic` where the device's tagged frames no longer arrive.
+_TAGGING_PRECEDENCE = (BOTH, TAGGED, UNTAGGED)
+
+
+def _mlt_tagging(model: VossConfigModel, mlt_id: int, vid: int) -> str:
+    """How VLAN `vid` egresses MLT `mlt_id` on a traditional BEB.
+
+    From the MEMBER PORTS, not from the MLT: on this platform `encapsulation
+    dot1q` is a port setting and the real VSP-8404 capture has it on the member
+    ports with no `mlt <id> encapsulation dot1q` anywhere - so deciding tagging
+    from the MLT line alone called every one of its 18 aggregations untagged,
+    including the two that carry two VLANs each (which cannot both be).
+    `mlt <id> encapsulation dot1q` is the fallback for an MLT whose member ports
+    are not in the config at all.
+    """
+    found = {_member_tagging(model, port, vid)
+             for port in mlt_member_ports(model, mlt_id)}
+    for tagging in _TAGGING_PRECEDENCE:
+        if tagging in found:
+            return tagging
+    return TAGGED if mlt_id in model.mlt_dot1q else UNTAGGED
 
 
 def _flex_bindings(services: dict[int, FlexService]) -> list[VlanBinding]:
@@ -285,11 +358,26 @@ def port_bindings(model: VossConfigModel) -> dict[str, list[VlanBinding]]:
 
 
 def mlt_bindings(model: VossConfigModel) -> dict[int, list[VlanBinding]]:
-    """Per-MLT VLAN<->I-SID pairs the config attaches directly to the MLT."""
+    """Per-MLT VLAN<->I-SID pairs the config attaches directly to the MLT.
+
+    Two shapes, because the estate runs both: a flex-UNI BEB attaches services
+    to the MLT with `c-vid`/`untagged-traffic`, and a traditional one puts the
+    MLT in a VLAN with `vlan mlt <vid> <mlt id>`. Tagging on the traditional
+    shape comes from `mlt <id> encapsulation dot1q` - a trunk MLT sends every
+    VLAN tagged, an access MLT sends untagged - which is the MLT's counterpart
+    to `_member_tagging`, and is why reading only the flex shape left a legacy
+    MLT's VLANs with nowhere to be read from.
+    """
     result: dict[int, list[VlanBinding]] = {}
     for (kind, target), services in model.flex.items():
         if kind == "mlt" and target.isdigit():
             result.setdefault(int(target), []).extend(_flex_bindings(services))
+    for mlt_id, vlans in model.mlt_vlans.items():
+        known = {b.vlan for b in result.get(mlt_id, [])}
+        result.setdefault(mlt_id, []).extend(
+            VlanBinding(vlan=vid, isid=model.vlan_isid.get(vid),
+                        tagging=_mlt_tagging(model, mlt_id, vid), source=SOURCE)
+            for vid in vlans if vid not in known)
     for bindings in result.values():
         bindings.sort(key=lambda b: (b.vlan is None, b.vlan or 0, b.isid or 0))
     return result

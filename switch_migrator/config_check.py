@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from switch_migrator import standard
 from switch_migrator.parsers.common import expand_port_list
 
 MISSING = "MISSING"
@@ -81,6 +82,12 @@ def statements(text: str) -> Statements:
         if line in _MODE_LINES:
             if line == "exit":
                 current = [""]
+            continue
+        if standard.is_confirmation(line):
+            # the answer to a (y/n) question the pasted line asked, not
+            # configuration. A switch never prints it back, so counting it as a
+            # statement reports one MISSING 'y' per port block - noise that
+            # would hide the real MISSING lines this check exists to find.
             continue
         if _CONTEXT.match(line) and current == [""]:
             current = _contexts(line)

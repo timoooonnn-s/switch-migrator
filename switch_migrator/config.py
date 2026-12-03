@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from switch_migrator import paths
+from switch_migrator import paths, standard
 from switch_migrator.location import LocationRules
 from switch_migrator.models import Platform
 
@@ -132,8 +132,12 @@ class VerifyWatchSettings:
     stable_rounds: int = 2
 
 
-# closing lines of every new flex-UNI access port: the production access port's set
-DEFAULT_PORT_LINES = ("slpp-guard enable timeout 0", "spanning-tree mstp edge-port true")
+# The closing lines of a new UNI port, from the company standard (capture C6).
+# They live in `standard.py` with the evidence and the two captures that
+# disagree; re-exported here because `plan:` in config.yaml is their home and
+# config.py is what reads it.
+DEFAULT_PORT_LINES = standard.DEFAULT_PORT_LINES
+DEFAULT_MLT_MEMBER_LINES = standard.DEFAULT_MLT_MEMBER_LINES
 
 
 @dataclass
@@ -144,16 +148,26 @@ class PlanSettings:
     them are the fabric uplinks and never planned (round 2, R1). Both have no
     default on purpose: a wrong guess plans servers onto uplink ports.
     `mlt_name` names new MLTs: {slot}, {port} (the first member) and {id}.
-    `port_lines` close every new flex-UNI access port - the hygiene set seen on
-    the production access port.
+    `port_lines` close every new flex-UNI access port and `mlt_member_lines`
+    every port that joins an MLT - the two hygiene sets of the company
+    standard, which differ by `timeout 0` on the two guards (see `standard.py`).
+    A command in either list that the CLI answers with a (y/n) question is
+    followed by `y` in the generated file; nothing has to be written here.
+    `auto_sense_off` prepends `no auto-sense enable` to every port the file
+    touches. False by default: no production capture has that line and the data
+    centre switches auto-sense off after ZTP, so it was three lines of noise per
+    run of ports (see `mlt_generate.auto_sense_off`).
     `media` is for a model that mixes RJ45 and SFP ports: port number -> 'rj45'
     or 'sfp', so a fibre link is never planned onto a copper port. Empty: every
     access port takes any cable.
     """
     ports: int | None = None
     uplinks: int | None = None
-    mlt_name: str = "f{slot}{port}"
+    mlt_name: str = standard.DEFAULT_MLT_NAME
     port_lines: list[str] = field(default_factory=lambda: list(DEFAULT_PORT_LINES))
+    mlt_member_lines: list[str] = field(
+        default_factory=lambda: list(DEFAULT_MLT_MEMBER_LINES))
+    auto_sense_off: bool = False
     media: dict[int, str] = field(default_factory=dict)
 
 
@@ -506,10 +520,14 @@ def _plan(data: dict[str, Any], path: Path) -> PlanSettings:
         settings = PlanSettings(
             ports=int(raw["ports"]) if raw.get("ports") is not None else None,
             uplinks=int(raw["uplinks"]) if raw.get("uplinks") is not None else None,
-            mlt_name=str(raw.get("mlt_name") or "f{slot}{port}"),
+            mlt_name=str(raw.get("mlt_name") or standard.DEFAULT_MLT_NAME),
             port_lines=([str(x) for x in raw["port_lines"]]
                         if raw.get("port_lines") is not None
                         else list(DEFAULT_PORT_LINES)),
+            mlt_member_lines=([str(x) for x in raw["mlt_member_lines"]]
+                              if raw.get("mlt_member_lines") is not None
+                              else list(DEFAULT_MLT_MEMBER_LINES)),
+            auto_sense_off=bool(raw.get("auto_sense_off", False)),
         )
     except (TypeError, ValueError):
         raise ConfigError(f"{path}: plan ports/uplinks must be numbers") from None

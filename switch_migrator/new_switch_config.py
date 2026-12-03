@@ -20,8 +20,8 @@ the fabric already uses -> a commented-out [REVIEW] block plus a decision worksh
 Nothing is guessed.
 
 Lines no real capture shows yet are marked [UNVERIFIED] and listed in the header, so
-the first box is where they get checked, not the hundredth. There is one such line
-left - `untagged-traffic mlt <id>`; see UNVERIFIED_CVID_MLT.
+the first box is where they get checked, not the hundredth. Since capture C6
+(2026-12-03) there are none left; the mechanism stays for the next one.
 """
 
 from __future__ import annotations
@@ -47,23 +47,26 @@ from switch_migrator.plan import MigrationPlan, Move
 
 # What no capture has shown yet, named in the header of every file that uses it.
 #
-# There were three of these. Two are settled and their constants are gone:
-# `mlt <id> encapsulation dot1q` on an LACP MLT came up in lab round 4 with
-# both members (tests/fixtures/voss_94_lab3/r4_*), and LACP members joining
-# from the port side is confirmed by the 9.4 lab6 build, whose LACP MLTs were
-# up with their members and no `mlt N member` line (D19). The README and this
-# header both went on listing all three long after the lab had answered two of
-# them, which costs the marker its meaning: a list of three where one is real
-# gets read as boilerplate, and then the real one is skipped too.
+# There were three of these and all three are now settled, so nothing is marked
+# [UNVERIFIED] any more:
 #
-# This is the one that is left. Note what kind of evidence is missing: the
-# syntax is the documented counterpart of `c-vid <vlan> mlt <id>`, which a 9.4
-# switch accepted and stored in the lab - it is the PASTE that is missing, not
-# the spelling.
-UNVERIFIED_CVID_MLT = ("'untagged-traffic mlt <id>': the tagged form "
-                       "('c-vid <vlan> mlt <id>') was accepted and stored by a "
-                       "9.4 switch in the lab, the untagged form has never been "
-                       "pasted on one - check this line on the first switch")
+# * `mlt <id> encapsulation dot1q` on an LACP MLT - lab round 4 with both
+#   members (tests/fixtures/voss_94_lab3/r4_*);
+# * LACP members joining from the port side - the 9.4 lab6 build, whose LACP
+#   MLTs were up with their members and no `mlt N member` line (D19);
+# * `untagged-traffic mlt <id>` - **capture C6, 2026-12-03.** The last one, and
+#   the one the lab could not settle, because what was missing was never the
+#   spelling but the PASTE. C6 is a production MLT block pasted onto a
+#   production switch, and its untagged variant ends `i-sid 2500695 elan` /
+#   `untagged-traffic mlt 409`.
+#
+# The mechanism stays, with nothing in it. It is cheap to keep and the next
+# line nobody has seen pasted will want it - and the lesson from the first
+# three is in the history: the header listed all three for months after two
+# were answered, which costs the marker its meaning, because a list of three
+# where one is real gets read as boilerplate and then the real one is skipped
+# too. An entry here is removed the day its capture arrives.
+#
 # global config an LACP SMLT needs that this file cannot know: the vIST pair's
 LACP_SMLT_SYS_ID = ("an LACP SMLT needs the same 'lacp smlt-sys-id' on both peers "
                     "(vIST pair setup - not in this file; a 9.4 switch warns about it "
@@ -108,14 +111,20 @@ class _Use:
 
 @dataclass
 class _Sections:
-    """The rendered parts of one new switch's config."""
+    """The rendered parts of one new switch's config.
+
+    `mlt_blocks` is one list per MLT (member ports, the MLT, `interface mlt`)
+    and `ports` one block per port that is not in a LAG. The two phases a
+    `show running-config` prints are gone: the device SPLITS `encapsulation
+    dot1q` from the rest because that is how it replays a config on boot, while
+    a paste into a live switch takes the port in one block - which is what the
+    production paste does, and it is one block per port a person can read
+    against one port on the faceplate.
+    """
     mlt_plans: list[MltPlan] = field(default_factory=list)
     auto_sense: list[str] = field(default_factory=list)
-    member_lines: list[str] = field(default_factory=list)
-    phase1: list[str] = field(default_factory=list)
-    phase2: list[str] = field(default_factory=list)
-    definitions: list[str] = field(default_factory=list)
-    interfaces: list[str] = field(default_factory=list)
+    mlt_blocks: list[list[str]] = field(default_factory=list)
+    ports: list[str] = field(default_factory=list)
 
 
 class _Builder:
@@ -225,8 +234,6 @@ class _Builder:
                 f"port; the untagged-traffic line is left out")
             return
         if "u" in kinds:
-            if target.kind == "mlt":
-                self.unverified.add(UNVERIFIED_CVID_MLT)
             key = f"{target.kind} {target.ident}"
             other = self.untagged_isid.get(key)
             if other is not None and other != isid:
@@ -277,11 +284,12 @@ def render_switch(switch: str, plan: MigrationPlan, audits: list[SwitchAudit],
     for move in plain:
         _render_plain_port(b, sec, move)
 
-    mlt = render_sections(sec.mlt_plans)
-    sec.definitions, sec.interfaces = mlt.definitions, mlt.interfaces
-    # every port this file touches: a factory-default Fabric Engine has
-    # auto-sense on everywhere, and refuses an MLT member while it is
-    sec.auto_sense = auto_sense_off([m.new_port for m in moves])
+    mlt = render_sections(sec.mlt_plans, cfg.plan.mlt_member_lines,
+                          cfg.plan.auto_sense_off)
+    sec.mlt_blocks = mlt.blocks
+    if cfg.plan.auto_sense_off:
+        # only where the site asks for it: see `mlt_generate.auto_sense_off`
+        sec.auto_sense = auto_sense_off([m.new_port for m in moves])
     text = _assemble(b, peer, moves, sec)
     return NewSwitchConfig(switch, text, sorted(b.decisions.values(),
                                                  key=lambda d: d.vlan_id),
@@ -333,23 +341,33 @@ def _render_lag(b: _Builder, sec: _Sections, mlt_id: int, members: list[Move],
         neighbors=sorted({p.lldp_neighbor for p in old_ports if p and p.lldp_neighbor}),
         vlans=sorted({x.vlan for x in bindings if x.vlan is not None}),
         problems=problems, tagged=tagged))
+    # the member ports are rendered by `mlt_generate.member_port_block`, so the
+    # two generators cannot drift apart again; this only hands it the per-port
+    # annotations it cannot know - where the link came from, and the name a
+    # management switch puts on a port
+    plan_of = sec.mlt_plans[-1]
     for move in members:
         port = b.ports.get(move.link.key)
-        sec.member_lines += ["", *_comment_for(move, port),
-                             f"interface GigabitEthernet {move.new_port}"]
+        plan_of.member_notes[move.new_port] = _comment_for(move, port)
         if port and port.name and b.name_ports:
-            sec.member_lines.append(f'name "{port.name}"')
-        if lacp:
-            # the port's tagging before LACP runs on it - the order the working
-            # lab builds use (fabric-engine-parser tools/lab)
-            sec.member_lines += [*(["encapsulation dot1q"] if tagged else []),
-                                 f"lacp key {mlt_id} aggregation enable", "lacp enable"]
-        sec.member_lines += ["no shutdown", "exit"]
+            plan_of.member_names[move.new_port] = port.name
 
 
 def _render_plain_port(b: _Builder, sec: _Sections, move: Move) -> None:
-    """One port that is not in a LAG: phase I (encapsulation) if it carries
-    tagged traffic, phase II (flex-UNI) always."""
+    """One port that is not in a LAG, in one block, as the production paste
+    writes it (capture C6).
+
+    `encapsulation dot1q` is emitted whether or not the port carries a c-vid.
+    It used to be the test for the whole phase-I block, so an access port whose
+    only service is untagged got no `encapsulation dot1q` at all - and both
+    production port blocks have it, the tagged one and the untagged one.
+
+    `untagged-frames-discard` is new here too, and only on a port that carries
+    a c-vid: C6 has it on the tagged port and not on the untagged one, which is
+    the only way round that works. On a tagged port it drops what arrives
+    without a tag instead of letting it into a service nobody chose; on an
+    untagged port it would discard the port's entire reason for existing.
+    """
     port = b.ports.get(move.link.key)
     target = _Target("port", move.new_port)
     where = f"{move.new_port} (old {move.link.old_switch} {move.link.old_port})"
@@ -370,20 +388,20 @@ def _render_plain_port(b: _Builder, sec: _Sections, move: Move) -> None:
             f"to, so the port would be flex-UNI in NO I-SID and would forward "
             f"nothing. Either the old running-config was not read, or this port "
             f"really carried no service - decide before pasting")
-    if tagged:
-        sec.phase1 += ["", f"interface GigabitEthernet {move.new_port}",
-                       "encapsulation dot1q", "exit"]
-    sec.phase2 += ["", *_comment_for(move, port), *notes,
-                   f"interface GigabitEthernet {move.new_port}", "default-vlan-id 0"]
+    sec.ports += ["", *_comment_for(move, port), *notes,
+                  f"interface GigabitEthernet {move.new_port}"]
     if port and port.name and b.name_ports:
-        sec.phase2.append(f'name "{port.name}"')
-    sec.phase2.append("flex-uni enable")
+        sec.ports.append(f'name "{port.name}"')
+    sec.ports.append("encapsulation dot1q")
+    if tagged:
+        sec.ports.append("untagged-frames-discard")
+    sec.ports += ["default-vlan-id 0", "flex-uni enable"]
     if port is not None and port.admin_up is False:
-        sec.phase2.append("# [!] was admin-down on the old switch")
-        sec.phase2.append("shutdown")
+        sec.ports.append("# [!] was admin-down on the old switch")
+        sec.ports.append("shutdown")
     else:
-        sec.phase2.append("no shutdown")
-    sec.phase2 += [*list(b.cfg.plan.port_lines), "exit"]
+        sec.ports.append("no shutdown")
+    sec.ports += [*standard.with_confirmations(b.cfg.plan.port_lines), "exit"]
 
 
 def _pooled_bindings(b: _Builder, mlt_id: int, own: list[VlanBinding]
@@ -503,14 +521,14 @@ def _assemble(b: _Builder, peer: str, moves: list[Move], sec: _Sections) -> str:
         out += ["", "#", "# PORTS: AUTO-SENSE OFF - a safety net, silently accepted where "
                 "it is off already;", "# a port left in auto-sense refuses to become "
                 "an MLT member", "#", *sec.auto_sense]
-    if sec.definitions:
-        out += ["", "#", "# MLT CONFIGURATION", "#", *sec.definitions,
-                "", "#", "# MLT INTERFACE CONFIGURATION", "#", *sec.interfaces]
-    if sec.phase1:
-        out += ["", "#", "# PORT CONFIGURATION - PHASE I", "#", *sec.phase1]
-    if sec.phase2 or sec.member_lines:
-        out += ["", "#", "# PORT CONFIGURATION - PHASE II", "#",
-                *sec.member_lines, *sec.phase2]
+    if sec.mlt_blocks:
+        out += ["", "#", "# MLT CONFIGURATION - member ports, then the MLT, "
+                "per MLT", "#"]
+        for block in sec.mlt_blocks:
+            out += block
+    if sec.ports:
+        out += ["", "#", "# PORT CONFIGURATION - one block per port", "#",
+                *sec.ports]
     if b.lacp:
         out += ["", "#", "# LACP CONFIGURATION - on globally, last: a fresh switch has it",
                 "# off, and without it no port runs LACP", "#", *LACP_ON]

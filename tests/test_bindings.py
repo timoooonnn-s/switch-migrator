@@ -422,3 +422,86 @@ def test_coverage_is_quiet_on_a_plain_audit_run():
     assert row["Ports with tagging"] == 0        # no config was pulled
     assert row["Sources that did not"] == "-"
     assert table.severities[0] == "ok"
+
+
+# --------------------------------------------------------------------------- #
+# `vlan mlt <vid> <mlt id>`: an MLT's VLANs on a traditional (non-flex-UNI) BEB
+# --------------------------------------------------------------------------- #
+
+# A legacy VOSS LACP MLT, as the production VSP-8404 being migrated writes one:
+# no `mlt <id> member` line (the members join from the port side), the VLANs on
+# the MLT with `vlan mlt`, and `encapsulation dot1q` on the member PORT.
+LEGACY_MLT_CONFIG = """\
+mlt 203 enable name "a153"
+vlan create 932 name "data" type port-mstprstp 0
+vlan i-sid 932 200932
+vlan create 933 name "voice" type port-mstprstp 0
+vlan i-sid 933 2710933
+vlan mlt 932 203
+vlan mlt 933 203
+interface GigabitEthernet 2/9
+encapsulation dot1q
+exit
+interface GigabitEthernet 2/9
+default-vlan-id 932
+lacp key 203 aggregation enable timeout-time short
+lacp enable
+exit
+"""
+
+
+def test_vlan_mlt_is_the_only_place_a_legacy_mlts_vlans_are_written_down():
+    """Unparsed until 2026-12-03. On a flex-UNI leaf an MLT's services are
+    `c-vid`/`untagged-traffic` lines, which were read; on a traditional BEB
+    they are `vlan mlt`, which was not, so such an MLT came out carrying no
+    service at all unless its member ports happened to be listed in `vlan
+    members` too. On the switch being migrated they all were - 20 statements
+    out of 20 - which is why nothing failed and nobody noticed."""
+    model = voss_config.parse_voss_config(LEGACY_MLT_CONFIG)
+    assert model.mlt_vlans == {203: [932, 933]}
+    bindings = voss_config.mlt_bindings(model)[203]
+    assert [(b.vlan, b.isid) for b in bindings] == [(932, 200932), (933, 2710933)]
+
+
+def test_a_legacy_mlts_members_come_from_the_lacp_keys():
+    """An LACP MLT on this platform has no `member` line at all, so the ports
+    whose `lacp key` names it are the only members there are."""
+    model = voss_config.parse_voss_config(LEGACY_MLT_CONFIG)
+    assert model.mlt_members == {}
+    assert voss_config.mlt_member_ports(model, 203) == ["2/9"]
+
+
+def test_an_mlts_tagging_comes_from_its_member_ports_not_from_the_mlt():
+    """`encapsulation dot1q` is a PORT setting on this platform: the real
+    VSP-8404 has it on the member ports and `mlt <id> encapsulation dot1q`
+    nowhere. Deciding tagging from the MLT line called all 18 of its
+    aggregations untagged - including two that carry two VLANs each, which
+    cannot both be the untagged one."""
+    model = voss_config.parse_voss_config(LEGACY_MLT_CONFIG)
+    assert 203 not in model.mlt_dot1q          # the MLT line does not say it
+    tagging = {b.vlan: b.tagging for b in voss_config.mlt_bindings(model)[203]}
+    # 932 is the member port's default VLAN on a tagged port: tagged AND
+    # untagged. 933 is only tagged.
+    assert tagging == {932: BOTH, 933: TAGGED}
+
+
+def test_without_member_ports_the_mlt_line_decides_the_tagging():
+    """An MLT whose member ports are not in the config at all still has to get
+    a tagging; `mlt <id> encapsulation dot1q` is what is left to read."""
+    trunk = voss_config.parse_voss_config(
+        'mlt 7 enable name "t"\nmlt 7 encapsulation dot1q\n'
+        "vlan create 50\nvlan mlt 50 7\n")
+    assert [b.tagging for b in voss_config.mlt_bindings(trunk)[7]] == [TAGGED]
+    access = voss_config.parse_voss_config(
+        'mlt 8 enable name "a"\nvlan create 60\nvlan mlt 60 8\n')
+    assert [b.tagging for b in voss_config.mlt_bindings(access)[8]] == [UNTAGGED]
+
+
+def test_vlan_mlt_is_not_read_as_a_vlan_members_operation():
+    """`vlan members [add|remove] <vid> <ports>` and `vlan mlt <vid> <id>` both
+    start `vlan m`. Matched in the wrong order, 'mlt' lands where the operation
+    keyword goes and the MLT id is expanded as a port list."""
+    model = voss_config.parse_voss_config(
+        "vlan create 70\nvlan mlt 70 9\nvlan members 70 1/1-1/2 portmember\n")
+    assert model.mlt_vlans == {9: [70]}
+    assert model.vlan_members == {70: ["1/1", "1/2"]}

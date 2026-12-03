@@ -1654,3 +1654,120 @@ a list of platforms written out in the test.
 discoverability (41 lines, under the 50 asked for), the dispatch 3/10 and not
 built. If a second site ever needs a command this tool does not send, the work
 is a parser, not a catalogue entry - which is the limit of what this buys.
+
+## D36. The first production captures, and the six defects they found (2026-12-03)
+
+**What arrived.** Three files, anonymised, from the engineer who runs the next
+migration: a finished production **DvR leaf** (VSP-7400-48Y-8C, 9.1.2,
+`show running-config`), the **VSP-8404** that migration moves (8.10.9.0), and an
+**AixBOMS export** of that 8404. Plus, pasted by hand, the estate's MLT and port
+blocks in four shapes (tagged/untagged × MLT/no MLT) and the real header of
+`show dvr interfaces`. Those answer **C2**, **C4**, **C4.7**, **C6** and **R21**,
+and deliver **C3**.
+
+**What they found.** Six defects, every one in a place the test suite was green
+over - 962 tests, in which the two parts that had never met a real switch were
+the two that were broken:
+
+1. **The DvR table could not be read at all.** A 9.1 Controller spells the
+   gateway column `GW IPv4`; fabric-weft looked for `GW-IPV4`, matched on word
+   boundaries, found nothing and skipped the table. A controller holding 61 DvR
+   interfaces contributed none. `show isis spbm i-sid all` still succeeded, so
+   `dvrs_ok` was satisfied, the run continued, and every VLAN compared against a
+   fabric with no attachments in it. The only warning said *"a row could not be
+   read"* and quoted `''`. Fixed in fabric-weft (its decision 0027: a column
+   label may have several spellings, anchored on `GW` - pointing it at `IPV4`
+   parses and returns `20.7.1` for `10.20.7.1`, which nothing validates). The
+   consumer now distinguishes one row from the whole table and says *"not one
+   row, the table ... do not plan from this run"*, and the fabric-state line
+   counts DvR interfaces separately and in red at zero.
+
+   The parser had been written against one reconstruction whose origin was not
+   recorded, in a directory called `shapes-unverified`, because every real lab
+   capture of that command is `There is no DVR instance.` Twenty captures agreed
+   with the parser and not one of them had a row in it.
+
+2. **An MLT member port got four of its twelve lines.** `_render_plain_port`
+   applied `plan.port_lines`; `_render_lag` applied nothing. So a member port
+   arrived without `default-vlan-id 0`, without either guard and - the one that
+   costs a window - without **`no flex-uni enable`**. A switch comes out of ZTP
+   with `flex-uni enable` on its access ports; on an MLT the flex-UNI endpoint
+   is the MLT, so the port's own has to go before it can join. The two
+   generators built that block separately, which is how one of them kept a set
+   of lines the other never had; there is now one `member_port_block`.
+
+3. **The paste could eat its own next line.** `no spanning-tree mstp
+   force-port-state enable` asks *"Are you sure you want to continue (y/n) ?"*
+   and, unanswered, takes the next pasted line as the answer. Our own lab log
+   has it three times, since round 5 (2026-11-29), with `isis` and
+   `no shutdown` swallowed - and nobody read it. The command is cancelled AND
+   the eaten line never runs, and `--check-config` then reports two MISSING
+   statements with no hint that one line ate the other. `port_lines` is
+   free-form YAML, so this was latent only until somebody wrote the standard's
+   line into config.yaml. Generated blocks now answer the question themselves
+   (`standard.with_confirmations`), and `config_check` skips a bare answer.
+
+4. **Every MLT on ports 1-9 had the wrong name.** `f{slot}{port}` does not pad,
+   so 1/1 was `f11` against a standard of `f101`. The only test of the template
+   used 1/10 - the single width where padding makes no difference.
+
+5. **`untagged-frames-discard` was emitted nowhere**, and an access port whose
+   only service is untagged got no `encapsulation dot1q` at all, because that
+   line was the test for the whole phase-I block.
+
+6. **`vlan mlt <vid> <mlt id>` was not parsed**, and nor were the LACP keys that
+   give a legacy LACP MLT its members. On a traditional BEB that statement is
+   the only place an MLT's VLANs are written down. Latent, not live: on the 8404
+   every member port is also listed in `vlan members`, 20 statements out of 20,
+   which is exactly why it went unnoticed.
+
+**Decided.**
+
+* **The newer capture is the standard where two disagree** (the user:
+  *"per case honestly but take the newer output as current standard"*). The
+  2025 leaf has `spanning-tree mstp edge-port true` and no `slpp-guard`; C6, a
+  year later, has `slpp-guard enable` and `no spanning-tree mstp
+  force-port-state enable` and no `edge-port true`. So `edge-port true` is gone
+  - **R21 suspected it of being a stored no-op on a Switched UNI port and the
+  current standard simply does not set it** - and `bpduguard` joins the set,
+  which is the other half of R21: it is the mechanism that works with STP off,
+  and the leaf carries it on all 48 ports, configured or not.
+* **Two hygiene sets, not one.** `plan.port_lines` and
+  `plan.mlt_member_lines`, differing by `timeout 0` on the two guards. The
+  asymmetry is the estate's, and the user's answer was that it *"isn't that
+  deep"*, so it is carried as observed rather than normalised away.
+* **The file is grouped per MLT**, member ports first, then the MLT, then
+  `interface mlt` - the production paste's order, which the user confirmed
+  works - and a plain port is one block instead of two phases. The phases exist
+  because that is how a device replays a config on boot; a paste into a live
+  switch takes the port whole, and one block per port is one thing a person can
+  hold against one port on the faceplate.
+* **`no auto-sense enable` is opt-in** (`plan.auto_sense_off`, default false).
+  Neither production capture has that line anywhere, including a leaf on which
+  43 of 48 ports carry no port config at all, and the data centre switches
+  auto-sense off by hand after ZTP. The refusal it guarded was observed on a
+  *factory-default* GNS3 node, which is not the state a ZTP'd switch arrives
+  in. Three lines per run of ports on every port of every file, to guard a
+  state the estate does not have, is not free: noise in a paste script is what
+  makes the lines that matter skippable.
+* **`timeout-time short` on the member port** (closes the LACP-timeout
+  follow-up, question C4.7): it is in C6 and on all 18 LACP ports of the 8404.
+* **Nothing is marked `[UNVERIFIED]` any more.** `untagged-traffic mlt <id>`
+  was the last one, and what was missing was never the spelling but the paste;
+  C6 is that paste. The mechanism stays, empty.
+* **An MLT's tagging comes from its member ports**, not from `mlt <id>
+  encapsulation dot1q`. On this platform `encapsulation dot1q` is a port
+  setting, and the 8404 has it on the member ports with no MLT-level line
+  anywhere - so reading the MLT line alone called all 18 of its aggregations
+  untagged, including two that carry two VLANs each.
+
+**Not done, and why.** The AixBOMS importer (phase 2) is a feature and waits
+for a go-ahead. What the export already shows is recorded in
+`docs/CAPTURE-REQUESTS.md`: it is hierarchical rather than flat (each link
+appears six times - three levels × RX/TX), the port is the deepest
+`…s<NN>x<PP>` field, `End Elternidentität` carries the rack position D26 wants,
+and reconciling its 16 links against the switch leaves **6 live LACP ports with
+no AixBOMS row** and **4 AixBOMS rows the switch does not present as servers**.
+The user's instruction for that is bidirectional: *"whichever source lists more
+has the right to be checked"*, so the importer owes a report in both
+directions, not only D5's unplaced rows.

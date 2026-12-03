@@ -227,7 +227,7 @@ Key settings in `config.yaml` (see the example file for full comments):
 | `inventory` | Default inventory file, so a plain `switch-migrator` needs no `-i`. Relative to the config file; a `switches.yaml` beside the config is picked up even without this key. |
 | `commands` | Per-command spelling overrides (e.g. `'show mlt': 'show mlt all'`), applied at the runner so dry-run, raw capture and offline replay all see the same spelling. A replacement must be ONE read-only command: it has to start with `show`, `terminal`/`term` or `enable`, and may not contain a newline or `;` — only the first command would be checked, and the rest would be sent unchecked. |
 | `console_server` | Terminal server for switches without a management IP: SSH to the console server, land on the switch's serial console, continue there (see below). |
-| `plan` | The new switch model for `--plan`: `ports` (all of them) and `uplinks` (how many of the last ones are fabric uplinks), `mlt_name` (template for new MLT names: `{slot}`, `{port}`, `{id}`; default `f{slot}{port}`), `media` (for a model that mixes RJ45 and SFP ports: `{rj45: 1-24, sfp: 25-52}`, every access port listed) and `port_lines` (closing lines of every new access port; default `slpp-guard enable timeout 0`, `spanning-tree mstp edge-port true`). |
+| `plan` | The new switch model for `--plan`: `ports` (all of them) and `uplinks` (how many of the last ones are fabric uplinks), `mlt_name` (template for new MLT names: `{slot}`, `{port}`, `{id}`; default `f{slot}{port:02d}`, so port 1/1 is MLT 401 named `f101` and 1/10 is MLT 410 named `f110`), `media` (for a model that mixes RJ45 and SFP ports: `{rj45: 1-24, sfp: 25-52}`, every access port listed), `port_lines` (closing lines of every new **plain** access port; default `slpp-guard enable`, `spanning-tree bpduguard enable`, `no spanning-tree mstp force-port-state enable`), `mlt_member_lines` (the same for an **MLT member** port, where both guards take `timeout 0`) and `auto_sense_off` (write `no auto-sense enable` on every port the file touches; **false** by default - see the generator section). Do not write the `y` that a `(y/n)` line needs into either list: the generator adds it. |
 | `management_switches` | Name globs of management switches, e.g. `['*-oob-*']`. The company standard names no ports on a normal switch: only on a new switch that matches does the generated config carry the port's `name` (the device on it). MLTs are always named by `plan.mlt_name`, never after the device. |
 | `mac_check` | Pacing of `--mac-watch`: `interval` seconds between rounds, at most `rounds`, stop after `stable` rounds without progress (defaults 120 / 15 / 3). |
 
@@ -625,8 +625,9 @@ follows `plan.mlt_name`), with a **Plan note** saying which rule placed it. It i
 * **Dual-homed** — real MLTs, and an old SMLT across a vIST pair — from
   **port 1 upward, at the same port number on both new peers**. Two links per
   side take consecutive ports. The MLT id is **4xx of the first port** (1/1 →
-  MLT 401) and the name comes from `plan.mlt_name` (default `f{slot}{port}`:
-  `f11`, `f110`).
+  MLT 401) and the name comes from `plan.mlt_name` (default
+  `f{slot}{port:02d}`: 1/1 → `f101`, 1/10 → `f110`). The port is zero-padded
+  because that is how the DC writes it (C6: port 1/1 is MLT 401, name `f101`).
 * **Single-homed** from the **last access port downward**, on the **side it
   came from**: what was on the first switch of an old vIST pair goes to the
   first new peer, the second to the second — so an HA pair (two firewalls,
@@ -705,25 +706,47 @@ Every `--plan` run also writes `config/new/<new switch>.cfg`: what has to be
 pasted on that switch, on the **new** port numbers, in the order the switch
 prints its own config.
 
-* **Auto-sense off first** — `no auto-sense enable` on every port the file
-  touches, one block per run of ports. A safety net: the DC runs without
-  auto-sense (it is on during ZTP only), and the line is silently accepted
-  where it is off. But a port left in auto-sense refuses to become an MLT
-  member, which would be a refused line on the night (9.4 lab).
-* **MLTs** — `mlt 4xx enable name …`, `mlt 4xx member …` for a static MLT,
+* **Auto-sense off** — `no auto-sense enable` on every port the file touches,
+  one block per run of ports, **only when `plan.auto_sense_off: true`**. Off by
+  default since D36: the DC runs without auto-sense (it is on during ZTP only,
+  then switched off by hand), so on a real switch the line is noise on every
+  port, and the production captures do not carry it. Turn it on for a site or a
+  run where a switch may still be in auto-sense - a port left in it refuses to
+  become an MLT member, which is a refused line on the night (9.4 lab).
+* **MLTs, member ports first** — one group per MLT, in the order the DC's own
+  paste has them: each member port's full block, then the `mlt`/`interface mlt`
+  block. That order is deliberate; see the member-port block below.
+  `mlt 4xx enable name "<name>"`, `mlt 4xx member …` for a static MLT,
   `mlt 4xx encapsulation dot1q` when it carries c-vids, and `interface mlt`
   with `smlt` (when the switch has a peer), `lacp enable key 4xx` only where
   the old aggregation ran LACP, and `flex-uni enable`. An LACP MLT gets no
-  member line: its ports join with `lacp key 4xx aggregation enable` and
-  `lacp enable` (tagged ones `encapsulation dot1q` first), and the file ends
-  its port part with **`lacp enable` in global config** - a fresh switch has
-  LACP off, and without it no port runs LACP. The one global line the file
-  sets; an LACP SMLT's `lacp smlt-sys-id` belongs to the vIST pair and is
-  named in the header instead.
-* **Ports** — phase I `encapsulation dot1q` for ports that carry tagged
-  traffic; phase II `default-vlan-id 0`, the old port's name, `flex-uni
+  member line: its ports join from the port side. The file ends its port part
+  with **`lacp enable` in global config** - a fresh switch has LACP off, and
+  without it no port runs LACP. The one global line the file sets; an LACP
+  SMLT's `lacp smlt-sys-id` belongs to the vIST pair and is named in the header
+  instead.
+* **An MLT member port** — the twelve lines the DC pastes (C6, D36), in one
+  block, not two: the old port's name, **`no flex-uni enable`** (an MLT member
+  carries no UNI of its own - the I-SID binds to the MLT), `encapsulation
+  dot1q`, `untagged-frames-discard` **only when the MLT carries tagged
+  traffic**, `default-vlan-id 0`, `no shutdown`, `lacp key <4xx> aggregation
+  enable timeout-time short` + `lacp enable` on an LACP MLT, and the
+  `plan.mlt_member_lines` hygiene set. `no flex-uni enable` is why the member
+  ports come before the `mlt` block: a port that still has flex-UNI on cannot
+  join.
+* **A plain port** — one block, not two phases: `encapsulation dot1q`
+  (unconditional - a flex-UNI port needs it to take any c-vid, and it is
+  harmless on an untagged one), `untagged-frames-discard` only when the port
+  carries tagged traffic, `default-vlan-id 0`, the old port's name, `flex-uni
   enable`, `no shutdown` (`shutdown` if the old port was admin-down) and the
-  access hygiene lines from `plan.port_lines`.
+  `plan.port_lines` hygiene set.
+* **The `y` after a prompt** — some of those hygiene lines are questions:
+  `no spanning-tree mstp force-port-state enable` answers
+  `Are you sure you want to continue (y/n) ?`, and the CLI eats the **next
+  pasted line** as the answer. The generator writes the bare `y` itself
+  (`standard.with_confirmations`), so do **not** put it in your own
+  `port_lines`/`mlt_member_lines`. `--check-config` knows a `y` is not a
+  statement and never reports it as MISSING.
 * **I-SID services** — `i-sid <id> elan` with `c-vid <vlan> port|mlt …` for
   tagged and `untagged-traffic port|mlt …` for untagged traffic, taken from
   the old port's VLAN bindings (the running-config says which is which), **one
@@ -742,14 +765,10 @@ SNMP, mgmt), the vIST and the NNI uplinks. There is no code path that could
 emit them. The single global line it does write is `lacp enable`, and only
 when the file has LACP MLTs.
 
-Lines a real switch has not confirmed yet are marked `[UNVERIFIED]` and listed
-in the file's header. There is **one** left: `untagged-traffic mlt …`. Its
-tagged counterpart `c-vid <vlan> mlt <id>` was accepted and stored by a 9.4
-switch in the lab, so what is missing is the paste, not the spelling. Check it
-on the first switch. (`mlt N encapsulation dot1q` on an LACP MLT and LACP
-members joining from the port side were both settled in the lab —
-`tests/fixtures/voss_94_lab3/r4_*` and the 9.4 lab6 build — and are no longer
-marked.) The rest was pasted on a 9.4 lab switch
+**Nothing is marked `[UNVERIFIED]` any more** (D36). The last one was
+`untagged-traffic mlt …`, and capture C6 carries it verbatim from a production
+switch, so every line the generator writes is now either in a production
+running-config or was pasted on a 9.4 lab switch
 (`tests/fixtures/voss_94_lab3`). Ports whose old tagging
 is unknown, and a port that would get two untagged services, are named under
 PROBLEMS. Edit the sheet, re-plan with `--pins` (from the snapshot, no SSH) and
@@ -1488,6 +1507,20 @@ A DvR controller only counts as an **authoritative** fabric source when the
 fabric-wide `show isis spbm i-sid all` succeeded; a controller that only
 delivered its local attachments is merged but flagged as partial, so it can
 never cause false `MISSING_ON_DVR` verdicts on its own.
+
+**If a DvR table cannot be read, the run says so loudly.** `show dvr
+interfaces` is a fixed-width table, and the whole table is lost when its header
+cannot be located, not one row - which turns every VLAN that *is* in the fabric
+into `IN_FABRIC_NOT_ATTACHED`, a plausible-looking report built on nothing. So
+the run prints how many I-SIDs came from DvR interfaces and from which
+controllers, in red when that number is zero, with the first five errors
+verbatim and the advice not to plan from the run. The error itself distinguishes
+one unreadable row from the whole table. This was not theoretical: a 9.1
+Controller spells the gateway column `GW IPv4` where the parser looked for
+`GW-IPV4`, and 61 interfaces came back as zero records (D36). The parser now
+accepts both spellings and anchors on `GW` rather than `IPv4` - anchoring on
+`IPv4` also parses, and silently truncates `10.20.7.1` to `20.7.1`
+(fabric-weft decision 0027).
 
 Commands that a given platform or release does not support (e.g. `show ist` on a
 non-SMLT ERS, `show virtual-ist` on a non-vIST VOSS) are reported as warnings,

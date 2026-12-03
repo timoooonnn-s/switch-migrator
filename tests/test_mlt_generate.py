@@ -226,20 +226,37 @@ def test_an_unfilled_sheet_says_what_to_do(tmp_path):
 # --------------------------- rendering -------------------------------------
 
 def test_the_emitted_block_matches_the_devices_own_syntax(tmp_path):
-    """Both sections a VOSS box prints in its own running-config: the MLT
-    definition, then the interface block."""
+    """One block per MLT: its member ports in full, then the MLT, then the
+    interface block - the order and the contents of the production paste
+    (capture C6, 2026-12-03), not the four sections a running-config prints."""
     result = G.plan(_sheet(tmp_path, [
         _member("1/1", "1/11", **{"Port VLANs": "695", "Port I-SIDs": "2500695"}),
         _member("1/2", "1/12", **{"Port VLANs": "695", "Port I-SIDs": "2500695"}),
     ]))
     text = G.render(result, source="cabling.xlsx")
     assert 'mlt 35 enable name "f111"' in text
-    # an LACP MLT: members join from the port side, after auto-sense is off
+    # an LACP MLT: members join from the port side
     assert "mlt 35 member" not in text
-    assert "interface GigabitEthernet 1/11-1/12\nno auto-sense enable\nexit" in text
+    # auto-sense is opt-in now: neither production capture has the line
+    assert "auto-sense" not in text
     for port in ("1/11", "1/12"):
-        assert (f"interface GigabitEthernet {port}\nlacp key 35 aggregation enable\n"
-                f"lacp enable\nexit") in text
+        # no `untagged-frames-discard`: this sheet does not say the links are
+        # tagged, and a port that discards untagged frames while its service
+        # is untagged forwards nothing
+        assert (f"interface GigabitEthernet {port}\n"
+                f"no flex-uni enable\n"
+                f"encapsulation dot1q\n"
+                f"default-vlan-id 0\n"
+                f"no shutdown\n"
+                f"lacp key 35 aggregation enable timeout-time short\n"
+                f"lacp enable\n"
+                f"slpp-guard enable timeout 0\n"
+                f"spanning-tree bpduguard enable timeout 0\n"
+                f"no spanning-tree mstp force-port-state enable\n"
+                f"y\n"
+                f"exit") in text
+    # the member ports come before the MLT they join, per MLT
+    assert text.index("lacp key 35 aggregation") < text.index("mlt 35 enable")
     assert "interface mlt 35\nsmlt\nlacp enable key 35\nflex-uni enable\nexit" in text
     assert text.rstrip().endswith("lacp enable")         # on globally, last
     # the context a human needs to check it against reality
@@ -324,7 +341,16 @@ def test_a_static_mlt_keeps_its_member_line_and_tagging_is_global(tmp_path):
     text = G.render(result)
     assert "mlt 35 member 1/11,1/12" in text
     assert "mlt 35 encapsulation dot1q" in text
-    assert "lacp" not in text.split("MLT INTERFACE CONFIGURATION")[1]
+    assert "lacp" not in text.split("interface mlt 35")[1]
+    # a static member port gets the whole block too, just no LACP lines
+    assert ("interface GigabitEthernet 1/11\n"
+            "no flex-uni enable\n"
+            "encapsulation dot1q\n"
+            "untagged-frames-discard\n"
+            "default-vlan-id 0\n"
+            "no shutdown\n"
+            "slpp-guard enable timeout 0\n") in text    # tagged: see above
+    assert not text.rstrip().endswith("lacp enable")   # nothing runs LACP here
 
 
 def test_an_old_id_a_voss_switch_cannot_take_is_named(tmp_path):

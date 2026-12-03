@@ -16,14 +16,50 @@ a sentence each and need no device, so they are first.
 
 ## Captures from work — one folder per switch, anonymised first
 
+### Arrived 2026-12-03 — C2, C4, C4.7, C6 and R21, and C3 in part
+
+The first production captures. What they found is **D36**; what is left is the
+table below. Six defects, each in a place the suite was green over, and the two
+parts that had never met a real switch were the two that were broken: the DvR
+parser could not read a real Controller's header at all, and an MLT member port
+was generated with four of its twelve lines.
+
+| # | What arrived | What it settled |
+|---|---|---|
+| **C2 / C4** | A finished production DvR leaf (VSP-7400-48Y-8C, 9.1.2) and the VSP-8404 (8.10.9.0) the next migration moves, both `show running-config`, anonymised | the standard by example: the access-port set, `vlan mlt` and LACP-keyed membership on the legacy side, `lacp smlt-sys-id` and the global `lacp enable` on both |
+| **C4.7** | both of the above, plus C6 | `timeout-time short` IS the standard (C6 and all 18 LACP ports of the 8404); the global `lacp enable` is already set on both switches |
+| **C6 / R21** | the MLT and port blocks in four shapes - tagged/untagged × MLT/no MLT - pasted verbatim | `plan.port_lines` is no longer a guess. `edge-port true` is out (R21 was right to suspect it), `bpduguard` is in, `slpp-guard` stays, `untagged-frames-discard` and `no flex-uni enable` were missing entirely, and the paste needs its own `y` |
+| **(new)** | the real header of `show dvr interfaces` from a 9.1 Controller | it spells the gateway column `GW IPv4`, not `GW-IPV4`, and nothing had ever read a real one |
+| **C3, partly** | AixBOMS export of the 8404, **CSV only** (deliberate: "the content per se is the same") | the importer's input shape, and `Link.location` - see below |
+
+**What the AixBOMS export shows**, which D5 did not assume and the importer has
+to handle:
+
+* it is **hierarchical, not flat**. 170 rows for 16 links: each link appears
+  **six times** - once at each of three levels (chassis, slot, port) × RX and TX
+  as separate strands. 74 rows are not links at all but the chassis-to-port
+  child rows (`Von Port` = `x01`, `DSUB`, `MGMT`);
+* **our port** is the deepest non-empty of `Von Kind3 Id` / `Von Kind2 Id` /
+  `Von Kind Id` / `Id` that matches `…s<NN>x<PP>` - so `vsp-8404s01x10` is
+  `1/10` (this answers R14);
+* **`End Elternidentität`** is the far end's rack position (`zx-31.ue05`,
+  `zx-31.uf10`), which is the `Link.location` D26 needs. Levels 2 and 3 are
+  populated on about half the rows;
+* **`End Port`** has no single format: `TX3b`, `RX11b`, `CU15`, `e3aRX`, `SLOT`,
+  `09`. It cannot be parsed into a port id and should be carried as text;
+* **it disagrees with the switch in both directions.** Of the 8404's 18 live
+  LACP ports, **6 have no AixBOMS row** (1/4, 1/8, 1/18, 2/2, 2/4, 2/7); and
+  AixBOMS has **4 ports the config does not present as servers** (1/23 and 2/23,
+  which are MLT 1's members, plus 2/6 and 2/24). The user's instruction:
+  *"whichever source lists more has the right to be checked, just to be sure we
+  don't miss an actual port"* - so the importer owes **errors in both
+  directions**, not only D5's unplaced rows.
+
 | # | What | What it unblocks |
 |---|---|---|
-| **C4.7** | The LACP standard, which needs a real switch to read rather than an answer from memory: on a finished leaf, `show running-config` of one **LACP member port** (is `lacp timeout-time short` there?) and the **global** `lacp enable` line. C2 below carries both if its MLT is an LACP one | every LACP line the generator writes - today `timeout-time` is left at the default and the file sets `lacp enable` itself |
-| **C2** | A finished production leaf with an LACP server MLT: `show running-config` (MLT, port and I-SID sections) plus `show lacp` | your standard by example, instead of reconstructed from one port |
-| **C6** | One finished access port's config block, verbatim — `interface gigabitEthernet 1/x` through `exit`, plus the MLT block if it is a LAG member | **R21**: every line of `plan.port_lines` is a guess today, including whether `slpp-guard` and `spanning-tree mstp edge-port` are inert and whether `bpduguard` belongs there |
-| **C1** | A new FE switch fresh from your ZTP: `show running-config`, `show sys-info`, `show interfaces gigabitEthernet state`, `show isis interface`, `show interfaces gigabitEthernet auto-sense` | the baseline to subtract, and which ports are NNI |
+| **C1** | A new FE switch fresh from your ZTP: `show running-config`, `show sys-info`, `show interfaces gigabitEthernet state`, `show isis interface`, `show interfaces gigabitEthernet auto-sense` | the baseline to subtract, which ports are NNI, and whether auto-sense is on when a switch arrives (`plan.auto_sense_off` is off by default since D36) |
 | **C5** | One production flex-UNI leaf's I-SID MAC table: `show i-sid mac-address-entry`, `show interfaces gigabitEthernet i-sid`, `show mlt` | the `LOCAL` FDB row the GNS3 image cannot produce |
-| **C3** | AixBOMS export of one switch or one rack, CSV **and** Excel | the importer, and `Link.location` for locality-aware balancing (D26) |
+| **C3, the rest** | the **full** `show dvr interfaces` of a Controller, unmasked or masked at fixed width | the fixture's rows are reconstructed: the capture was anonymised by replacing digits with `**`, which shortens values and shifts every column to their right. The header is real and is what the parser needs, so this is nice-to-have, not blocking |
 | **B1–B3** | ERS from work: one ERS in an IST pair with an LACP/SMLT server, a standalone ERS access switch, and `show interfaces gbic-info` | no production ERS capture exists at all, and ERS is the main source platform |
 
 **Answered on 2026-11-30, nothing more needed:** C4.1 (ZTP sets
@@ -32,6 +68,16 @@ checks it, on each switch and across the pair), C4.3 (an off-convention I-SID is
 reused and marked `[!]` - today's behaviour, confirmed), R6 (a downstream switch
 is planned like any other link and flagged, `downstream_switch_patterns`), R22
 part 2 (one model per window) and R23 (a new switch already in service).
+
+**Answered on 2026-12-03, nothing more needed** (all from the engineer, with
+the captures): the 4xx MLT rule needs no slot (**there is no slot 2 on a new
+switch** - 2/1-2/6 are a VIM module used only for uplinks and ring links, and
+every other ring member is its own host), ports **1/49-1/56 are never service
+ports** so the two-digit rule never has to encode them (and it would extend
+anyway: 1/70 would be MLT 470), only the `no spanning-tree ...` and IS-IS
+commands prompt for confirmation, the production paste order is the one to
+keep, **both** old 8404s are in the migration, and the AixBOMS CSV is the whole
+content.
 
 Also in `council/OPEN-QUESTIONS.md`, with the analysis behind each: the R-items
 above, and the ones already answered (R18–R23).

@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 from switch_migrator import cli
-from switch_migrator.config import Config, SshSettings
+from switch_migrator.config import Config, PlanSettings, SshSettings
 from switch_migrator.config_check import statements
 from switch_migrator.models import (
     BOTH,
@@ -18,10 +18,7 @@ from switch_migrator.models import (
     VlanBinding,
     VlanInfo,
 )
-from switch_migrator.new_switch_config import (
-    UNVERIFIED_CVID_MLT,
-    render_all,
-)
+from switch_migrator.new_switch_config import render_all
 from switch_migrator.plan import Layout, make_plan
 
 DATA, VOICE, SRV = 695, 735, 2200
@@ -52,8 +49,13 @@ def _stack() -> SwitchAudit:
 
 
 def _cfg(**kw) -> Config:
+    """A Config for the tests. Keyword arguments that name a `plan:` setting
+    (`auto_sense_off`, `port_lines`, `mlt_member_lines`, `mlt_name`) are routed
+    into PlanSettings, the rest into Config itself."""
+    plan_keys = {"auto_sense_off", "port_lines", "mlt_member_lines", "mlt_name"}
+    plan = PlanSettings(**{k: kw.pop(k) for k in list(kw) if k in plan_keys})
     return Config([], [], [2500000, 2510000], kw.pop("explicit", {}), {1},
-                  ssh=SshSettings(), **kw)
+                  ssh=SshSettings(), plan=plan, **kw)
 
 
 def _configs(cfg=None):
@@ -80,21 +82,25 @@ def test_a_desk_port_gets_its_services_on_the_new_port():
     text = configs[new.new_switch].text
     assert _on(_block(text, "i-sid 2510735 elan"), f"c-vid {VOICE} port ", new.new_port)
     assert _on(_block(text, "i-sid 2500695 elan"), "untagged-traffic port ", new.new_port)
-    # tagged traffic on it: phase I encapsulation, then phase II flex-UNI
-    phase1 = text[text.index("PHASE I\n"):text.index("PHASE II")]
-    assert f"interface GigabitEthernet {new.new_port}\nencapsulation dot1q" in phase1
-    port = _block(text[text.index("PHASE II"):], f"interface GigabitEthernet {new.new_port}")
-    # the standard names no ports on a normal switch
-    assert port.splitlines()[1:] == ["default-vlan-id 0",
+    # one block per port, in the production order (capture C6). The standard
+    # names no ports on a normal switch, so there is no `name` line; and the
+    # `y` answers the question `no spanning-tree ... force-port-state` asks,
+    # which without it would eat the `exit` that follows.
+    port = _block(text, f"interface GigabitEthernet {new.new_port}")
+    assert port.splitlines()[1:] == ["encapsulation dot1q",
+                                     "untagged-frames-discard",
+                                     "default-vlan-id 0",
                                      "flex-uni enable", "no shutdown",
-                                     "slpp-guard enable timeout 0",
-                                     "spanning-tree mstp edge-port true"]
+                                     "slpp-guard enable",
+                                     "spanning-tree bpduguard enable",
+                                     "no spanning-tree mstp force-port-state enable",
+                                     "y"]
 
 
 def test_only_a_management_switch_names_its_ports():
     configs, plan = _configs(_cfg(management_switches=["leaf-*"]))
     new = plan.move_for("ers-1", "1/1")
-    port = _block(configs[new.new_switch].text.split("PHASE II", 1)[1],
+    port = _block(configs[new.new_switch].text,
                   f"interface GigabitEthernet {new.new_port}")
     assert 'name "desk-12"' in port.splitlines()
     plain, _ = _configs(_cfg(management_switches=["mgmt-*"]))
@@ -113,14 +119,27 @@ def test_an_smlt_gets_the_same_4xx_on_both_peers_with_its_lacp_and_service():
     configs, _ = _configs()
     for switch in ("leaf-a", "leaf-b"):
         text = configs[switch].text
-        assert 'mlt 401 enable name "f11"' in text
+        assert 'mlt 401 enable name "f101"' in text
         # LACP: members join from the port side - a 9.4 switch accepted that
         assert "mlt 401 member" not in text
-        # tagging on the port before LACP runs on it, as the working lab
-        # builds do; LACP on globally, after every LACP port (a fresh box has
-        # it off); the SMLT's smlt-sys-id is named - vIST setup, not this file
-        assert ("interface GigabitEthernet 1/1\nencapsulation dot1q\n"
-                "lacp key 401 aggregation enable\nlacp enable\nno shutdown\nexit") in text
+        # The member port, in full, as the production paste writes it. This
+        # block had four lines until 2026-12-03 - the LACP ones - so a member
+        # port arrived without `no flex-uni enable` (the ZTP baseline, which
+        # has to go before the port can join an MLT), without
+        # `default-vlan-id 0` and without either guard.
+        assert ("interface GigabitEthernet 1/1\n"
+                "no flex-uni enable\n"
+                "encapsulation dot1q\n"
+                "untagged-frames-discard\n"
+                "default-vlan-id 0\n"
+                "no shutdown\n"
+                "lacp key 401 aggregation enable timeout-time short\n"
+                "lacp enable\n"
+                "slpp-guard enable timeout 0\n"
+                "spanning-tree bpduguard enable timeout 0\n"
+                "no spanning-tree mstp force-port-state enable\n"
+                "y\n"
+                "exit") in text
         lacp_section = text.index("# LACP CONFIGURATION")
         assert text.index("lacp key 401") < lacp_section < text.index("# I-SID CONFIGURATION")
         assert "#\nlacp enable\n" in text[lacp_section:]
@@ -131,18 +150,15 @@ def test_an_smlt_gets_the_same_4xx_on_both_peers_with_its_lacp_and_service():
         assert "encapsulation" not in block          # invalid input inside interface mlt
         assert "mlt 401 encapsulation dot1q" in text  # the form the switch prints
         assert "c-vid 2200 mlt 401" in _block(text, "i-sid 2502200 elan")
-        # this file is all tagged c-vids, so even the one surviving marker
-        # (untagged traffic on an MLT) must not appear
-        assert UNVERIFIED_CVID_MLT not in configs[switch].unverified
+        assert configs[switch].unverified == []
         assert "# UNVERIFIED" not in text
 
 
-def test_untagged_traffic_on_an_mlt_is_the_one_line_still_marked_unverified():
-    """The marker only means anything if it is rare: three of these were
-    listed, two of them long after the lab had answered them, and a list where
-    one entry in three is real gets read as boilerplate. This is the positive
-    test the set never had - the negative one above only proved the marker was
-    silent on a file of tagged c-vids."""
+def test_untagged_traffic_on_an_mlt_is_emitted_and_no_longer_marked():
+    """`untagged-traffic mlt <id>` was the last [UNVERIFIED] line: the spelling
+    was never in doubt (a 9.4 switch accepted and stored the tagged
+    counterpart), the PASTE was. Capture C6 is that paste, from production, so
+    the marker is gone and nothing in this file is marked any more."""
     audit = _stack()
     # the server LAG, untagged instead of tagged
     untagged = [_b(SRV, 2502200, UNTAGGED)]
@@ -153,13 +169,14 @@ def test_untagged_traffic_on_an_mlt_is_the_one_line_still_marked_unverified():
     plan = make_plan([audit], ["leaf-a", "leaf-b"], Layout(ports=28, uplinks=4))
     configs = {c.switch: c for c in render_all([audit], plan, _cfg())}
 
-    marked = [c for c in configs.values() if UNVERIFIED_CVID_MLT in c.unverified]
-    assert marked, "untagged traffic on an MLT has never been pasted on a switch"
-    for config in marked:
-        assert "untagged-traffic mlt" in config.text
-        assert "# UNVERIFIED" in config.text
-        # and it is the only one, so the engineer reads it
-        assert len(config.unverified) == 1, config.unverified
+    emitted = [c for c in configs.values() if "untagged-traffic mlt" in c.text]
+    assert emitted, "the untagged server LAG has to reach its I-SID somehow"
+    for config in emitted:
+        assert config.unverified == []
+        assert "# UNVERIFIED" not in config.text
+        # an untagged member port must NOT discard untagged frames
+        assert "untagged-frames-discard" not in _block(
+            config.text, "interface GigabitEthernet 1/1")
 
 
 def test_an_undecided_vlan_is_commented_out_and_asked_for():
@@ -194,7 +211,7 @@ def test_reserved_vlans_and_unknown_tagging_are_said_not_guessed():
 def test_an_admin_down_old_port_stays_shut_and_says_so():
     configs, plan = _configs()
     new = plan.move_for("ers-1", "1/6")
-    port = _block(configs[new.new_switch].text.split("PHASE II")[1],
+    port = _block(configs[new.new_switch].text,
                   f"interface GigabitEthernet {new.new_port}")
     assert "shutdown" in port.splitlines()
     assert "was admin-down" in port
@@ -260,11 +277,23 @@ def test_an_isid_outside_the_convention_is_used_but_flagged():
     assert not any("I-SID 2510735" in p for p in problems)
 
 
-def test_every_port_has_auto_sense_turned_off_before_anything_else():
-    """A safety net: the DC runs without auto-sense, but a port where it was
-    left on refuses to become an MLT member (9.4 lab: 'Manual configuration
-    not allowed on Auto-Sense port'). One block per run of ports."""
-    configs, plan = _configs()
+def test_auto_sense_is_not_switched_off_unless_the_site_asks():
+    """It was, on every port of every file, three lines per run of ports.
+
+    The net guards a port left in auto-sense, which refuses to become an MLT
+    member (9.4 lab: 'Manual configuration not allowed on Auto-Sense port') -
+    but that was observed on a FACTORY-DEFAULT node, and neither production
+    capture has a `no auto-sense enable` line anywhere, including a finished
+    leaf on which 43 of 48 ports carry no port config at all. The data centre
+    switches auto-sense off by hand after ZTP. Noise in a file somebody reads
+    at 03:00 is what makes the lines that matter skippable, so it is opt-in.
+    """
+    configs, _ = _configs()
+    assert all("auto-sense" not in c.text for c in configs.values())
+
+
+def test_auto_sense_off_can_be_switched_back_on_per_site():
+    configs, plan = _configs(_cfg(auto_sense_off=True))
     for switch, result in configs.items():
         before_mlts = result.text[:result.text.index("MLT CONFIGURATION")]
         blocks = statements(before_mlts)

@@ -135,7 +135,11 @@ def test_a_teaming_hint_needs_both_sides_and_the_same_vlans():
 def test_the_mlt_name_follows_the_template():
     plan = _plan([_ers_stack()])
     lag = standard.mlt_id_for_new_lag("1/1")
-    assert {m.new_mlt_name for m in plan.moves if m.new_mlt_id == lag} == {"f11"}
+    # the port is padded to two digits: 1/1 -> f101, as production names it.
+    # It was not until 2026-12-03, and the only test of the template used 1/10
+    # - the one width where padding makes no difference - so every LAG on
+    # ports 1 to 9 was named f11..f19 against a standard of f101..f109.
+    assert {m.new_mlt_name for m in plan.moves if m.new_mlt_id == lag} == {"f101"}
     plan = _plan([_ers_stack()], mlt_name="srv-{id}")
     lag = standard.mlt_id_for_new_lag("1/2")
     assert {m.new_mlt_name for m in plan.moves if m.new_mlt_id == lag} == {f"srv-{lag}"}
@@ -213,6 +217,8 @@ def test_an_unpaired_new_switch_is_named():
 def test_conventions_copied_from_port_preparer():
     assert standard.mlt_id_for_new_lag("1/10") == standard.MLT_NEW_BASE + 10
     assert standard.mlt_name_for_new_lag("1/10") == "f110"
+    assert standard.mlt_name_for_new_lag("1/1") == "f101"
+    assert standard.mlt_name_for_new_lag("1/9") == "f109"
     mlt_id = standard.mlt_id_for_new_lag("1/10")
     assert standard.lacp_key_for(mlt_id) == mlt_id
     assert standard.isid_for_new_service(695, standard.Environment.PROD) == PROD_ISID_695

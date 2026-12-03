@@ -54,8 +54,10 @@ they wrote, row for row by Port ID.
 * **Plan**: the modules each new switch's ports need - pack them.
 * **Shaded rows on Cabling**: unused ports stay on the sheet. Someone has to
   confirm at the rack that nothing is plugged in.
-* **The header of each `.cfg`**: PROBLEMS, DECISIONS NEEDED (I-SIDs, recorded
-  under `isid_conventions.explicit`, then plan again) and `[UNVERIFIED]` lines.
+* **The header of each `.cfg`**: PROBLEMS and DECISIONS NEEDED (I-SIDs,
+  recorded under `isid_conventions.explicit`, then plan again). There are no
+  `[UNVERIFIED]` lines any more - since 2026-12-03 every line the generator
+  writes has been seen on a production switch or pasted in the lab.
 
 **A new switch that is already in service** - devices on it already, rather
 than fresh from ZTP - gets `--read-new-switch`. It reads the switches named by

@@ -79,3 +79,67 @@ def test_a_canonical_new_service_isid_is_built_from_an_example_offset():
             f"{environment.value}: standard.py mints {minted} for VLAN "
             f"{SAMPLE_VLAN}, which no offset in config.example.yaml produces"
         )
+
+
+# --------------------------------------------------------------------------- #
+# the (y/n) question a pasted line asks
+# --------------------------------------------------------------------------- #
+
+def test_the_line_that_prompts_is_recognised_in_every_spelling():
+    """Our own lab log, round 5, is the evidence AND the failure:
+
+        node-a:1(config-if)#no spanning-tree mstp force-port-state enable
+        Are you sure you want to continue (y/n) ? no shutdown
+
+    The question ate the next line of the paste. Both go missing - the command
+    is cancelled because `no shutdown` is not `y`, and the `no shutdown` never
+    runs - and nothing reports it, because `--check-config` sees two MISSING
+    statements with no hint that one line ate the other.
+    """
+    for line in ("no spanning-tree mstp force-port-state enable",
+                 "no spanning-tree mstp msti 62 force-port-state enable",
+                 "no spann mstp force ena",            # the CLI takes prefixes
+                 "  no spanning-tree mstp force-port-state enable  "):
+        assert standard.asks_to_confirm(line), line
+
+
+def test_a_line_that_does_not_prompt_gets_no_answer():
+    """`no spanning-tree bpduguard enable` does NOT prompt (lab round 4b), and
+    a spurious `y` would be answered with '% Invalid input detected'."""
+    for line in ("no spanning-tree bpduguard enable",
+                 "spanning-tree bpduguard enable timeout 0",
+                 "slpp-guard enable timeout 0",
+                 "flex-uni enable", "no flex-uni enable", "default-vlan-id 0"):
+        assert not standard.asks_to_confirm(line), line
+
+
+def test_with_confirmations_answers_in_place():
+    assert standard.with_confirmations([
+        "slpp-guard enable",
+        "no spanning-tree mstp force-port-state enable",
+        "spanning-tree bpduguard enable",
+    ]) == [
+        "slpp-guard enable",
+        "no spanning-tree mstp force-port-state enable",
+        "y",
+        "spanning-tree bpduguard enable",
+    ]
+
+
+def test_an_answer_is_not_configuration():
+    """A switch never prints `y` back, so a reader comparing a generated file
+    against a running-config has to skip it - or every port block reports a
+    MISSING statement called 'y' and buries the real ones."""
+    for answer in ("y", "Y", "yes", "n", "no"):
+        assert standard.is_confirmation(answer), answer
+    for line in ("no shutdown", "flex-uni enable", ""):
+        assert not standard.is_confirmation(line), line
+
+
+def test_the_standards_two_hygiene_sets_differ_only_by_the_timeout():
+    """Capture C6, and the estate's own asymmetry: a member port's guards carry
+    `timeout 0` and a plain access port's do not. Carried as observed."""
+    assert [line.removesuffix(" timeout 0")
+            for line in standard.DEFAULT_MLT_MEMBER_LINES] == \
+        list(standard.DEFAULT_PORT_LINES)
+    assert "spanning-tree mstp edge-port true" not in standard.DEFAULT_PORT_LINES

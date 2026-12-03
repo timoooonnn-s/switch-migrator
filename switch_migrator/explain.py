@@ -29,7 +29,13 @@ in `config.yaml`, and the legend below names each one.
 
 from __future__ import annotations
 
-from switch_migrator.config import DEFAULT_PORT_LINES, Config, PlanSettings, SshSettings
+from switch_migrator.config import (
+    DEFAULT_MLT_MEMBER_LINES,
+    DEFAULT_PORT_LINES,
+    Config,
+    PlanSettings,
+    SshSettings,
+)
 from switch_migrator.models import (
     BOTH,
     TAGGED,
@@ -53,6 +59,10 @@ _NEW = ["leaf-a", "leaf-b"]
 WHERE_TO_CHANGE = (
     ("plan.port_lines", "the closing hygiene set of every access port",
      ", ".join(DEFAULT_PORT_LINES)),
+    ("plan.mlt_member_lines", "the same set on a port that joins an MLT",
+     ", ".join(DEFAULT_MLT_MEMBER_LINES)),
+    ("plan.auto_sense_off", "prepend 'no auto-sense enable' to every port",
+     "off: no production capture has that line"),
     ("plan.mlt_name", "how a new MLT is named ({slot}, {port}, {id})",
      PlanSettings().mlt_name),
     ("isid_conventions.offsets", "the VLAN -> I-SID rule for a new service",

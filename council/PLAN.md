@@ -121,20 +121,32 @@ with fewer than a handful of manual changes.
 **Done when:** C3 + C5 of the same switch reconcile, and every row of the
 export is either placed or listed as unplaced.
 
-### Phase 3 — config per new switch — **built 2026-11-25** (D3)
+### Phase 3 — config per new switch — **built 2026-11-25** (D3), **corrected against production 2026-12-03** (D36)
 
-`config/new/<switch>.cfg` from every `--plan`. Still open: the baseline check
-against a ZTP'd switch (C1), golden-file tests from a finished switch (C2) -
-which also settles the one remaining [UNVERIFIED] line kind,
-`untagged-traffic mlt <id>` (the other two were settled in the lab; see D3) -
-and the platform-VLAN form (R9).
+`config/new/<switch>.cfg` from every `--plan`.
+
+**2026-12-03:** C2, C4 and C6 arrived, and the generated file was wrong in six
+places - most of them in the MLT member port, which had four of its twelve
+lines. Now settled by a real switch: the member-port block (`no flex-uni
+enable`, `untagged-frames-discard`, `encapsulation dot1q`, `default-vlan-id 0`,
+`timeout-time short`, the hygiene set, and the bare `y` the `(y/n)` prompt
+eats), the two hygiene sets, the paste order (member ports then the MLT, per
+MLT; one block per port instead of two phases), the 4xx/`f1nn` naming with a
+zero-padded port, and auto-sense off becoming opt-in. **Nothing is marked
+[UNVERIFIED] any more**: C6 carries `untagged-traffic mlt <id>` verbatim.
+
+Still open: the baseline check against a ZTP'd switch (**C1**) and the
+platform-VLAN form (**R9**). Golden-file tests now exist against the production
+captures, so C2's item is closed.
 
 ### Phase 3 — config per new switch (needs R9–R12, C1, C2) — original list
 
-1. Conventions and access-port profile from `port-preparer` (D4).
-2. Renderer: I-SID services, port phases I/II, MLT/SMLT (D3).
-3. Baseline check against C1.
-4. Golden-file tests from C2.
+1. Conventions and access-port profile from `port-preparer` (D4). **done**
+2. Renderer: I-SID services, port blocks, MLT/SMLT (D3, corrected in D36).
+   **done** - "phases I/II" was the original design and is gone: the DC pastes
+   one block per port.
+3. Baseline check against C1. **open** - the last thing phase 3 waits on.
+4. Golden-file tests from C2. **done** (D36).
 
 **Done when:** the rendered file for one new switch matches what you would
 have typed, line for line, apart from documented differences.

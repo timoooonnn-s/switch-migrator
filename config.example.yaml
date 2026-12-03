@@ -259,17 +259,39 @@ ssh:
 # purpose: a wrong guess plans servers onto uplink ports. --new-ports /
 # --new-uplinks override these per run.
 # `mlt_name` names new MLTs: {slot}, {port} (first member port), {id} (4xx).
+# Note the `:02d`: the port is padded to two digits, so a LAG on 1/1 is "f101"
+# and one on 1/10 is "f110". Write "f{slot}{port}" to get the unpadded form.
 # plan:
 #   ports: 52
 #   uplinks: 4
-#   mlt_name: "f{slot}{port}"
+#   mlt_name: "f{slot}{port:02d}"
 #   # a model that mixes RJ45 and SFP ports: which access ports take which
 #   # cable, so fibre is never planned onto copper. List every access port;
 #   # leave the block out when all ports are alike. 'sfp' is any SFP cage.
 #   media:
 #     rj45: 1-24
 #     sfp: 25-52
-#   # closing lines of every new flex-UNI access port (the production set)
+#   # The closing lines of a new UNI port, read off a finished production
+#   # switch. Two sets, because the estate uses two: a plain access port, and a
+#   # port that joins an MLT, whose guards carry `timeout 0`.
+#   #
+#   # A line here that the CLI answers with a (y/n) question - as
+#   # `no spanning-tree mstp force-port-state enable` does - is followed by `y`
+#   # in the generated file automatically. Do NOT write the `y` yourself. The
+#   # question matters: unanswered, it consumes the NEXT line of the paste, so
+#   # the command is cancelled and that next line never runs either.
 #   port_lines:
+#     - "slpp-guard enable"
+#     - "spanning-tree bpduguard enable"
+#     - "no spanning-tree mstp force-port-state enable"
+#   mlt_member_lines:
 #     - "slpp-guard enable timeout 0"
-#     - "spanning-tree mstp edge-port true"
+#     - "spanning-tree bpduguard enable timeout 0"
+#     - "no spanning-tree mstp force-port-state enable"
+#   # Prepend `no auto-sense enable` to every port the generated file touches.
+#   # Off, and it should stay off here: the data centre uses auto-sense during
+#   # ZTP and switches it off by hand afterwards, and no production capture has
+#   # that line anywhere. Turn it on only if a build ever arrives with
+#   # auto-sense still on - a port left in auto-sense refuses to become an MLT
+#   # member ("Manual configuration not allowed on Auto-Sense port").
+#   auto_sense_off: false

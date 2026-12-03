@@ -77,6 +77,17 @@ def _merge_dvr_interfaces(name: str, out: str, fabric: FabricState) -> None:
     comparison does not know about - so the next run can decide a service needs
     creating when it already exists. That is now a named error on the
     controller rather than silence.
+
+    **One row and the whole table are not the same loss, and must not read the
+    same.** A skipped line that carries no text is the table itself: the header
+    could not be located, or no table had those columns, so NOTHING was read.
+    That happened in production on 2026-12-03 - a 9.1 Controller spells the
+    gateway column `GW IPv4` and the library looked for `GW-IPV4` (its decision
+    0027) - and all 61 interfaces were lost behind a single warning that began
+    "a row could not be read" and quoted an empty string. The fabric-wide I-SID
+    list was still read, so `dvrs_ok` was satisfied and the run continued with
+    every VLAN attachment missing. Wording that understates the loss is how a
+    blind comparison looks like a healthy one.
     """
     try:
         result = parse_dvr_interfaces(out)
@@ -91,10 +102,18 @@ def _merge_dvr_interfaces(name: str, out: str, fabric: FabricState) -> None:
         rec.sources.add("dvr")
         rec.cvids.add(row.vlan_id)
     for line in result.skipped:
+        if line.line.strip():
+            fabric.dvr_errors.append(
+                f"{name}: a 'show dvr interfaces' row could not be read "
+                f"({line.reason}) - if it is a DvR interface, its I-SID/VLAN "
+                f"pair is missing from the comparison: {line.line.strip()!r}")
+            continue
         fabric.dvr_errors.append(
-            f"{name}: a 'show dvr interfaces' row could not be read "
-            f"({line.reason}) - if it is a DvR interface, its I-SID/VLAN pair "
-            f"is missing from the comparison: {line.line.strip()!r}")
+            f"{name}: the WHOLE 'show dvr interfaces' table could not be read "
+            f"({line.reason}) - not one row, the table. Every I-SID/VLAN pair "
+            f"this controller knows is missing from the comparison, so VLANs "
+            f"that ARE in the fabric will be reported as not attached. Do not "
+            f"plan from this run")
 
 
 def _merge_fabric_isids(name: str, out: str, fabric: FabricState) -> None:
