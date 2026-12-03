@@ -196,7 +196,10 @@ _COLUMNS = {
 # the rack, and their content is already carried by the flat VLAN/I-SID columns
 # beside them. Listing them here keeps the sheet from reporting its own
 # headers as "columns not written by this tool".
-_WRITE_ONLY = {"mltvlanisid", "vlansource", "enddevice", "transceiver"}
+# written for the person reading the sheet, never read back: each is derived
+# again from its source every run (the AixBOMS cell from the export)
+_WRITE_ONLY = {"mltvlanisid", "vlansource", "enddevice", "transceiver",
+               "aixboms"}
 
 # what the installer owns: read from the Cabling tab, never from Engineering
 # (whose cells only show the Cabling tab's)

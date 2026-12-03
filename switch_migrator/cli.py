@@ -21,6 +21,7 @@ from rich.console import Console
 
 from switch_migrator import (
     __version__,
+    aixboms,
     anonymize,
     cabling_sheet,
     catalogue,
@@ -146,6 +147,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="the new switch(es): A,B for one vIST pair, "
                              "A,B,C,D for two. The cabling sheet offers them in "
                              "a dropdown; --plan fills them pair by pair.")
+    parser.add_argument("--aixboms", metavar="PATH", action="append", default=[],
+                        type=Path,
+                        help="read the AixBOMS cabling documentation: an "
+                             "exported .csv or .xlsx, or a folder of them. "
+                             "Repeatable. It fills the end device and Rack "
+                             "(old) columns, gives --plan the END DEVICE's rack "
+                             "to balance the new pairs on instead of the old "
+                             "pair's name, and reconciles every port in BOTH "
+                             "directions - a port the documentation has and the "
+                             "switch does not is as much a finding as the other "
+                             "way round. Written out whole as "
+                             "aixboms-<stamp>.txt.")
     parser.add_argument("--read-new-switch", action="store_true",
                         help="read the --new-switch switches too, and keep the "
                              "plan off the ports that already have a device on "
@@ -648,7 +661,7 @@ def _report_options(args: argparse.Namespace, cfg: Config, run: _Run) -> ReportO
         new_switches=new_switch_names(args.new_switch), plan=run.plan,
         split=split, health=args.health_check, verify_sheet=run.verify_sheet,
         check_config=run.check_config, changes_since=run.changes_since,
-        preflight=run.preflight)
+        preflight=run.preflight, doc=run.doc)
 
 
 def _output_options(args: argparse.Namespace, stamp: str) -> OutputOptions:
@@ -670,6 +683,7 @@ class _Run:
     check_config: dict[str, str] | None = None
     changes_since: tuple[list[SwitchAudit], str] | None = None
     preflight: dict[str, str] | None = None
+    doc: aixboms.DocImport | None = None
 
 
 def _reads_generated(args: argparse.Namespace) -> bool:
@@ -788,8 +802,35 @@ def _prepare(args: argparse.Namespace, console: Console) -> _Run:
                       "cabling sheet - add --migration-sheets for them to have any "
                       "effect.[/yellow]")
     creds, dvr_creds = _credentials(args, cfg)
+    doc = _read_aixboms(args, targets, console)
     return _Run(cfg, targets, creds, dvr_creds, plan, inputs.verify_sheet,
-                inputs.check_config, inputs.changes_since, inputs.preflight)
+                inputs.check_config, inputs.changes_since, inputs.preflight, doc)
+
+
+def _read_aixboms(args: argparse.Namespace, targets: list[SwitchTarget],
+                  console: Console) -> aixboms.DocImport | None:
+    """The AixBOMS exports, read before any switch is touched.
+
+    A file that cannot be read is a ConfigError and the run stops: the export
+    is the thing the plan places the new pairs with, and a run that silently
+    went on without it would produce a plan that LOOKS located and is not -
+    the same shape of failure as a DvR table that could not be read (D36).
+    """
+    if not args.aixboms:
+        return None
+    missing = [str(p) for p in args.aixboms if not p.exists()]
+    if missing:
+        raise ConfigError(f"--aixboms: no such file or folder: {', '.join(missing)}")
+    try:
+        imp = aixboms.read_exports(args.aixboms, [t.name for t in targets])
+    except aixboms.AixbomsError as exc:
+        raise ConfigError(f"--aixboms: {exc}") from None
+    if not imp.links:
+        console.print(f"[yellow]--aixboms: {imp.source} has no link rows this "
+                      f"tool could read ({imp.rows} row(s), "
+                      f"{len(imp.unplaced)} unplaced) - the plan will place on "
+                      f"the old pair's name as it did before.[/yellow]")
+    return imp
 
 
 def _named_targets(args: argparse.Namespace, cfg: Config,

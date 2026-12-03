@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from rich.console import Console
 
-from switch_migrator import config_check, drift, health, location, preflight, verify
+from switch_migrator import aixboms, config_check, drift, health, location, preflight, verify
 from switch_migrator.cabling_sheet import Sheet
 from switch_migrator.compare import compare_switch, resolve_binding_isids
 from switch_migrator.config import Config
@@ -62,6 +62,10 @@ class ReportOptions:
     split: LocationRules | None = None      # one cabling tab per location group
     health: bool = False
     verify_sheet: Sheet | None = None       # check the moved links on this sheet
+    # the cabling documentation (--aixboms): the end devices' racks for the
+    # allocator, the switches' own racks and the documented names for the
+    # sheets, and the reconciliation that says where the two sources disagree
+    doc: aixboms.DocImport | None = None
     # {new switch: generated config}: check the paste against its running-config
     check_config: dict[str, str] | None = None
     # (the plan's snapshot, its name): what changed on the old switches since
@@ -73,6 +77,11 @@ class ReportOptions:
 @dataclass
 class Report:
     comparisons: dict[str, list[VlanComparison]] = field(default_factory=dict)
+    # what the cabling documentation said, and where it disagreed with the
+    # switches - written out whole, because a reconciliation nobody can read
+    # back is not a check
+    doc_findings: list[aixboms.Finding] = field(default_factory=list)
+    doc_report: list[str] = field(default_factory=list)
     # the tables, in the order they are written, grouped by what produced them
     sections: dict[str, list[Table]] = field(default_factory=dict)
     plan: MigrationPlan | None = None
@@ -157,6 +166,51 @@ def print_config_check(results: list[config_check.CheckResult],
             console.print(f"  [red]MISSING[/red] {f.context}: {f.statement}")
 
 
+# how many of each kind of disagreement to print; the rest are in the file
+SHOW_DOC = 8
+
+
+def print_doc(imp: aixboms.DocImport, findings: list[aixboms.Finding],
+              missing: list[str], console: Console) -> None:
+    """What the documentation said, and where it does not match the switches.
+
+    Written to be read by someone who has to decide whether to plan from it.
+    The disagreements come first and in full count, because the whole point of
+    reading AixBOMS is the ports one of the two sources does not know about -
+    on the first switch that had both, that was 6 ports the switch had and the
+    documentation did not, and 2 the other way round.
+    """
+    tally = aixboms.counts(findings)
+    console.print(f"[bold]AixBOMS:[/bold] {len(imp.links)} documented link(s) on "
+                  f"{len(imp.switches)} switch(es) from {imp.source}, "
+                  f"{imp.containment} containment row(s) skipped, "
+                  f"{len(imp.unplaced)} row(s) unplaced")
+    off = sum(tally[s] for s in aixboms.ACTIONABLE)
+    colour = "bold red" if off else "bold green"
+    console.print(f"  [{colour}]{tally[aixboms.AGREE]} port(s) agree, {off} do "
+                  f"not[/{colour}]: {tally[aixboms.CONFLICT]} conflict, "
+                  f"{tally[aixboms.SWITCH_ONLY]} on the switch only, "
+                  f"{tally[aixboms.DOC_ONLY]} documented only")
+    for status in aixboms.ACTIONABLE:
+        rows = [f for f in findings if f.status == status]
+        for f in rows[:SHOW_DOC]:
+            console.print(f"  [yellow]{f.status}[/yellow] {f.switch} {f.port}: {f.detail}")
+        if len(rows) > SHOW_DOC:
+            console.print(f"  ... and {len(rows) - SHOW_DOC} more {status} - see "
+                          f"the AixBOMS file in the output folder")
+    if missing:
+        console.print(f"  [yellow]not in the export:[/yellow] {', '.join(missing)} - "
+                      f"their links keep placing on the old pair's location, not "
+                      f"the end device's rack")
+    for problem in imp.problems[:SHOW_DOC]:
+        console.print(f"  [yellow]export problem[/yellow]: {problem}")
+    if imp.unplaced:
+        console.print(f"  [yellow]{len(imp.unplaced)} row(s) could not be read as "
+                      f"a link[/yellow] - listed in full in the AixBOMS file; if "
+                      f"one of them is a real cable, the shapes in aixboms.py "
+                      f"need widening")
+
+
 def build_report(audits: list[SwitchAudit], fabric: FabricState, cfg: Config,
                  opts: ReportOptions, console: Console | None = None) -> Report:
     report = Report()
@@ -170,13 +224,25 @@ def build_report(audits: list[SwitchAudit], fabric: FabricState, cfg: Config,
     report.sections["audit"] = build_all(audits, fabric, report.comparisons,
                                          no_fabric=not opts.fabric_checked)
 
+    facts = None
+    if opts.doc is not None:
+        report.doc_findings = aixboms.reconcile(opts.doc, audits)
+        report.doc_report = aixboms.report_lines(
+            opts.doc, report.doc_findings, aixboms.undocumented(opts.doc, audits))
+        facts = aixboms.sheet_facts(opts.doc, report.doc_findings)
+        if console is not None:
+            print_doc(opts.doc, report.doc_findings,
+                      aixboms.undocumented(opts.doc, audits), console)
+
     if opts.migration_sheets:
         assign_port_uids(audits, keep=opts.plan.uids if opts.plan else None)
         if opts.plan is not None:
             report.plan = make_plan(
                 audits, opts.new_switches, opts.plan.layout,
                 Placement(mlt_name=cfg.plan.mlt_name, pins=opts.plan.pins,
-                          in_use=opts.plan.in_use))
+                          in_use=opts.plan.in_use),
+                locations=(opts.doc.locations(a.name for a in audits)
+                           if opts.doc else None))
             if console is not None:
                 print_plan(report.plan, console)
         sheets: list[Table] = []
@@ -185,14 +251,16 @@ def build_report(audits: list[SwitchAudit], fabric: FabricState, cfg: Config,
             # document, and one link on two sheets means one set of answers
             # gets lost
             sheets += build_cabling_by_location(audits, opts.split,
-                                                opts.new_switches, report.plan)
+                                                opts.new_switches, report.plan,
+                                                doc=facts)
             if console is not None:
                 console.print("Cabling sheet split by location:")
                 for line in location.describe(opts.split, [a.name for a in audits]):
                     console.print(f"  {line}")
         else:
-            sheets.append(build_cabling(audits, opts.new_switches, report.plan))
-            sheets.append(build_engineering(audits, report.plan))
+            sheets.append(build_cabling(audits, opts.new_switches, report.plan,
+                                        doc=facts))
+            sheets.append(build_engineering(audits, report.plan, doc=facts))
         if report.plan is not None:
             sheets += build_plan_tables(report.plan)
         report.sections["sheets"] = sheets

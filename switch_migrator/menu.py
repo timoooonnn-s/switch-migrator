@@ -28,6 +28,7 @@ from rich.panel import Panel
 from rich.table import Table as RichTable
 
 from switch_migrator import (
+    aixboms,
     anonymize,
     cabling_sheet,
     catalogue,
@@ -125,6 +126,10 @@ class Session:
     # the last migration-check MAC snapshot taken in this session (the
     # baseline the verification offers by default)
     mac_snapshot: Path | None = None
+    # the AixBOMS export read in this session, asked for once and kept: the
+    # end devices' racks for the plan, the switches' own racks and documented
+    # names for the sheets, and the reconciliation
+    doc: aixboms.DocImport | None = None
 
     @property
     def has_data(self) -> bool:
@@ -153,6 +158,10 @@ class Session:
         return {"inventory": self.inventory_path, "output_dir": self.output_dir,
                 "offline": self.offline_dir, "save_raw": self.save_raw,
                 "new_switch": self.new_switch, **what}
+
+
+# how many of an export's own problems to show at the prompt
+_SHOW_DOC_PROBLEMS = 5
 
 
 # asks for (switch, DvR) credentials; (None, None) when the user backs out
@@ -633,7 +642,7 @@ def _write_outputs(s: Session, console: Console, use: _UseCase) -> None:
         ReportOptions(fabric_checked=not use.no_fabric,
                       migration_sheets=use.migration_sheets,
                       new_switches=new_switch_names(s.new_switch), plan=use.plan,
-                      split=split),
+                      split=split, doc=s.doc if use.migration_sheets else None),
         console)
     console_report.render(report.tables, console, verbose=False)
     s.output_dir.mkdir(parents=True, exist_ok=True)
@@ -708,6 +717,7 @@ def _ask_targets_and_plan(s: Session, console: Console,
     """
     s.new_switch = _ask(console, "NEW switch(es), comma-separated (A,B = one vIST "
                                  "pair, A,B,C,D = two)", default=s.new_switch)
+    _ask_aixboms(s, console)
     plan = _ask_plan(s, console) if s.new_switch else None
     if plan is not None and (in_use := _ask_in_service(s, console, creds_fn)):
         plan = _replace(plan, in_use=in_use)
@@ -724,6 +734,36 @@ def action_sheets(s: Session, console: Console, creds_fn: CredsFn) -> None:
     _write_outputs(s, console, _UseCase(
         "migration-sheets", no_fabric=not s.collected_fabric,
         migration_sheets=True, plan=_ask_targets_and_plan(s, console, creds_fn)))
+
+
+def _ask_aixboms(s: Session, console: Console) -> None:
+    """The cabling documentation's export, asked for once per session.
+
+    Offered here rather than buried in the plan questions because it changes
+    three different things - where the plan puts the pairs, what the sheets
+    say is on each port, and whether the two sources are reconciled at all -
+    and because the plan is the thing it most affects (D37).
+    """
+    if s.doc is not None:
+        console.print(f"[dim]AixBOMS: {len(s.doc.links)} documented link(s) from "
+                      f"{s.doc.source} already read in this session.[/dim]")
+        if not _yes(console, "Read a different export?", default=False):
+            return
+    raw = _ask(console, "AixBOMS export (.csv/.xlsx or a folder; blank: skip - "
+                        "the plan then places on the old pair's name)", path=True)
+    if not raw:
+        return
+    try:
+        imp = aixboms.read_exports([_in_path(raw)], [t.name for t in s.selected])
+    except (aixboms.AixbomsError, OSError) as exc:
+        console.print(f"[red]{exc}[/red] - no documentation read")
+        return
+    s.doc = imp
+    console.print(f"[green]Read {len(imp.links)} documented link(s)[/green] on "
+                  f"{len(imp.switches)} switch(es), {imp.containment} containment "
+                  f"row(s) skipped, {len(imp.unplaced)} row(s) unplaced")
+    for problem in imp.problems[:_SHOW_DOC_PROBLEMS]:
+        console.print(f"  [yellow]{problem}[/yellow]")
 
 
 def _ask_plan(s: Session, console: Console) -> PlanSetup | None:

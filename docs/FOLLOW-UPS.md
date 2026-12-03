@@ -4,6 +4,10 @@ Work that is understood but waits on something, most important first. Each
 says what it waits on; the device output is listed in
 [CAPTURE-REQUESTS.md](CAPTURE-REQUESTS.md).
 
+Everything here is **decided and designed**. Something that might be worth
+building but has not been decided goes in [IDEAS.md](IDEAS.md) instead, so this
+list stays a list of work rather than a list of maybes.
+
 ## 1. The MAC check on flex-UNI new switches: confirm on real gear
 
 **Waits on:** C5 from work: a `LOCAL` row of `show i-sid mac-address-entry`.
@@ -38,33 +42,39 @@ Also: Avaya's ERS 5000 configuration guide says that series does not run LACP
 over SMLT. If B1 shows a 5000-series pair, an "LACP over SMLT" plan entry on
 it means the old side was static.
 
-## 3. AixBOMS import
+## 3. AixBOMS import — ~~waits on C3~~ **built 2026-12-03** (D37)
 
-**Waits on:** the user's go-ahead. The input arrived on 2026-12-03 (C3, CSV
-only and deliberately so - "the content per se is the same"), so this is now a
-feature waiting on a yes, not on a capture.
+`switch_migrator/aixboms.py`, `--aixboms <file|folder>`. See
+[REFERENCE.md](REFERENCE.md#the-cabling-documentation---aixboms) for what it
+does and `tests/fixtures/aixboms/README.md` for the evidence it was built on.
+What is left:
 
-Designed in council D5: classify values by shape, find our side of each row,
-reconcile against LLDP, and list unplaced rows instead of dropping them. What
-the real export adds to that design (D36, and the shape is written out in
-[CAPTURE-REQUESTS.md](CAPTURE-REQUESTS.md)):
-
-* the export is **hierarchical**, not flat - 170 rows for 16 links, each link
-  appearing six times (three nesting levels x RX and TX as separate strands),
-  plus 74 rows that are chassis-to-port children and not links at all. The
-  importer's first job is dedupe, not classification;
-* **our port** is the deepest non-empty `Von Kind*/Id` column matching
-  `…s<NN>x<PP>`, which answers R14;
-* **`End Elternidentität`** is the far end's rack position and is the
-  `Link.location` D26 needs;
-* **`End Port`** has no single format (`TX3b`, `CU15`, `e3aRX`, `SLOT`, `09`)
-  and should be carried as text, not parsed;
-* reconciliation has to be **bidirectional**. On the one switch where both
-  sources exist, AixBOMS is missing 6 of the switch's 18 live LACP ports and
-  has 4 the config does not present as servers. D5 only planned to report
-  unplaced export rows; the user's rule is *"whichever source lists more has
-  the right to be checked, just to be sure we don't miss an actual port"*, so
-  both directions are errors.
+* ~~**the "AixBOMS changes" list**~~ **cancelled 2026-12-03** (D38). R17 is
+  answered and the answer was that it is not wanted: the Cabling tab already
+  *is* the changes list, and the DC techs who update AixBOMS own that tool and
+  have their own process. A second sheet saying the same thing in a different
+  order is one more piece of paper to keep in step with the first.
+* **a channelised port** (`2/1/1`) has no known AixBOMS spelling: `s<NN>x<PP>`
+  carries a slot and a port and no third level. Such a port reconciles as
+  `SWITCH ONLY`, deliberately, rather than being matched to `2/1`. *Waits on*
+  an export that contains one.
+* **a real `.xlsx` export.** The reader is the same column logic over openpyxl
+  and is tested against a workbook the suite writes itself. C3 arrived as CSV
+  on purpose ("the content per se is the same"), so this is nice-to-have.
+* **the order of the racks** (**R24**, mostly answered 2026-12-03). The naming
+  is settled and company-wide: `zx-31.ua12.r1` is building, floor+room, rack,
+  height, so a locality group is one rack and the importer's key was right.
+  What is left is whether sorting the rack names walks them in the order
+  someone pushing a trolley would - the engineer is checking a rack map,
+  because which letter of `ua12` encodes the row is not certain. This affects
+  **ordering only, never grouping**: being wrong costs a longer walk, not a
+  wrong plan. Details in
+  [../council/OPEN-QUESTIONS.md](../council/OPEN-QUESTIONS.md#r24-how-the-rack-names-work--offered-by-the-engineer-and-yes-it-is-needed).
+* **the second source for `Link.location`.** Today a link the export does not
+  cover falls back to the old vIST pair's name. That is right far more often
+  than not, but a run with a partial export now mixes two kinds of locality
+  group in one allocation. Nothing has gone wrong with it; it is worth
+  watching on the first real plan that uses an export.
 
 ## 4. Smaller
 

@@ -400,6 +400,13 @@ A few behaviors worth knowing:
 * **Every collection is auto-snapshotted** to
   `<output>/snapshots/snapshot-<stamp>.json` (toggle in Settings). A crash
   costs nothing: option 8 lists the snapshots and reloads one by number.
+* **The AixBOMS export is asked for once.** Options 5 and 7 ask for it right
+  after the new switch names and before the plan questions, and the answer is
+  kept for the session (a blank skips it, and the plan then places on the old
+  pair's name as it always did). Unlike `--aixboms`, a file the menu cannot
+  read is reported and the action goes on - a menu is a conversation, and the
+  next prompt can correct it. See
+  [the cabling documentation](#the-cabling-documentation---aixboms).
 
 **All command-line flags below keep working unchanged** — the menu is an extra
 entry point, not a replacement, so existing scripts and cron jobs are unaffected.
@@ -646,9 +653,9 @@ follows `plan.mlt_name`), with a **Plan note** saying which rule placed it. It i
   devices that hung off one old pair stay on one new pair and an installer
   walks one rack at a time. The split is named once in *Plan notes* so it can
   be checked against the floor plan. Locality is read from `Link.location`,
-  filled from the old vIST pair — right while the new leaves go where the old
-  ones were, and overridden by the end device's real rack once the AixBOMS
-  importer supplies it. The share is a preference, not a cap: a group too big
+  filled from the end device's real rack when `--aixboms` is given, and from
+  the old vIST pair otherwise — right while the new leaves go where the old
+  ones were. The share is a preference, not a cap: a group too big
   for its share still falls through to the other pairs, and what fits nowhere
   is reported, never squeezed in.
 * **A new switch that is already in service** — devices on it already, rather
@@ -776,6 +783,89 @@ the configs follow.
 
 Only the flex-UNI (I-SID) form is generated so far; platform-VLAN config for
 the cases where you choose it is not built yet.
+
+### The cabling documentation (`--aixboms`)
+
+```bash
+switch-migrator -i switches.yaml --plan --new-switch new-a,new-b \
+  --aixboms exports/vsp-8404.csv
+```
+
+AixBOMS is the cabling documentation, and it has no API (D5) - so the input is
+the CSV or XLSX a person exports. `--aixboms` takes a file or a folder of them
+and is repeatable. It answers three things no switch can:
+
+1. **which rack the far end of each link is in**, which is what `--plan`
+   balances the new pairs on (D26). A place reads
+   `<building><floor+room>.<rack>[.<rack unit>]` - `zx-31.ua12.r1` is a height
+   in rack `ua12`, room 31 of building `zx` - and the **rack** is the locality
+   group, because that is what a technician walks to. The height is dropped
+   (two devices in one rack are one walk) and the room is not used (one room
+   can be 200 m² or more). Without an export the group is the OLD vIST pair's
+   name - a free and usually exact proxy, and wrong exactly when the new leaves
+   do not go where the old ones were;
+2. **which rack the old switch itself is in** - the Cabling tab's `Rack (old)`
+   cell, which has always been blank because no switch knows. It stays
+   editable;
+3. **what the documentation thinks is plugged in**, reconciled against what the
+   switch says - **in both directions**.
+
+**The export is not a list of links.** The first real one held 170 rows for 16
+links: the tree is repeated from each level (chassis, slot, port) and a fibre
+link is two strands with a row each, so every link arrives **six** times; 72
+further rows are the containment tree and 2 are chassis-level cables (the
+console and the OOB management port). The importer collapses all of that, and
+reports what it could not place rather than dropping it.
+
+**Both directions, because either source can be the one that is short.** On the
+first switch that had both, AixBOMS was missing 6 of the 18 ports the switch
+itself showed a server on, and documented 2 the switch showed nothing on. The
+statuses:
+
+| Status | What it means | What to do |
+|---|---|---|
+| `AGREE` | both sources name the same device | nothing |
+| `SWITCH ONLY` | the switch has a device on the port; the documentation has no row for it | check it is not missed - it still gets planned like any other link |
+| `DOC ONLY` | the documentation has a cable; the switch shows nothing on the port | verify at the rack. The finding names the patch cable number |
+| `CONFLICT` | LLDP's sysname and the documented device are different hosts | resolve before migrating |
+
+A `CONFLICT` is raised **only** against LLDP's sysname. A port's configured name
+is a free-text label the DC writes (`Qielz_lli7484-yx-92_Mfiht`), not a
+hostname, so comparing it with a documented hostname would mark every port a
+conflict and bury the real ones; it is printed in the detail for a person to
+judge instead. A short LLDP name and a documented FQDN of the same host agree.
+
+A switch the export does not cover is named once, not once per port: an export
+is of one switch or one rack, and a switch that is not in it has not had every
+cable undocumented - it has not been exported.
+
+Where it shows up:
+
+* the run prints the counts and every disagreement (the first eight of each);
+* `aixboms-<stamp>.txt` in the output folder holds all of it - the links as
+  read, the disagreements, the export's own problems and every unplaced row;
+* the **Cabling** tab's `End device` prefers the documented name (D6: AixBOMS,
+  else LLDP, else the port name) and keeps the switch's own view beside it when
+  it differs, so a wrong label is visible on the paper. `Rack (old)` arrives
+  filled. **No new columns** - it is A4 installer paper;
+* the **Engineering** tab gains one `AixBOMS` column carrying the status and
+  its detail (D6 puts the reconciliation there). It is written, never read
+  back: it is derived from the export each run.
+
+A file that cannot be read **stops the run**. That is deliberate, and it is the
+D36 lesson: a run that went on without it would produce a plan that looks
+located and is not.
+
+**Not built yet.** A channelised port (`2/1/1`) has no known AixBOMS spelling -
+`s<NN>x<PP>` has no third level - so such a port reconciles as `SWITCH ONLY`
+rather than being quietly matched to `2/1`. No real `.xlsx` export exists, so
+the XLSX reader is tested against a workbook of the same columns, not against
+AixBOMS. And nothing is written back, by decision: the Cabling tab already *is*
+the list of what to change in AixBOMS, and the DC techs who maintain it own
+that tool and have their own process, so a second sheet was dropped rather than
+deferred (D38). The patch cable numbers are read and land in the report file;
+whether they also belong on the Cabling tab - which is full at ten columns on
+one A4 page - is written up as idea I1 in [IDEAS.md](IDEAS.md).
 
 ### Splitting the cabling sheet by location (`--split-by-location`)
 
@@ -1409,6 +1499,9 @@ Output goes to `./output/` by default:
   `--health-check`, **Verification Summary** / **Verification** with
   `--verify-migration`,
 * `migration-commands-<timestamp>.txt` with `--migration-sheets`,
+* `aixboms-<timestamp>.txt` with `--aixboms` — the documented links as read,
+  the reconciliation in both directions, and every row the importer could not
+  place,
 * `config/old-1to1/<device>.cfg` (+ `<device>.isid-decisions.txt` for ERS) with
   `--extract-config` — **old** port numbers, for a 1:1 replacement on the same
   model, never for a move; `config/new/<new switch>.cfg` (+ decisions) with `--plan`; `config/mlt-blocks.cfg` with `--generate-mlt`,

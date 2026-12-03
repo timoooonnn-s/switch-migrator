@@ -39,6 +39,10 @@ _DESCRIPTIONS = [
                          "comparison."),
     ("migration-commands", "Commands to run on the NEW switch during the "
                            "window, and the config to apply."),
+    ("aixboms", "What the cabling documentation said: the links as read from "
+                "its export, the switches' and end devices' racks, and every "
+                "port where it and the switches disagree - in both "
+                "directions, plus any export row that could not be read."),
     ("snapshot", "The complete collected state as JSON. Every report in this "
                  "folder can be rebuilt from it without touching a switch."),
     ("manifest", "What the run actually did: every command sent to every "

@@ -212,6 +212,27 @@ def _configs(out: Path, state: WindowState) -> None:
             _when(blocks), ""))
 
 
+def _documentation(out: Path, state: WindowState) -> None:
+    """The AixBOMS reconciliation, which belongs to the plan: it is what said
+    whether the plan was made on the end devices' real racks or on the old
+    pair's name, and which ports the two sources disagree about."""
+    for path in sorted(out.glob("aixboms-*.txt")):
+        state.artefacts.append(Artefact(
+            PLAN, "cabling documentation read and reconciled", path, _when(path),
+            _doc_note(path)))
+
+
+def _doc_note(path: Path) -> str:
+    """The one line of the file that says whether anything disagrees."""
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("Reconciliation:"):
+                return line.removeprefix("Reconciliation:").strip()
+    except OSError:
+        pass
+    return ""
+
+
 def _mac_checks(out: Path, state: WindowState) -> None:
     for path in sorted(out.glob("mac-check-*.txt")):
         state.artefacts.append(Artefact(VERIFY, "MAC check report", path, _when(path)))
@@ -229,8 +250,8 @@ def _bundles(out: Path, state: WindowState) -> None:
         state.artefacts.append(Artefact(HANDOVER, "run manifest", path, _when(path)))
 
 
-_READERS = (_snapshots, _workbooks, _csv_exports, _configs, _mac_checks,
-            _bundles)
+_READERS = (_snapshots, _workbooks, _csv_exports, _configs, _documentation,
+            _mac_checks, _bundles)
 
 
 def read(output_dir: Path) -> WindowState:

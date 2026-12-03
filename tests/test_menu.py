@@ -655,9 +655,76 @@ def test_everything_plans_like_option_5_does(env):
     strictly less than option 5 under a name that promises more."""
     s = _session(env)
     M.action_collect(s, ScriptedConsole(["y", "y"]), _offline_creds)
-    M.action_everything(s, ScriptedConsole(["leaf-a,leaf-b", "y", "28", "4", "", "n"]),
+    # new switches, no AixBOMS export, plan? yes, 28 ports, 4 uplinks, no pins,
+    # not already in service
+    M.action_everything(s, ScriptedConsole(["leaf-a,leaf-b", "", "y", "28", "4",
+                                            "", "n"]),
                         _offline_creds)
     out = s.output_dir
     assert list(out.glob("migration-full-*.xlsx"))
     assert sorted(p.name for p in (out / "config" / "new").glob("*.cfg")) == \
         ["leaf-a.cfg", "leaf-b.cfg"]
+
+
+# ------------------------------ AixBOMS ------------------------------------
+
+def _export(path: Path, switch: str = "sw-voss") -> Path:
+    """A small AixBOMS export of the env fixture's VOSS switch."""
+    path.write_text(
+        '"Id","Von Kind Id","Von Kind2 Id","Von Port","Von Port Patchkabel",'
+        '"End Port Patchkabel","End Port","End Id","End Elternidentität",'
+        '"End Elternidentität2"\n'
+        f'"{switch}.dom","{switch}s01","","x07","","","SLOT","{switch}s01x07",'
+        f'"{switch}s01","zx-09.ub04.r1"\n'
+        f'"{switch}.dom","{switch}s01","{switch}s01x07","RX","501","601","TX1a",'
+        f'"srv-doc.dom","zx-09.ue01",""\n'
+        f'"{switch}.dom","{switch}s01","{switch}s01x07","TX","501","601","RX1a",'
+        f'"srv-doc.dom","zx-09.ue01",""\n', encoding="utf-8")
+    return path
+
+
+def test_the_menu_offers_the_aixboms_export_and_keeps_it(env, tmp_path):
+    """The menu is the default front end, so a feature only the CLI offers is
+    a feature the engineer does not have. Asked once, kept for the session."""
+    s = _session(env)
+    export = _export(tmp_path / "export.csv")
+    console = ScriptedConsole([str(export)])
+    M._ask_aixboms(s, console)
+    assert s.doc is not None
+    assert len(s.doc.links) == 1
+    assert s.doc.rack_of("sw-voss") == "zx-09.ub04"
+    # and it is not asked for again unless the engineer says so
+    again = ScriptedConsole(["n"])
+    M._ask_aixboms(s, again)
+    assert s.doc.source == "export.csv"
+
+
+def test_a_blank_answer_leaves_the_session_without_documentation(env):
+    s = _session(env)
+    M._ask_aixboms(s, ScriptedConsole([""]))
+    assert s.doc is None
+
+
+def test_an_unreadable_export_is_reported_and_the_session_goes_on(env, tmp_path):
+    """Unlike the CLI, where a named file that cannot be read stops the run,
+    the menu is a conversation: say what is wrong and ask again next time."""
+    bad = tmp_path / "bad.csv"
+    bad.write_text("name,port\nsw,1/1\n", encoding="utf-8")
+    s = _session(env)
+    console = ScriptedConsole([str(bad)])
+    M._ask_aixboms(s, console)
+    assert s.doc is None
+    assert "does not look like an AixBOMS" in console.file.getvalue()
+
+
+def test_the_menus_sheets_carry_the_documentation(env, tmp_path):
+    """End to end through the menu: option 5 with an export writes the
+    reconciliation file and the documented name onto the Cabling tab."""
+    s = _session(env)
+    M.action_collect(s, ScriptedConsole(["y", "y"]), _offline_creds)
+    s.doc = M.aixboms.read_exports([_export(tmp_path / "export.csv")],
+                                   [t.name for t in s.selected])
+    M.action_sheets(s, ScriptedConsole(["", "", "n"]), _offline_creds)
+    written = next(s.output_dir.glob("aixboms-*.txt")).read_text()
+    assert "sw-voss in zx-09.ub04" in written
+    assert "srv-doc.dom" in written

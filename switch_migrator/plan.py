@@ -140,12 +140,12 @@ class Link:
     # devices that sat together keep sitting together: a technician walks one
     # rack, and a pair of new leaves is cabled from the ports nearest it.
     #
-    # Filled today from the OLD vIST pair the link hung off ('gx-a/gx-b'),
-    # which is a free and usually exact proxy - the new leaves normally go
-    # where the old ones were. It is NOT right when the new leaves sit
-    # somewhere else, and then the real answer is the END DEVICE's rack, which
-    # only AixBOMS knows (R13/C5). The importer fills this field; the
-    # allocator needs no change when it does.
+    # Filled from the END DEVICE's rack when the AixBOMS export covers the
+    # port ('zx-31.ue05') - the real answer, and the only one that is right
+    # when the new leaves do not go where the old ones were. Without an export
+    # it falls back to the OLD vIST pair the link hung off ('gx-a/gx-b'), a
+    # free and usually exact proxy. Pass `--aixboms` to get the first;
+    # `attachments(audits, locations)` is where it enters.
     location: str = ""
 
     @property
@@ -385,9 +385,16 @@ class _Scan:
     labels: dict[tuple[str, int], str] = field(default_factory=dict)
 
 
-def attachments(audits: list[SwitchAudit]) -> tuple[list[Attachment], list[NotMoved], list[str]]:
+def attachments(audits: list[SwitchAudit],
+                locations: Mapping[tuple[str, str], str] | None = None,
+                ) -> tuple[list[Attachment], list[NotMoved], list[str]]:
     """Every old link that moves, grouped into attachments; what does not move and
-    why; and hints a human should look at."""
+    why; and hints a human should look at.
+
+    `locations` is {(old switch, old port): the END DEVICE's rack}, which only
+    the cabling documentation knows - the AixBOMS importer's output. A link it
+    covers keeps that location and the inference below never runs on it.
+    """
     scan = _Scan()
     peers = old_peers(audits)
     ports_by_switch = {a.name: {p.port: p for p in a.ports} for a in audits}
@@ -398,6 +405,10 @@ def attachments(audits: list[SwitchAudit]) -> tuple[list[Attachment], list[NotMo
             _scan_audit(scan, audit)
     _attach_lags(scan, peers, {a.name for a in audits})
     out = scan.out
+    if locations:
+        for att in out:
+            for link in att.links:
+                link.location = locations.get(link.key, link.location)
     _set_locations(out, peers)
     _set_sides([a for a in out if a.kind == SINGLE], peers)
     hints = _teaming_hints([a for a in out if a.kind == SINGLE])
@@ -412,9 +423,9 @@ def _set_locations(atts: list[Attachment], peers: Mapping[str, str]) -> None:
     and every single-homed port of either old switch share a group: they are
     the ports of one row of racks, and they should land on one new pair.
 
-    A link that already carries a location keeps it - that is the hook the
-    AixBOMS importer writes through, and a real end-device rack always beats
-    this inference.
+    A link that already carries a location keeps it - that is how the AixBOMS
+    importer's end-device racks survive, and a real rack always beats this
+    inference.
     """
     for att in atts:
         for link in att.links:
@@ -982,11 +993,12 @@ def _place_single(att: Attachment, switches: dict[str, _Switch], order: list[str
 # --------------------------------------------------------------------------
 
 def make_plan(audits: list[SwitchAudit], new_switches: list[str], layout: Layout,
-              placement: Placement | None = None) -> MigrationPlan:
+              placement: Placement | None = None,
+              locations: Mapping[tuple[str, str], str] | None = None) -> MigrationPlan:
     """The whole plan from the collected old switches."""
     if not new_switches:
         raise ValueError("a plan needs the new switch names (--new-switch A,B)")
-    atts, not_moved, hints = attachments(audits)
+    atts, not_moved, hints = attachments(audits, locations)
     plan = allocate(atts, new_switches, layout, placement)
     plan.not_moved = not_moved + plan.not_moved
     plan.hints = hints + plan.hints

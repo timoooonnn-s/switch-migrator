@@ -12,6 +12,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from switch_migrator import location, usage
+from switch_migrator.aixboms import Doc
 from switch_migrator.config_extract import extract_voss_config
 from switch_migrator.location import LocationRules
 from switch_migrator.models import (
@@ -115,7 +116,7 @@ PRINT_WIDTHS = (8, 30, 9, 16, 8, 9, 16, 9, 6, 30)
 # new port or MLT gets in its config (an MLT member: the MLT's).
 ENGINEERING_HEADERS = [
     *INSTALLER_HEADERS,
-    "Usage", "Why", "Type", "Neighbor (LLDP)",
+    "Usage", "Why", "Type", "Neighbor (LLDP)", "AixBOMS",
     "Old MLT ID", "LACP", "NEW MLT ID", "Plan note",
     "VLAN -> I-SID", "MAC addresses", "Media",
 ]
@@ -141,7 +142,8 @@ class _SheetRow:
 def build_cabling_by_location(audits: list[SwitchAudit],
                               rules: LocationRules,
                               new_switches: list[str] | None = None,
-                              plan: MigrationPlan | None = None) -> list[Table]:
+                              plan: MigrationPlan | None = None,
+                              doc: Doc | None = None) -> list[Table]:
     """A Cabling and an Engineering tab per location group.
 
     Deliberately NOT accompanied by a combined sheet. This is a document people
@@ -157,9 +159,10 @@ def build_cabling_by_location(audits: list[SwitchAudit],
     tables = []
     for group, names in groups.items():
         chosen = [by_name[n] for n in names]
-        tables.append(build_cabling(chosen, new_switches, plan, title=f"Cabling {group}"))
+        tables.append(build_cabling(chosen, new_switches, plan,
+                                    title=f"Cabling {group}", doc=doc))
         tables.append(build_engineering(chosen, plan, title=f"Engineering {group}",
-                                        cabling_title=f"Cabling {group}"))
+                                        cabling_title=f"Cabling {group}", doc=doc))
     return tables
 
 
@@ -224,13 +227,23 @@ def _sheet_rows(audits: list[SwitchAudit], plan: MigrationPlan | None) -> list[_
     return out
 
 
-def _end_device(p: PortState) -> str:
-    """What the installer looks for: the neighbour as the switch saw it, and the
-    port's configured name when it says something else."""
+def _end_device(p: PortState, documented: str = "") -> str:
+    """What the installer looks for, in D6's order: the AixBOMS name, else the
+    neighbour as the switch saw it, else the port's configured name.
+
+    The documented name comes first because it is the name on the rack label
+    and in the ticket - the one an installer can actually find. The switch's
+    own view is kept beside it when it says something different, so a wrong
+    label is visible on the paper rather than only in the reconciliation.
+    """
     neighbor = _neighbor(p)
     if p.name and p.name.lower() not in neighbor.lower():
-        return f'{neighbor} "{p.name}"' if neighbor else p.name
-    return neighbor
+        neighbor = f'{neighbor} "{p.name}"' if neighbor else p.name
+    if not documented:
+        return neighbor
+    if not neighbor or documented.split(".", 1)[0].lower() in neighbor.lower():
+        return documented
+    return f"{documented} ({neighbor})"
 
 
 def _module_note(module: str) -> str:
@@ -239,12 +252,18 @@ def _module_note(module: str) -> str:
     return f"new port needs {module}" if module else ""
 
 
-def _installer_cells(r: _SheetRow) -> list[object]:
+def _installer_cells(r: _SheetRow, doc: Doc | None = None) -> list[object]:
     """The ten leading cells - the same on both tabs."""
     notes = r.notes
     if r.severity != MUTED and (module := _module_note(r.module)):
         notes = f"{notes}; {module}" if notes else module
-    return [r.port.uid, _end_device(r.port), "", r.audit.name, r.port.port,
+    key = (r.audit.name, r.port.port)
+    device = _end_device(r.port, doc.devices.get(key, "") if doc else "")
+    # Rack (old) stays a cell the installer may correct, but it arrives filled
+    # when the documentation knows the switch's rack - which is the only source
+    # that does
+    rack_old = doc.rack_of(r.audit.name) if doc else ""
+    return [r.port.uid, device, rack_old, r.audit.name, r.port.port,
             "", r.move.new_switch if r.move else "", r.move.new_port if r.move else "",
             "", notes]
 
@@ -252,7 +271,8 @@ def _installer_cells(r: _SheetRow) -> list[object]:
 def build_cabling(audits: list[SwitchAudit],
                   new_switches: list[str] | None = None,
                   plan: MigrationPlan | None = None,
-                  title: str = "Cabling") -> Table:
+                  title: str = "Cabling",
+                  doc: Doc | None = None) -> Table:
     """The installer's sheet: one row per old port with something on it - which
     link (Port ID, end device), where it is (rack, switch, port), where it goes
     (rack, switch, port), Done when the cable has moved, and Notes.
@@ -260,8 +280,10 @@ def build_cabling(audits: list[SwitchAudit],
     With a `plan`, NEW switch and NEW port come pre-filled with the plan's
     proposal. Everything stays editable: what a human changes here is read back
     as a pin next time, and a ticked Done tells a verification mid-window which
-    rows have really moved. The rack columns are empty - no switch knows which
-    rack it is in.
+    rows have really moved. Rack (old) arrives filled when a `doc` (an AixBOMS
+    export) says which rack the switch is in, and empty otherwise - no switch
+    knows. Rack (new) is always the installer's to write: where the new pair
+    goes is a decision, not a record.
 
     Everything the engineer needs to configure the link is on the Engineering
     tab, row for row in the same order with the same leading columns.
@@ -279,7 +301,7 @@ def build_cabling(audits: list[SwitchAudit],
         t.choice_columns = {"NEW switch": sorted(set(new_switches))}
     rows = _sheet_rows(audits, plan)
     for r in rows:
-        t.add(_installer_cells(r), r.severity)
+        t.add(_installer_cells(r, doc), r.severity)
     _add_pack_list(t, rows, plan)
     return t
 
@@ -374,7 +396,8 @@ def _media(p: PortState) -> str:
 def build_engineering(audits: list[SwitchAudit],
                       plan: MigrationPlan | None = None,
                       title: str = "Engineering",
-                      cabling_title: str = "Cabling") -> Table:
+                      cabling_title: str = "Cabling",
+                      doc: Doc | None = None) -> Table:
     """The engineer's sheet: the Cabling tab's rows and leading columns, then
     what it takes to configure and check the link - and nothing twice.
 
@@ -387,8 +410,8 @@ def build_engineering(audits: list[SwitchAudit],
     t = Table(title, list(ENGINEERING_HEADERS))
     t.manual_columns = ["NEW MLT ID"]
     t.int_columns = ["NEW MLT ID"]
-    t.wrap_columns = ["End device", "Notes", "Why", "Plan note", "VLAN -> I-SID",
-                      "MAC addresses"]
+    t.wrap_columns = ["End device", "Notes", "Why", "AixBOMS", "Plan note",
+                      "VLAN -> I-SID", "MAC addresses"]
     t.console_columns = ["Port ID", "End device", "Old switch", "Old port",
                          "NEW switch", "NEW port", "Usage", "VLAN -> I-SID"]
     t.page_break_column = "Old switch"
@@ -399,8 +422,9 @@ def build_engineering(audits: list[SwitchAudit],
         p, move = r.port, r.move
         pairs = _pairs_cell(_carried(r)) or ("" if r.severity == MUTED else "(nothing read)")
         t.add([
-            *_installer_cells(r),
+            *_installer_cells(r, doc),
             p.usage, p.usage_evidence, r.kind, _neighbor(p),
+            doc.status.get((r.audit.name, p.port), "") if doc else "",
             p.mlt_id if p.mlt_id is not None else "",
             # carried to --generate-mlt, which must never invent LACP
             _fmt_bool(p.lacp, "yes", "no") if p.mlt_id is not None else "",

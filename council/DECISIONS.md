@@ -148,6 +148,9 @@ doc says host A, LLDP says host B).
 
 After the migration the tool writes the **AixBOMS changes** list — every
 record to edit by hand, old value → new value — because AixBOMS has no API.
+**Cancelled 2026-12-03 (D38):** the Cabling tab already is that list, and the
+DC techs who maintain AixBOMS own it and have their own process. The rest of
+D5 is built as D37.
 
 *Documentation Steward:* browser automation would save the export step.
 **Rejected:** needs credentials, breaks on UI changes, and the export is one
@@ -1771,3 +1774,161 @@ no AixBOMS row** and **4 AixBOMS rows the switch does not present as servers**.
 The user's instruction for that is bidirectional: *"whichever source lists more
 has the right to be checked"*, so the importer owes a report in both
 directions, not only D5's unplaced rows.
+
+## D37. The AixBOMS importer, and what the real export turned out to be (2026-12-03)
+
+Built on the engineer's yes, against the one real export (capture C3, CSV).
+`switch_migrator/aixboms.py`, `--aixboms <file|folder>`, 43 tests in
+`tests/test_aixboms.py`, the export kept as a fixture with its provenance in
+`tests/fixtures/aixboms/README.md`.
+
+### What the export is, which D5 did not assume
+
+**170 rows for 16 links.** Not one row per link, not even two: the export
+repeats the whole tree from each level (chassis, slot, port) **and** a fibre
+link is two strands with a row each, so every link arrives **six** times. 72
+further rows are the containment tree (chassis holds slot holds port), which
+arrives in exactly the same shape as a link, and 2 are chassis-level cables
+(the console `DSUB` and the OOB `MGMT` port) which are real links on no port
+that migrates.
+
+So the importer's first job is **dedupe**, not classification. D5 had
+classification right and never guessed the shape. A naive reader of this file
+plans 170 cable moves, 154 of which do not exist.
+
+### Decisions
+
+1. **The identity of a link is (our port, the far-end device, the patch
+   cables).** The strand is not part of it, and neither is the nesting level.
+   Everything else follows from that one rule.
+2. **Values are classified by shape, and the shapes rest on one fact:** an
+   AixBOMS id for something *inside* a chassis has no dot. `vsp-8404s01x10` is
+   a port, `vsp-8404.hostname` is the chassis. Without that rule
+   `host-x12.example.com` is port 12 and a hostname silently becomes a cable on
+   a port that does not exist. It is pinned by a test of its own.
+3. **The far end's rack has no column.** Where the end is a device it is one
+   level up (`End Elternidentität`); where the end is a port inside a slot
+   inside a chassis it is three (`End Elternidentität3`). It is found as the
+   first rack-shaped value in the chain, and the rack unit is dropped from the
+   key (`zx-31.ul06.r1` and `zx-31.ul12` are the same kind of thing and have to
+   compare), with the raw string kept for display. This answers **R13/R14/R15/
+   R16** together: one row per strand, the whole link per row rather than one
+   row per panel hop, and `…s<NN>x<PP>` with no brackets.
+   **Confirmed the same day (R24):** `zx-31.ua12.r1` is building `zx`, floor
+   and room `31`, rack `ua12`, height `r1`, and that is the naming concept
+   company-wide - so the middle part is the rack, which is what a technician
+   walks to, and the height is rightly dropped. Two consequences: the room is
+   **not** the group (it can be 200 m2), and the pattern was loosened so the
+   rack's first letter need not be `u`, since which letter encodes the row is
+   not yet confirmed and a site reading `aa12` would otherwise lose every
+   location silently. What is still open is the rack *order* - ordering only,
+   never grouping; see `OPEN-QUESTIONS.md` R24.
+4. **The switch's own rack comes from the containment rows** - the 72 rows a
+   dedupe-only importer would throw away. It fills the Cabling tab's
+   `Rack (old)`, the one cell in this tool whose comment has always read "no
+   switch knows which rack it lives in". It stays editable.
+5. **Reconciliation runs in both directions.** The field engineer's rule:
+   *"whichever source 'lists more' has the right to be checked, just to be sure
+   we don't miss an actual port."* D5 planned only to list the export's own
+   unplaced rows. On the one switch where both sources exist, that would have
+   reported nothing about the **6** live LACP ports the export has no row for
+   (1/4, 1/8, 1/18, 2/2, 2/4, 2/7) and only the **2** the other way (2/6,
+   2/24). Four statuses: `AGREE`, `SWITCH ONLY`, `DOC ONLY`, `CONFLICT`.
+6. **A `CONFLICT` is raised only against LLDP's sysname.** A port's configured
+   name is a free-text label the DC writes (`Qielz_lli7484-yx-92_Mfiht`), not a
+   hostname. Comparing it with a documented hostname would mark all 14 agreeing
+   ports a conflict and bury the one that matters, so the label is printed in
+   the detail for a person to judge instead. A short LLDP name and a documented
+   FQDN of the same host agree.
+7. **A switch the export does not cover is named once, not per port.** An
+   export is of one switch or one rack; a switch that is not in it has not had
+   every cable undocumented, it has not been exported. Reporting 50
+   `SWITCH ONLY` findings for it would drown the ports that really are missing.
+8. **An export that cannot be read stops the run.** Straight out of D36: a run
+   that quietly went on would produce a plan that *looks* located and is not -
+   the same failure as the DvR table that could not be read. A file that reads
+   but holds no link rows is a loud warning and the run continues on the old
+   fallback.
+9. **No new column on the Cabling tab.** It is A4 installer paper. `End device`
+   prefers the documented name (D6's order: AixBOMS, else LLDP, else the port
+   name) and keeps the switch's own view beside it when it differs, so a wrong
+   label is visible on the paper rather than only in the reconciliation. The
+   reconciliation itself gets one column on **Engineering**, where D6 put it;
+   it is written and never read back, being derived from the export each run.
+10. **`Link.location` is filled before the inference runs**, through
+    `attachments(audits, locations)`. A link the export does not cover keeps
+    the old vIST pair's name - an empty group would be worse than a proxy.
+    D26's allocator needed no change, which is what that hook was for.
+11. **Every lookup the rest of the tool makes is keyed on the name the RUN
+    uses, not the chassis id in the export.** The export says
+    `vsp-8404.hostname`; an inventory may say `vsp-8404`, `VSP-8404` or the
+    FQDN, and `Link.key` compares exactly. Keying on the export's own spelling
+    would have placed nothing, documented nothing and reported nothing - a
+    silent no-op of exactly the D36 kind, found by review rather than by a
+    test, and now pinned by one. `locations()` takes the run's switch names and
+    `sheet_facts` derives its lookups from the findings, which already carry
+    them.
+
+### Not done, and why
+
+* **The "AixBOMS changes" list** - D5's other half - waits on **R17**: who
+  updates AixBOMS after the migration and which fields change per record. The
+  importer holds everything the list needs; the destination is what is
+  undefined. Guessing it would produce a file nobody can act on.
+  **Superseded the same day: R17 was answered and the list is cancelled, not
+  deferred - see D38.**
+* **A channelised port** (`2/1/1`) cannot be written as `s<NN>x<PP>`, which has
+  no third level. Such a port reconciles as `SWITCH ONLY` - visible on the
+  sheet and in the run - rather than being quietly matched to `2/1`. The
+  alternative was inventing a spelling for a format nobody has seen.
+* **The `.xlsx` reader** is the same column logic over openpyxl, tested against
+  a workbook this suite writes. No real AixBOMS `.xlsx` exists yet, and C3 was
+  sent as CSV on purpose.
+* **Patch panels (R16) are assumed to be one row per link**, which is what this
+  export shows (`Von Port Patchkabel` and `End Port Patchkabel` on the same
+  row). If a panel ever gets its own row, it arrives as an unplaced row rather
+  than as a wrong link - which is the whole reason nothing is dropped.
+
+## D38. The AixBOMS changes list is cancelled, not deferred (2026-12-03)
+
+**R17 answered**, and the answer removes work rather than unblocking it. The
+engineer: *"The cabling sheet per se is an AixBOMS changes list. AixBOMS gets
+updated by the datacenter techs. They don't need an additional paper for that.
+They are in charge of the tool and have their rules and whatever how they do
+it."*
+
+So D5's second half - "after the migration the tool writes the **AixBOMS
+changes** list, every record to edit by hand, old value → new value" - is
+**dropped**. The reasoning, kept because a dropped feature is worth being able
+to re-argue:
+
+* **It would duplicate the Cabling tab.** Every value such a list would hold is
+  already on one row of it: the old switch and port, the new switch and port,
+  the end device, and - with `--aixboms` - the documented name beside them. A
+  second sheet would be the same facts in a different order, which then has to
+  be kept in step with the first.
+* **Its readers did not ask for it and own the tool.** The DC techs maintain
+  AixBOMS, with their own rules for how a record is edited. A list written by
+  someone who does not know those rules is not help, it is a second opinion on
+  paper.
+* **Paper has a cost.** D21/D22 fought the Cabling tab down to ten columns on
+  one A4 page because an installer carries it. Handing the same people a second
+  sheet undoes that on purpose.
+
+What is kept: the patch cable numbers are read, and they go in
+`aixboms-<stamp>.txt` beside the links. Whether they belong on the Cabling tab
+itself is **not** decided and is now written up as idea **I1** in
+[../docs/IDEAS.md](../docs/IDEAS.md) with what it would displace, at the
+engineer's request - *"maybe it makes sense to put it on there but I'd need to
+think that really out."* That file is new, and the distinction it draws is the
+point of it: FOLLOW-UPS is work that is decided and waiting; IDEAS is work
+nobody has decided they want.
+
+**And R17's place in the list was taken by R24**, raised by the importer and
+offered by the engineer in the same message: how the rack names actually work.
+The importer's rack shape (`<room>.<rack>[.<sub>]`, keyed on the first two) was
+read off one export. Which component a technician walks to decides whether a
+locality group is one rack or five - in the 8404's export, exactly that
+difference - so D26 could group confidently wrong rather than merely
+incompletely. Nothing is blocked: the importer reports every location it cannot
+read. The four questions are in `OPEN-QUESTIONS.md` R24.

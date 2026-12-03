@@ -48,6 +48,11 @@ def write_outputs(report: Report, audits: list[SwitchAudit], cfg: Config,
         written += write_config_extracts(audits, out, report.comparisons, cfg, console)
     if report.plan is not None:
         written += write_new_switch_configs(audits, report.plan, cfg, out, console)
+    if report.doc_report:
+        path = out / f"aixboms-{opts.stamp}.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(report.doc_report) + "\n", encoding="utf-8")
+        written.append(path)
     if opts.commands:
         path = out / f"migration-commands-{opts.stamp}.txt"
         path.parent.mkdir(parents=True, exist_ok=True)

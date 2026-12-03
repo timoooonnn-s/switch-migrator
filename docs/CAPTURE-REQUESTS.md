@@ -12,11 +12,11 @@ a sentence each and need no device, so they are first.
 | C4.5 | How many days before a window is the plan made, and is a fresh read of the old switches allowed on the night? | `--changes-since` and how stale a snapshot may be |
 | R9 | On a flex-UNI DC leaf, is it ever **VLAN** config rather than an I-SID? | the renderer's I-SID-by-default choice |
 | R18 | Which RHEL, and is the package index PyPI or an internal mirror? | a mirror could serve `fabric-weft` by name and close D13's dependency-confusion gap |
-| R14–R17 | AixBOMS columns: the exact shape of `switch(unit)x(port)`; one row per fibre strand or per link; do patch panels get their own rows; who updates it after a migration | the importer's design, before the export arrives |
+| ~~R14–R17~~ | AixBOMS columns: the exact shape of `switch(unit)x(port)`; one row per fibre strand or per link; do patch panels get their own rows; who updates it after a migration | **all answered 2026-12-03** - R14–R16 by the export itself (D37), R17 by cancelling what it blocked (D38). **R24** took its place: how the rack names work |
 
 ## Captures from work — one folder per switch, anonymised first
 
-### Arrived 2026-12-03 — C2, C4, C4.7, C6 and R21, and C3 in part
+### Arrived 2026-12-03 — C2, C4, C4.7, C6, R21 and C3
 
 The first production captures. What they found is **D36**; what is left is the
 table below. Six defects, each in a place the suite was green over, and the two
@@ -30,7 +30,7 @@ was generated with four of its twelve lines.
 | **C4.7** | both of the above, plus C6 | `timeout-time short` IS the standard (C6 and all 18 LACP ports of the 8404); the global `lacp enable` is already set on both switches |
 | **C6 / R21** | the MLT and port blocks in four shapes - tagged/untagged × MLT/no MLT - pasted verbatim | `plan.port_lines` is no longer a guess. `edge-port true` is out (R21 was right to suspect it), `bpduguard` is in, `slpp-guard` stays, `untagged-frames-discard` and `no flex-uni enable` were missing entirely, and the paste needs its own `y` |
 | **(new)** | the real header of `show dvr interfaces` from a 9.1 Controller | it spells the gateway column `GW IPv4`, not `GW-IPV4`, and nothing had ever read a real one |
-| **C3, partly** | AixBOMS export of the 8404, **CSV only** (deliberate: "the content per se is the same") | the importer's input shape, and `Link.location` - see below |
+| **C3** | AixBOMS export of the 8404, **CSV only** (deliberate: "the content per se is the same") | the importer, built the same day as **D37**: `--aixboms`. It answered R13-R16 and is kept as a fixture (`tests/fixtures/aixboms/`) - the shape is below |
 
 **What the AixBOMS export shows**, which D5 did not assume and the importer has
 to handle:
@@ -59,8 +59,9 @@ to handle:
 |---|---|---|
 | **C1** | A new FE switch fresh from your ZTP: `show running-config`, `show sys-info`, `show interfaces gigabitEthernet state`, `show isis interface`, `show interfaces gigabitEthernet auto-sense` | the baseline to subtract, which ports are NNI, and whether auto-sense is on when a switch arrives (`plan.auto_sense_off` is off by default since D36) |
 | **C5** | One production flex-UNI leaf's I-SID MAC table: `show i-sid mac-address-entry`, `show interfaces gigabitEthernet i-sid`, `show mlt` | the `LOCAL` FDB row the GNS3 image cannot produce |
-| **C3, the rest** | the **full** `show dvr interfaces` of a Controller, unmasked or masked at fixed width | the fixture's rows are reconstructed: the capture was anonymised by replacing digits with `**`, which shortens values and shifts every column to their right. The header is real and is what the parser needs, so this is nice-to-have, not blocking |
+| **(DvR)** | the **full** `show dvr interfaces` of a Controller, unmasked or masked at fixed width | the fixture's rows are reconstructed: the capture was anonymised by replacing digits with `**`, which shortens values and shifts every column to their right. The header is real and is what the parser needs, so this is nice-to-have, not blocking |
 | **B1–B3** | ERS from work: one ERS in an IST pair with an LACP/SMLT server, a standalone ERS access switch, and `show interfaces gbic-info` | no production ERS capture exists at all, and ERS is the main source platform |
+| **(AixBOMS, two small ones)** | an export as **`.xlsx`**, and any export holding a **channelised port** (`2/1/1`) | the XLSX reader is tested against a workbook the suite writes, not against AixBOMS; and `s<NN>x<PP>` has no third level, so a breakout port reconciles as `SWITCH ONLY` until an export shows how AixBOMS spells one (D37) |
 
 **Answered on 2026-11-30, nothing more needed:** C4.1 (ZTP sets
 `lacp smlt-sys-id`, so the generated file only names it and `--preflight` now
@@ -325,9 +326,15 @@ Unblocks: finding 3 as your company configures it (A2 shows the syntax; C2 shows
 your standard): `show running-config` — the MLT, port and I-SID sections are
 enough — plus `show lacp`.
 
-### C3. AixBOMS export (`OPEN-QUESTIONS` R13–R17)
-Unblocks: idea 8 (importer). One switch or one rack, CSV **and** Excel, the same
-switch as B1 if possible.
+### C3. AixBOMS export (`OPEN-QUESTIONS` R13–R17) — **arrived 2026-12-03**
+~~Unblocks: idea 8 (importer).~~ The CSV of the production VSP-8404 arrived and
+the importer is built on it (**D37**, `--aixboms`), which answered R13-R16. Only
+**R17** was answered the same day, by cancelling what it blocked: the Cabling
+tab already is the AixBOMS changes list and the DC techs own that tool (D38).
+So nothing of C3 is outstanding. Two small follow-ons would still help: an
+`.xlsx` export, and any export that holds a channelised port (`2/1/1`). What is
+newly open is **R24** - how the rack names work, which decides whether a
+locality group is one rack or five.
 
 ### C4. Standards to confirm
 | # | Question | Unblocks |

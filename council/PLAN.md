@@ -9,9 +9,9 @@ Revised 2026-11-19 after round 1 answers. Decisions referenced as D1–D8
 ```
 collect ──▶ facts ──────────────▶ plan ─────────────▶ render ──────────────▶ verify
  old switches    switch facts        allocator (D2)       per NEW switch:          against the plan
- new switches    + AixBOMS import    + human pins         I-SIDs, ports, MLTs (D3) + AixBOMS changes (D5)
+ new switches    + AixBOMS import    + human pins         I-SIDs, ports, MLTs (D3) against the sheet
  DvR fabric      + reconciliation    + validation         rack sheet, engineer
-                   (D5)                                   sheet (D6), verify cmds
+                   (D5/D37)                                sheet (D6), verify cmds
 ```
 
 Three verbs for the field engineer: **collect**, **plan**, **verify**.
@@ -111,15 +111,36 @@ PortState split, see D10) and a YAML plan file (replaced by the sheet, D10).
 **Done when:** one real old switch (C3) produces a plan you would accept
 with fewer than a handful of manual changes.
 
-### Phase 2 — AixBOMS (needs R13–R17, C5)
+### Phase 2 — AixBOMS — **built 2026-12-03** (D37)
+
+`switch_migrator/aixboms.py`, `--aixboms <file|folder>`.
 
 1. Importer (D5): xlsx + csv, value classification, side detection, TX/RX
-   merge, unplaced rows.
-2. Reconciliation; doc-only links become plan attachments.
-3. Rack sheet gains patch cable numbers and AixBOMS names.
+   merge, unplaced rows. **done** - and the export turned out to repeat the
+   whole tree from each level as well as splitting the strands, so one link
+   arrives six times. The first job is dedupe; D5 had not assumed that.
+2. Reconciliation. **done, and in both directions** - the field engineer's
+   rule, "whichever source lists more has the right to be checked". A
+   `DOC ONLY` link does not become a plan attachment: the switch has nothing on
+   the port, so there is nothing to move. It is a finding that sends a person
+   to the rack, which is what that case actually needs.
+3. Rack sheet gains patch cable numbers and AixBOMS names. **partly** - the
+   documented name is on the Cabling tab's `End device` (D6's order) and
+   `Rack (old)` arrives filled, which no switch could ever fill. The patch
+   cable numbers are read and written to `aixboms-<stamp>.txt` but are **not**
+   a Cabling column: it is A4 installer paper and the ten columns fill the page
+   (D21/D22). Putting them on it means dropping something else, which is the
+   engineer's call, not this tool's.
+4. ~~The **"AixBOMS changes" list** (D5's second half).~~ **cancelled** (D38).
+   R17's answer was that it is not wanted: the Cabling tab already is that
+   list, and the DC techs who maintain AixBOMS own it and have their own rules.
+   The patch cable numbers are read and reported; whether they belong on the
+   Cabling tab is idea I1 (`docs/IDEAS.md`).
 
-**Done when:** C3 + C5 of the same switch reconcile, and every row of the
-export is either placed or listed as unplaced.
+**Done when:** ~~C3 + C5 of the same switch reconcile~~ **met on 2026-12-03**
+with C3 and C4 of the same switch: 16 links read from 170 rows, every row
+placed or counted, and the disagreement reported both ways (6 ports the switch
+has and the export does not, 2 the other way).
 
 ### Phase 3 — config per new switch — **built 2026-11-25** (D3), **corrected against production 2026-12-03** (D36)
 
@@ -154,10 +175,11 @@ have typed, line for line, apart from documented differences.
 ### Phase 4 — verify against the plan
 
 1. `--verify-migration` reads the plan, not only the sheet.
-2. AixBOMS changes list (D5).
+2. ~~AixBOMS changes list (D5).~~ **cancelled 2026-12-03** (D38) - see phase 2.
 
-Phases 2 and 3 can swap, depending on which input arrives first: the AixBOMS
-export or the gold-standard config.
+~~Phases 2 and 3 can swap, depending on which input arrives first.~~ Both
+arrived on the same day and both are built; phase 2's last item was dropped
+rather than done, which is also a way for a phase to finish.
 
 ## Not now
 

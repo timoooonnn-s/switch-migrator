@@ -10,6 +10,7 @@
 | [ANONYMIZING.md](ANONYMIZING.md) | whoever sends output out of the building | `anonymize`: what it replaces, what it keeps, how to read its review list, and what it cannot do |
 | [CAPTURE-REQUESTS.md](CAPTURE-REQUESTS.md) | whoever can reach a lab or production | The device output the tool still needs, what each piece unblocks, and the results of the lab rounds so far |
 | [FOLLOW-UPS.md](FOLLOW-UPS.md) | whoever works on the tool | Open work that is designed but waits on something, and why |
+| [IDEAS.md](IDEAS.md) | whoever works on the tool | Things that might be worth building, where nobody has decided whether we want them - with what each would cost and displace |
 | [CONNECTIONS.md](CONNECTIONS.md) | whoever debugs a login | The session layer: ERS Ctrl-Y gate, paging, retries, console server |
 | [MAC-CHECK.md](MAC-CHECK.md) | whoever reads a MAC check | `migration-check`: commands, verdicts, what it cannot see |
 | [decisions/](decisions/) | whoever changes the MAC check | Its decision records |

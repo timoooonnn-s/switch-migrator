@@ -44,11 +44,15 @@ Inferred by the council, **please confirm or correct**:
 > are the uplinks) is `--new-uplinks`; R2 (old switch, then old port) is the
 > order; R3, R4, R5, R7, R8, R10, R11 and R12 are answered in the table and
 > built as D2/D10/D21/D26, and R8's "filled in order" was superseded by D26's
-> balanced split. What is genuinely still open here is **R6** (downstream
-> switches), the second half of **R9** (is it ever VLAN config on a flex-UNI DC
-> leaf), and all of **AixBOMS: R13-R17**. Those three are in the one list at the
-> top of [../docs/CAPTURE-REQUESTS.md](../docs/CAPTURE-REQUESTS.md); the finer
-> questions below are kept because they say what the answers have to cover.
+> balanced split. R6 (downstream switches) and **R13-R16** (AixBOMS) were
+> answered on 2026-11-30 and 2026-12-03 and are built as the
+> `downstream_switch_patterns` flag and D37's importer. What is genuinely still
+> open here is the second half of **R9** (is it ever VLAN config on a flex-UNI
+> DC leaf). The finer questions below are kept because they say what the
+> answers had to cover. **R17 was answered on 2026-12-03 by cancelling what it
+> blocked** (D38), so of the AixBOMS questions nothing is left open - but
+> **R24** opened in its place: how the rack names work, which is what decides
+> whether D26 groups the right links together.
 
 ### The port allocator (blocks phase 1)
 
@@ -110,23 +114,43 @@ are shared; start with (a).
 
 ### AixBOMS
 
-**R13. One real export**, CSV *and* Excel if possible, of **one switch** (or
-one rack). Blurred with same-length substitutes. Without it the importer is
-guesswork.
+**R13-R16 answered 2026-12-03 by the export itself** (capture C3, the
+production VSP-8404's CSV), and the importer is built on it: D37,
+`switch_migrator/aixboms.py`, `tests/fixtures/aixboms/README.md`.
 
-**R14. The exact shape of `switch(unit)x(port)`.** For example
-`gx-11-s72-p1(1)x(7)`? `gx-11-s72-p1 1x7`? Brackets literally? On a
-standalone Fabric Engine switch, what does "unit" become?
-
-**R15. Fibre (TX/RX).** One row per strand, so two rows per link?
-
-**R16. Patch panels.** Does a row describe the whole link (switch port →
-patch cable → … → patch cable → device port), or one row per hop through a
-panel?
+* **R13. One real export** - arrived, CSV only and deliberately so ("the
+  content per se is the same"). Kept as a fixture. No `.xlsx` yet, so the XLSX
+  reader is the same column logic tested against a workbook the suite writes.
+* **R14. The exact shape of `switch(unit)x(port)`** - no brackets and no
+  spaces: `vsp-8404s01x10` is port **1/10**. "Unit" is the **slot**, and the
+  stem is the chassis. A device with no slot layer (`zx-31-x40-01x08`) counts
+  as slot 1, which is what a standalone switch calls its only slot. Still
+  unknown: how a **channelised** port (`2/1/1`) is written - `s<NN>x<PP>` has
+  no third level, so such a port reconciles as `SWITCH ONLY` rather than being
+  matched to `2/1`.
+* **R15. Fibre (TX/RX)** - yes, one row per strand. And worse than that: the
+  export also repeats the whole tree from each level, so one link arrives
+  **six** times (3 levels x 2 strands). 170 rows carried 16 links.
+* **R16. Patch panels** - one row for the whole link, with both cable numbers
+  on it (`Von Port Patchkabel`, `End Port Patchkabel`). No per-hop rows in this
+  export. If a panel ever gets its own row it lands on the unplaced list, not
+  in a wrong link.
 
 **R17. After the migration, who updates AixBOMS,** and what changes per
-record — `von Kind ID` to the new switch/port, the patch cable numbers,
-anything else? (This becomes the "documentation changes" sheet.)
+record?
+**Answered 2026-12-03, and the answer is that the feature is not wanted**
+(D38). *"The cabling sheet per se is an AixBOMS changes list. AixBOMS gets
+updated by the datacenter techs. They don't need an additional paper for that.
+They are in charge of the tool and have their rules and whatever how they do
+it."*
+
+So D5's "documentation changes" sheet is **cancelled, not deferred**. The
+Cabling tab already carries every value such a list would hold - old switch and
+port, new switch and port, the end device, the patch cable numbers in the
+AixBOMS report beside it - and the people who would read it own AixBOMS and
+have their own process. A second sheet saying the same thing in a different
+order would be one more piece of paper to keep in step with the first, for
+readers who did not ask for it.
 
 ### Still open from round 1
 
@@ -171,13 +195,13 @@ some tables are parsed by column position.
 | C5 | AixBOMS | export of the same switch as C3 or C4 (R13) | Importer design, and a matched pair to test reconciliation against. **Now also the source of `Link.location`**: D26 balances the new pairs on the end device's rack, and AixBOMS is the only thing that knows it. Until it arrives the old vIST pair is used instead, which is right only while the new leaves go where the old ones were |
 | C6 | A finished Fabric Engine access port, as the DC really configures it | the port's own config block, verbatim - `interface gigabitEthernet 1/x` through `exit`, plus the MLT block if it is a LAG member | `plan.port_lines` is a guess reconstructed from one production port. R21 cannot be answered without it, and every generated access port in the estate carries whatever it says |
 
-**Status 2026-12-03:** **C2, C4 and C6 arrived** and are closed, along with
-C4.7 and R21; the AixBOMS export of the VSP-8404 (the C5 row here, C3 in
-`docs/CAPTURE-REQUESTS.md`) arrived as CSV. What they found is **D36**: six
-defects, four of them in code the test suite was green over. **C1** (a switch
-fresh from ZTP) is now the most valuable one outstanding - it is the only
-thing that can confirm the baseline the generated file subtracts. The ERS
-capture (C3 here, B1-B3 there) still waits on a retiring estate.
+**Status 2026-12-03:** **C2, C4, C6 and the AixBOMS export arrived** and are
+closed, along with C4.7, R21 and R13-R16. The captures found **D36** - six
+defects, four of them in code the test suite was green over - and the export
+became **D37**, the importer. **C1** (a switch fresh from ZTP) is now the most
+valuable one outstanding: it is the only thing that can confirm the baseline
+the generated file subtracts. The ERS capture (C3 in the table above, B1-B3 in
+`docs/CAPTURE-REQUESTS.md`) still waits on a retiring estate.
 
 The lesson worth keeping from this round: both parts that had never met a real
 switch were broken. The DvR parser could not read a real Controller's header at
@@ -293,3 +317,104 @@ nobody has asked for it yet.
 * **C4.7** the LACP standard — *not answered on purpose:* "I need to check
   that. Don't want to give you fake news." Now a capture request: one LACP
   member port's config and the global `lacp enable`, read off a finished leaf.
+
+
+## Round 7 — raised by the AixBOMS importer (2026-12-03)
+
+### R24. How the rack names work — offered by the engineer, and yes, it is needed
+
+The importer reads the far end's rack out of the export and hands it to the
+allocator as `Link.location`, which D26 balances **whole locality groups** onto
+whole new pairs so that "an installer walks one rack at a time". Which string
+is the group decides whether that promise holds, and right now it rests on a
+shape I read off one file, not on how the DC actually names things.
+
+What the export shows (anonymised, so the letters and digits are substitutes
+but the structure is real):
+
+```
+zx-31.uf10          zx-31.ue05      zx-31.uh03      zx-31.ua07
+zx-31.ua12.r1       zx-31.ul06.r1   zx-31.ul12.r1
+```
+
+and in one chain **both** `zx-31.ul12.r1` and `zx-31.ul12` appear, the second
+one level further out - so `zx-31` contains `ul12` contains `r1`. Three levels.
+
+**What the importer assumes today** (`aixboms._RACK`): the rack is the first
+two components, `zx-31.ul12`, and the third is detail to be dropped - because
+the same place arrives as `zx-31.ul06.r1` on one row and `zx-31.ul12` on
+another, and a locality group has to be able to compare the two. The raw string
+is kept for display.
+
+**The four things that would settle it:**
+
+1. **Which component is the thing a technician walks to?** If `ua12` is the
+   rack, today's key is right. If `zx-31` is the rack and `ua12` is a position
+   *inside* it, then the importer is splitting one rack into five groups, and
+   D26 would cable one new pair from five different racks while believing it
+   was doing the opposite. In the 8404's export that is the difference between
+   **one** locality group and **five**.
+2. **What is `.r1`?** A side of the rack (front/rear), a sub-rack, a rail? It
+   is dropped today. If it is something a technician would walk to separately,
+   dropping it is wrong.
+3. **Does sharing `zx-31` mean two racks are near each other** (a row, a room,
+   a suite)? If yes, nothing needs building: the room is the leading component,
+   so sorting on the key already puts the racks of one room next to each other
+   and the groups come out in walking order. If `zx-31` is a billing code or a
+   building with racks at both ends, the ordering is meaningless and D26 should
+   be told so rather than left to look sensible.
+4. **Is every rack named this way?** The shape the importer recognises is
+   `<something>.u<letter><digits>` with an optional third part. A rack named
+   any other way is classified as a host, so its links get **no** location -
+   which is reported per link as a problem, not silently dropped, but it does
+   quietly shrink how much of a plan is placed on real racks. One line saying
+   what the naming rule is would be enough to pin it.
+
+*Nothing is blocked on this* - the importer works and reports what it cannot
+read. What is at risk is only whether the groups it produces are the groups the
+DC would draw, and question 1 is the one that could make the plan confidently
+wrong rather than merely incomplete.
+
+---
+
+**Answered 2026-12-03 by the engineer**, three of four:
+
+> *"zx is the building. 31 is the floor and room. ua12 is the rack. r1 is the
+> 'rack height'. [...] Sharing zx-31 means they are in the same room. But this
+> room could be 200sqm or even more. And yes, this is the naming concept for
+> all the racks in our company."*
+
+1. **The rack is the middle part** - so the importer's key was right, and
+   `Link.location` is the rack a technician walks to. A locality group is one
+   rack. Confirmed, not changed.
+2. **`.r1` is a height inside the rack**, so dropping it is right: two devices
+   at two heights of one rack are one walk, and `zx-31.ul06.r1` and
+   `zx-31.ul12` had to be comparable anyway.
+3. **Same room is NOT the same place.** `zx-31` is building + floor + room, and
+   a room can be 200 m2 or more - so the room must not become the group, which
+   it is not. But it also means the *ordering* answer below matters more than
+   it would in a small room: two racks in one room can be 20 m apart.
+4. **The naming is company-wide**, so the shape is safe to build on.
+
+**Still open: the order of the racks**, which the engineer is checking against
+a rack map. *"afaik there are multiple rows that differentiate each other in
+the 'ua12' part but I am not sure if the u or the a is the component that
+'switches (first)'."*
+
+This affects **ordering only, not grouping**. D26 walks the groups in sorted
+order and hands each new pair a contiguous share, so the rack name's sort order
+decides *which racks land on which pair*, not whether a rack gets split. In the
+8404's export the racks are `ue05`, `uf10`, `uh03`, `ul06`, `ul12`: if the
+second letter is the row, sorting walks row by row, which is what someone
+pushing a trolley does. If the digits are the row, the current order crosses
+the room repeatedly. The consequence of being wrong is a longer walk, not a
+wrong plan.
+
+**Changed on the strength of this anyway** (`aixboms._RACK`): the rack pattern
+no longer requires the first letter to be `u`. Every rack in the one export
+began with it and the second letter varied, but with the row component
+unconfirmed, a site whose racks read `aa12` or `ba12` would have had every
+location silently reclassified as a hostname and lost. Two letters plus digits
+is still discriminating - no label of a real hostname looks like it - and that
+is pinned by a test for each direction. This is the `GW-IPv4` lesson applied
+before the fact rather than after it (D36).

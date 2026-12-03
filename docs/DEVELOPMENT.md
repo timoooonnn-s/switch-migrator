@@ -36,7 +36,8 @@ pass. In a checkout nothing skips.
 
 Fixtures come in two kinds, and every folder's README says which:
 
-* **Captured**: `voss/`, `voss_94/`, `voss_prod/`, `ers/`, `mac-check/`, and
+* **Captured**: `voss/`, `voss_94/`, `voss_prod/`, `ers/`, `mac-check/`,
+  `aixboms/` (the production AixBOMS export of capture C3), and
   `voss_94_lab3/`, the GNS3 9.4 lab rounds of docs/CAPTURE-REQUESTS.md, kept
   with their transcripts.
 * **Doc-derived, not captured from a device**: `voss_9x/`, `ers_boss8x/`,
@@ -73,6 +74,7 @@ switch_migrator/        # the migrator; `switch-migrator` on the command line
 ├── health.py           # pre-migration go/no-go, derived from collected state
 ├── location.py         # switch name -> site, and which sites share a sheet
 ├── cabling_sheet.py    # read the filled-in cabling sheet back (.xlsx/.csv)
+├── aixboms.py          # the cabling documentation's export: links, racks, reconciliation
 ├── mlt_generate.py     # cabling sheet -> new switches' MLT config blocks
 ├── verify.py           # post-migration: did every link come back up?
 ├── mac_check.py        # glue to migration_check: MAC snapshots + the MAC comparison

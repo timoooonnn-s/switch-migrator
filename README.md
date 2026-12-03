@@ -30,6 +30,7 @@ the walkthrough, in order, for the two people doing it.
 |---|---|---|---|
 | Weeks before | *(no extra flag)* | 3 | Does every VLAN on the old switches exist in the fabric? |
 | Days before | `--migration-sheets --plan --save-snapshot` | 5 | What moves where, what is on each port, and the config for each new switch |
+| | `… --aixboms EXPORT` | 5 | …and where the cabling documentation and the switches disagree about which port has what - in both directions |
 | New switches racked | `--preflight` | k | Does each generated config fit the switch it is for? |
 | After the paste *(still prep)* | `--check-config` | k | Did every line of the pasted config take? |
 | Window opens | `--changes-since SNAPSHOT` | d | What changed on the old switches since the plan? |
@@ -143,7 +144,8 @@ switch-migrator -c config.yaml -i switches.yaml
 
 # the three steps every migration has
 switch-migrator collect -i switches.yaml
-switch-migrator plan    -i switches.yaml --new-switch leaf-a,leaf-b
+switch-migrator plan    -i switches.yaml --new-switch leaf-a,leaf-b \
+                        --aixboms exports/      # the cabling documentation, optional
 switch-migrator verify  cabling.xlsx
 
 # collect once, then rebuild any report from the snapshot - no SSH
@@ -177,6 +179,7 @@ Everything lands in `./output/`. The ones you will actually open:
 | `config/new/<switch>.cfg` | `--plan` | The configuration for each new switch, for a person to paste |
 | `config/mlt-blocks.cfg` | `--generate-mlt` | The MLT blocks, from the cabling sheet as the technicians filled it in |
 | `migration-commands-<stamp>.txt` | `--migration-sheets` | The commands for the window, in order |
+| `aixboms-<stamp>.txt` | `--aixboms` | What the cabling documentation says, and every port where it and the switches disagree - in both directions |
 | `handover-<stamp>/` | `--handover` | Every file above plus an `index.html` tying them together |
 | `snapshot-<stamp>.json` | `--save-snapshot` | What the devices said, so any report can be rebuilt without SSH |
 
