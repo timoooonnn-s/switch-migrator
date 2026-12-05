@@ -8,10 +8,9 @@ a sentence each and need no device, so they are first.
 
 | # | The question | What it unblocks |
 |---|---|---|
-| C4.4 | ERS servers with LACP: is the **LACP key** an MLT id, or free-form? | idea 3 |
-| C4.5 | How many days before a window is the plan made, and is a fresh read of the old switches allowed on the night? | `--changes-since` and how stale a snapshot may be |
-| R9 | On a flex-UNI DC leaf, is it ever **VLAN** config rather than an I-SID? | the renderer's I-SID-by-default choice |
-| R18 | Which RHEL, and is the package index PyPI or an internal mirror? | a mirror could serve `fabric-weft` by name and close D13's dependency-confusion gap |
+| ~~C4.4~~ | ERS servers with LACP: is the **LACP key** an MLT id, or free-form? | **answered from documentation 2026-12-05, no decision needed:** free-form, and *bound* to an MLT id by a global `lacp key <key> mlt-id <mlt>` line. `parsers/ers_config` already reads that binding and the collector already uses it. What is left is **B1** confirming the spelling on a 4800/5900 release |
+| C4.5 | How many days before a window is the plan made, and is a fresh read of the old switches allowed on the night? | **narrowed 2026-12-05:** `--changes-since` is built, so only the *staleness policy* is open - should the tool warn when the plan's snapshot is older than N days, and what is N. There is no age check today. An idea, not a blocker |
+| R18 | Which RHEL, and is the package index PyPI or an internal mirror? | **neither half blocks anything (2026-12-05).** The RHEL *major* version is not used anywhere - the one RHEL-sensitive note (paramiko vs system crypto policy) already covers 8 and 9. PyPI-vs-mirror is a fact about your network that only you can state, and D13 already mitigates it with `--no-index` everywhere; a mirror would close it *for good*, which D13 records as your action |
 | ~~R14–R17~~ | AixBOMS columns: the exact shape of `switch(unit)x(port)`; one row per fibre strand or per link; do patch panels get their own rows; who updates it after a migration | **all answered 2026-12-03** - R14–R16 by the export itself (D37), R17 by cancelling what it blocked (D38). **R24** took its place: how the rack names work |
 
 ## Captures from work — one folder per switch, anonymised first
@@ -57,7 +56,7 @@ to handle:
 
 | # | What | What it unblocks |
 |---|---|---|
-| **C1** | A new FE switch fresh from your ZTP: `show running-config`, `show sys-info`, `show interfaces gigabitEthernet state`, `show isis interface`, `show interfaces gigabitEthernet auto-sense` | the baseline to subtract, which ports are NNI, and whether auto-sense is on when a switch arrives (`plan.auto_sense_off` is off by default since D36) |
+| **C1** | A new FE switch fresh from your ZTP: `show running-config`, `show sys-info`, `show interfaces gigabitEthernet state`, `show isis interface`, `show interfaces gigabitEthernet auto-sense` | **nothing is blocked on it** (2026-12-05): the baseline check is built as `--preflight`, reading the switch live. It would *verify* that path against a real ZTP'd box - which ports arrive NNI, and whether auto-sense is still on when a switch is handed over (`plan.auto_sense_off` is off by default since D36) |
 | **C5** | One production flex-UNI leaf's I-SID MAC table: `show i-sid mac-address-entry`, `show interfaces gigabitEthernet i-sid`, `show mlt` | the `LOCAL` FDB row the GNS3 image cannot produce |
 | **(DvR)** | the **full** `show dvr interfaces` of a Controller, unmasked or masked at fixed width | the fixture's rows are reconstructed: the capture was anonymised by replacing digits with `**`, which shortens values and shifts every column to their right. The header is real and is what the parser needs, so this is nice-to-have, not blocking |
 | **B1–B3** | ERS from work: one ERS in an IST pair with an LACP/SMLT server, a standalone ERS access switch, and `show interfaces gbic-info` | no production ERS capture exists at all, and ERS is the main source platform |
@@ -81,7 +80,9 @@ keep, **both** old 8404s are in the migration, and the AixBOMS CSV is the whole
 content.
 
 Also in `council/OPEN-QUESTIONS.md`, with the analysis behind each: the R-items
-above, and the ones already answered (R18–R23).
+above, and the ones already answered (R19-R24). **R18 is the exception** - its
+RHEL version and PyPI-vs-mirror halves are still unanswered, and were confirmed
+on 2026-12-05 to block nothing.
 
 ---
 
@@ -253,8 +254,12 @@ with `GATEWAY 0.0.0.0`).
 ## B — ERS / BOSS, from work (real gear)
 
 ### B1. One ERS that is part of an IST pair, with a server that uses LACP or SMLT
-Unblocks: idea 3 / review finding 2 (LACP, SMLT/SLT and IST on ERS). This is
+Unblocks: reading LACP, SMLT/SLT and IST off a real ERS pair - the Field
+Engineer's second finding in `council/REVIEW-2026-11-19.md`. This is
 `OPEN-QUESTIONS` C3, plus the commands the ERS side does not read today.
+(The old "idea 3 / review finding 2" numbering is kept out of this file from
+2026-12-05 on: there has never been a numbered list of ideas, and each seat in
+the review has its own finding 3.)
 
 ```
 show sys-info
@@ -284,10 +289,18 @@ K mlt-id M` - and how `show mlt` lists an LACP trunk. Also type `q` and Enter at
 ### B2. A standalone ERS access switch with LACP towards a server (if B1 has none)
 Same commands as B1.
 
-### B3. ERS modules: `show interfaces gbic-info`
+### B3. ERS modules: `show interfaces gbic-info` — **verifies, blocks nothing**
 Unblocks: D24 - which ERS links are fibre, DAC or a copper SFP, so the plan puts
 them on SFP ports and the pack list counts their modules. ERS prints no media
-type, so without this every ERS link is planned as copper.
+type in `show interfaces`, which is why the module table is read separately.
+
+**Corrected 2026-12-05:** this said "without this every ERS link is planned as
+copper", and that is no longer true. The command is collected
+(`commands.toml`), parsed (`ers_parsers.parse_gbic_info`) and applied
+(`collectors/switch.py:_apply_ers_modules`), with tests - but against
+`tests/fixtures/ers_doc_gbic`, which is **doc-derived**, like the rest of the
+ERS path. So B3 is a verification capture: it would show that a real module
+table parses, not enable the feature.
 
 Any ERS with at least one SFP/SFP+ in use (an uplink is fine), ideally one with
 a fibre or copper SFP towards an end device as well, and a stack if there is
@@ -309,9 +322,14 @@ how a stack numbers its ports.
 
 ## C — company outputs and standards (needs work)
 
-### C1. A new Fabric Engine switch, fresh from your ZTP
-Unblocks: idea 7 (baseline check) and finding 4. The lab node in A3 is
-*factory* default, which may differ from what your ZTP leaves behind.
+### C1. A new Fabric Engine switch, fresh from your ZTP — **verifies, blocks nothing**
+The baseline check it was written for is **built**: `--preflight` reads the new
+switch live and reports IS-IS / auto-sense-NNI ports, MLT id clashes, ports
+already up and I-SIDs that already exist (2026-12-05, see D3's amendment). So
+this is now a *verification* capture, not a prerequisite - it is the only thing
+that can show what **your ZTP** leaves behind, where the lab node in A3 is
+*factory* default and may differ. Worth taking when a switch is next prepped;
+nothing waits on it.
 
 ```
 show running-config
@@ -322,8 +340,8 @@ show interfaces gigabitEthernet auto-sense
 ```
 
 ### C2. A finished production leaf with an LACP server MLT
-Unblocks: finding 3 as your company configures it (A2 shows the syntax; C2 shows
-your standard): `show running-config` — the MLT, port and I-SID sections are
+Unblocks: the generated server MLT as your company configures it (A2 shows the
+syntax; C2 shows your standard): `show running-config` — the MLT, port and I-SID sections are
 enough — plus `show lacp`.
 
 ### C3. AixBOMS export (`OPEN-QUESTIONS` R13–R17) — **arrived 2026-12-03**
@@ -332,20 +350,45 @@ the importer is built on it (**D37**, `--aixboms`), which answered R13-R16. Only
 **R17** was answered the same day, by cancelling what it blocked: the Cabling
 tab already is the AixBOMS changes list and the DC techs own that tool (D38).
 So nothing of C3 is outstanding. Two small follow-ons would still help: an
-`.xlsx` export, and any export that holds a channelised port (`2/1/1`). What is
-newly open is **R24** - how the rack names work, which decides whether a
-locality group is one rack or five.
+`.xlsx` export, and any export that holds a channelised port (`2/1/1`).
+~~What is newly open is **R24**~~ - **R24 was answered in full on 2026-12-04**:
+the letters of `ua12` are the rack row and the number is the position along it,
+a locality group is one rack, and the walk is row-major
+(`plan._location_key`).
 
 ### C4. Standards to confirm
 | # | Question | Unblocks |
 |---|---|---|
-| C4.1 | Does ZTP set `lacp smlt-sys-id` (and the vIST) on new pairs, or is that by hand? A 9.4 switch warns on every `smlt`: "the same LACP smlt-sys-id must be configured on both sides". | whether the new-switch config must set or check it |
+| ~~C4.1~~ | Does ZTP set `lacp smlt-sys-id` (and the vIST) on new pairs, or is that by hand? | **answered 2026-11-30** (D33): ZTP sets it, so the generated file only names it and `--preflight` checks it per switch *and* across the pair (`preflight.check_pair`) |
 | C4.2 | ~~Does your ZTP leave access ports in auto-sense?~~ **Answered (2026-11-28):** the DC does not use auto-sense; it runs during ZTP only and is switched off by hand right after. | - |
-| C4.3 | An I-SID the DvR controllers attach to a VLAN that does **not** follow the 250/251/270/271/299 convention: reuse it, or stop and ask? (Today: reused and now marked `[!]`.) | finding 6 |
-| C4.4 | ERS servers with LACP: is the **LACP key** = an MLT id on ERS, or free-form? | idea 3 |
-| C4.5 | Old-switch snapshots: how many days before the window is the plan made, and is a fresh read on the night allowed? | idea 6 (changes since the plan) |
-| C4.7 | LACP towards servers: `timeout-time short` on the member ports (your lab builds use it), or the default? And does your ZTP set `lacp enable` globally? (A fresh 9.4 box has it off; `--preflight` now refuses LACP MLTs without it.) | the LACP lines of the generated config |
-| C4.6 | Still open from round 2: R6 (downstream switches), R19 (paper or tablet, language), R20 (how many real migrations so far). | prioritising |
+| ~~C4.3~~ | An I-SID the DvR controllers attach to a VLAN that does **not** follow the 250/251/270/271/299 convention: reuse it, or stop and ask? | **answered 2026-11-30** (D33): reuse it and keep the `[!]` mark - today's behaviour, confirmed |
+| ~~C4.4~~ | ERS servers with LACP: is the **LACP key** = an MLT id on ERS, or free-form? | **answered 2026-12-05 from BOSS documentation + the code that was already written to it** - see below the table |
+| C4.5 | Old-switch snapshots: how many days before the window is the plan made, and is a fresh read on the night allowed? | `--changes-since` is **built**; only a staleness warning is open (2026-12-05) |
+| ~~C4.7~~ | LACP towards servers: `timeout-time short` on the member ports, or the default? And does your ZTP set `lacp enable` globally? | **answered 2026-12-03 by capture C6** (D36): `timeout-time short` is on all 18 LACP member ports of the 8404 and the generator writes it; the global `lacp enable` is already there, so ZTP sets it and the file's own line is idempotent |
+| ~~C4.6~~ | Still open from round 2: R6 (downstream switches), R19 (paper or tablet, language), R20 (how many real migrations so far). | **all three are answered** - R6 2026-11-30 (D33, `downstream_switch_patterns`), R19 and R20 2026-11-29. Nothing is left under C4.6 (checked 2026-12-05) |
+
+**C4.4, answered 2026-12-05 without a device.** On BOSS the LACP key is its own
+number and is **bound** to an MLT id by a global line - `lacp key 20 mlt-id 2`
+in Extreme KB 000118263, which is one of the two documents `ers_config` was
+already written from - while the member ports carry only `lacp key <key>`
+(plus `lacp aggregation enable`, mode and timeout). So the answer is neither
+"it is the MLT id" nor "free-form and unrelated": **free-form, and mapped**, and
+a reader must not assume key = MLT id.
+
+The code already does the right thing, which is why this was never really a
+decision: `parsers/ers_config` keeps `lacp_key_mlt` (`key -> MLT id`) from that
+global line and reads both per-port spellings, and
+`collectors/switch.py:_lacp_bundles` puts the ports into the bound MLT when
+there is a binding. Where there is none it falls back to
+`LACP_KEY_MLT_BASE + key` (1000 + key) and **says so** in the MLT's `origin`
+("LACP key N, no MLT bound") rather than inventing an id silently.
+
+**What is genuinely left is B1, not a decision.** The documentation is for
+stackable ERS generally; nobody has confirmed that a 4800 or 5900 release of
+*your* estate prints the binding at all, or prints it in that spelling. A real
+pair's running-config settles it - and if a release turns out to print no
+binding, the fallback above is what a plan would be built on, which is exactly
+the thing to check rather than trust.
 
 ### C5. One production flex-UNI leaf's I-SID MAC table
 Unblocks: the MAC check on flex-UNI new switches (FOLLOW-UPS #1) - the
@@ -371,4 +414,3 @@ The port's own config block, verbatim - `interface gigabitEthernet 1/x` through
 ```
 show running-config  # the PORT and MLT sections, or just the one port's block
 ```
-

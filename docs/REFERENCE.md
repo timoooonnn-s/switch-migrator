@@ -800,10 +800,15 @@ and is repeatable. It answers three things no switch can:
    `<building><floor+room>.<rack>[.<rack unit>]` - `zx-31.ua12.r1` is a height
    in rack `ua12`, room 31 of building `zx` - and the **rack** is the locality
    group, because that is what a technician walks to. The height is dropped
-   (two devices in one rack are one walk) and the room is not used (one room
-   can be 200 m² or more). Without an export the group is the OLD vIST pair's
-   name - a free and usually exact proxy, and wrong exactly when the new leaves
-   do not go where the old ones were;
+   (two devices in one rack are one walk) and the room is never the group (one
+   room can be 200 m² or more). The groups are then walked in the order the DC
+   is laid out: it is built like a table, the **letters of `ua12` are the row**
+   of racks and the number is the position along it, so the row sorts first and
+   the number second - "near each other in the `u*` row is more important than
+   the numbers" (R24). Two rooms never interleave, because the room leads the
+   name. Without an export the group is the OLD vIST pair's name - a free and
+   usually exact proxy, and wrong exactly when the new leaves do not go where
+   the old ones were;
 2. **which rack the old switch itself is in** - the Cabling tab's `Rack (old)`
    cell, which has always been blank because no switch knows. It stays
    editable;

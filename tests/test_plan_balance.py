@@ -239,3 +239,80 @@ def test_the_halves_stay_within_one_port_of_each_other(singles, lags):
     first = used["leaf-1a"] + used["leaf-1b"]
     second = used["leaf-9a"] + used["leaf-9b"]
     assert abs(first - second) <= 1, used
+
+
+# --- which rack is next to which (R24, answered 2026-12-04) ------------------
+#
+# The data centre is a table: `<room>.<row><position>`, the letters are the ROW
+# of racks and the number the position along it. The engineer's rule: "near
+# each other in the U* row is more important than the numbers". These pin that
+# the walk follows the rows, and that it does not depend on every number being
+# written with two digits.
+
+def _order(*locations: str) -> list[str]:
+    return sorted(locations, key=P._location_key)
+
+
+def test_the_row_letter_is_read_before_the_number():
+    assert _order("zx-31.ub01", "zx-31.ua17", "zx-31.ua01") == [
+        "zx-31.ua01", "zx-31.ua17", "zx-31.ub01"]
+
+
+def test_a_rack_number_without_its_leading_zero_still_sorts_along_its_row():
+    """The one thing a plain string sort gets wrong: `ua2` after `ua10`, which
+    would split the row at whichever rack somebody typed short."""
+    assert _order("zx-31.ua10", "zx-31.ua2", "zx-31.ua1") == [
+        "zx-31.ua1", "zx-31.ua2", "zx-31.ua10"]
+    assert sorted(["zx-31.ua10", "zx-31.ua2"]) == ["zx-31.ua10", "zx-31.ua2"]
+
+
+def test_the_racks_the_real_export_names_walk_row_by_row():
+    assert _order("zx-31.ul12", "zx-31.ue05", "zx-31.uh03", "zx-31.ul06",
+                  "zx-31.uf10") == [
+        "zx-31.ue05", "zx-31.uf10", "zx-31.uh03", "zx-31.ul06", "zx-31.ul12"]
+
+
+def test_zx_s_two_tables_stay_whole():
+    """ZX is ua-uf 01-15 and ug-ul 01-17. Row order keeps each table
+    contiguous on its own, with nothing in the code about the split."""
+    first = [f"zx-31.u{row}{n:02d}" for row in "abcdef" for n in (1, 15)]
+    second = [f"zx-31.u{row}{n:02d}" for row in "ghijkl" for n in (1, 17)]
+    walk = _order(*(second + first))
+    assert walk == first + second
+
+
+def test_two_rooms_never_interleave():
+    """The room is the leading component, so a walk finishes one room before
+    starting the next even when both use the same row letters."""
+    assert _order("zx-31.ua01", "gx-14.ub17", "gx-14.ua01", "zx-31.ub17") == [
+        "gx-14.ua01", "gx-14.ub17", "zx-31.ua01", "zx-31.ub17"]
+
+
+def test_a_group_nothing_placed_sorts_first():
+    """Unchanged from the plain string sort: no location is the empty string,
+    and those groups are offered the first pair."""
+    assert _order("zx-31.ua01", "", "rack1-a/rack1-b")[0] == ""
+
+
+def test_the_pair_split_follows_the_rows_not_the_spelling():
+    """End to end, through `--aixboms` locations: four old pairs at ua2, ua10,
+    ua11 and ub1. Walked by row, the ua racks fill the first new pair; sorted
+    as text, `ua2` would fall after `ua11` and cross to the second."""
+    audits = [
+        s for i, rack in enumerate(("ua2", "ua10", "ua11", "ub1"), start=1)
+        for s in (_old(f"{rack}-a", f"10.0.{i}.1",
+                       peer=(f"10.0.{i}.2", f"{rack}-b"), singles=6),
+                  _old(f"{rack}-b", f"10.0.{i}.2",
+                       peer=(f"10.0.{i}.1", f"{rack}-a"), singles=6))
+    ]
+    locations = {(a.name, p.port): f"zx-31.{a.name.rsplit('-', 1)[0]}"
+                 for a in audits for p in a.ports}
+    plan = P.make_plan(audits, TWO_PAIRS, LAYOUT, locations=locations)
+    assert not plan.overflow, plan.overflow
+    rows = {}
+    for move in plan.moves:
+        rows.setdefault(move.link.location, set()).add(move.new_switch)
+    first = {"leaf-1a", "leaf-1b"}
+    assert rows["zx-31.ua2"] <= first, rows
+    assert rows["zx-31.ua10"] <= first, rows
+    assert rows["zx-31.ub1"] <= {"leaf-9a", "leaf-9b"}, rows

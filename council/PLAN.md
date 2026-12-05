@@ -156,9 +156,28 @@ MLT; one block per port instead of two phases), the 4xx/`f1nn` naming with a
 zero-padded port, and auto-sense off becoming opt-in. **Nothing is marked
 [UNVERIFIED] any more**: C6 carries `untagged-traffic mlt <id>` verbatim.
 
-Still open: the baseline check against a ZTP'd switch (**C1**) and the
-platform-VLAN form (**R9**). Golden-file tests now exist against the production
-captures, so C2's item is closed.
+**2026-12-04:** the platform-VLAN form (**R9**) is answered - *never*, every
+DC leaf is flex-UNI I-SID throughout - so it closed with no code and no
+renderer option (round 8 of
+[OPEN-QUESTIONS.md](OPEN-QUESTIONS.md#r9-second-half-when-is-it-platform-vlan-config-on-a-flex-uni-dc-leaf--never-closed-2026-12-04),
+D3 amended). Golden-file tests exist against the production captures, so C2's
+item is closed too.
+
+**2026-12-05, re-stated after reading the code:** the baseline check is
+**built**, and not as the "subtract a stored capture" design D3 drafted. It is
+`--preflight`, which reads the new switch *live* - port table, MLTs, I-SID
+endpoints, running-config, auto-sense - and reports before the paste: a port
+that runs IS-IS or that auto-sense has made a fabric link is an **ERROR**, an
+MLT id that already exists with other members is an **ERROR**, a port already
+up with a neighbour or already carrying an I-SID is a **WARN**, an I-SID the
+file would create that already exists is a **NOTE** (it is extended, which is
+fine). The generated file stays complete and idempotent rather than being
+subtracted, which is what keeps it re-pasteable.
+
+So **nothing is blocked on C1.** What C1 still buys is *evidence*: the lab node
+is factory default, and nobody has seen what this DC's ZTP actually leaves
+behind. It is a verification capture - a golden fixture for a path that exists
+- not an enabler. Phase 3 is complete and in use; C1 would confirm it.
 
 ### Phase 3 — config per new switch (needs R9–R12, C1, C2) — original list
 
@@ -166,7 +185,8 @@ captures, so C2's item is closed.
 2. Renderer: I-SID services, port blocks, MLT/SMLT (D3, corrected in D36).
    **done** - "phases I/II" was the original design and is gone: the DC pastes
    one block per port.
-3. Baseline check against C1. **open** - the last thing phase 3 waits on.
+3. Baseline check against C1. **built** as `--preflight` (live read, not a
+   stored baseline); C1 would verify it, not unblock it.
 4. Golden-file tests from C2. **done** (D36).
 
 **Done when:** the rendered file for one new switch matches what you would

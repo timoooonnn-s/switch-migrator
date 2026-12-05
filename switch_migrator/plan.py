@@ -32,6 +32,7 @@ hints; pin them by hand (round 2, R5).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
@@ -637,10 +638,42 @@ def _ports_needed(att: Attachment) -> int:
     return 1
 
 
-def _locality_key(att: Attachment) -> tuple[str, str, tuple[int, tuple[int, ...], str]]:
+# How rack names order (R24, answered 2026-12-04). The data centre is laid out
+# like a table: a rack is `<room>.<row><position>`, the letters name the ROW of
+# racks and the number is the position along that row - GX runs ua01 to ul17,
+# ZX is two tables, ua-uf 01-15 and ug-ul 01-17. The engineer's rule: "near
+# each other in the U* row is more important than the numbers", so the row
+# letter sorts first and the number along it second. The room is the leading
+# component, so two rooms never interleave.
+#
+# Why this is not a plain string sort, which would also put ue05 before uf10:
+# that only works while every number is written with the same number of
+# digits. One rack typed `ua2` instead of `ua02` and a string sort files it
+# after `ua10`, splitting the row - silently, and nowhere near this code. So
+# every run of digits compares as a number, the same idea as `port_sort_key`
+# for ports (which cannot be reused here: it keeps only the digits, and `ue05`
+# and `uf05` would then sort equal, losing the row).
+_DIGIT_RUN = re.compile(r"(\d+)")
+
+
+def _location_key(location: str) -> tuple[tuple[int, int, str], ...]:
+    """Rack order within a room: row letter first, then position along the row.
+
+    `re.split` on a capturing group alternates text and digits, always starting
+    with text, so text only ever meets text and a number only ever a number -
+    `(kind, number, text)` keeps the tuple one comparable type for both. An
+    empty location (nothing placed it) sorts first, as it did before.
+    """
+    return tuple((0, int(part), "") if at % 2 else (1, 0, part)
+                 for at, part in enumerate(_DIGIT_RUN.split(location.lower())))
+
+
+def _locality_key(att: Attachment) -> tuple[tuple[tuple[int, int, str], ...],
+                                            str, tuple[int, tuple[int, ...], str]]:
     first = min(att.links, key=lambda link: (link.old_switch,
                                              port_sort_key(link.old_port)))
-    return (first.location, first.old_switch, port_sort_key(first.old_port))
+    return (_location_key(first.location), first.old_switch,
+            port_sort_key(first.old_port))
 
 
 def _preferred_pair(atts: list[Attachment], pair_list: list[tuple[str, str | None]],

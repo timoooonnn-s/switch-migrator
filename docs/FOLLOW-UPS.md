@@ -8,6 +8,15 @@ Everything here is **decided and designed**. Something that might be worth
 building but has not been decided goes in [IDEAS.md](IDEAS.md) instead, so this
 list stays a list of work rather than a list of maybes.
 
+**Last verified against the code: 2026-12-05.** An entry here records what was
+true when it was written, and the code keeps moving - in two days three entries
+turned out to describe gaps that had since been closed (C1's baseline check,
+C4.4's LACP key, C4.5's `--changes-since`), each still listed as blocking.
+Re-reading this list against the code is therefore part of the work, not
+tidying: a stale "waits on" makes real work look blocked and sends somebody to
+ask for a capture nobody needs. What the 2026-12-05 sweep found is recorded in
+`council/OPEN-QUESTIONS.md` under "the staleness sweep".
+
 ## 1. The MAC check on flex-UNI new switches: confirm on real gear
 
 **Waits on:** C5 from work: a `LOCAL` row of `show i-sid mac-address-entry`.
@@ -36,7 +45,13 @@ until a real config is seen:
 * whether the generated config prints `ist enable peer-ip … vlan …` or
   `ist peer-ip …` followed by `ist enable` (both are read);
 * how `show mlt` lists a running LACP trunk that has no MLT bound;
-* `lacp key … mlt-id …` on 4800/5900 releases.
+* `lacp key … mlt-id …` on 4800/5900 releases. **C4.4 is answered as a design
+  question (2026-12-05):** the key is free-form and *bound* to an MLT id by that
+  global line (KB 000118263), `ers_config.lacp_key_mlt` reads it, and
+  `collectors/switch.py:_lacp_bundles` uses it - falling back to
+  `1000 + key` and saying so when a config carries no binding. What B1 settles
+  is whether your releases print the binding, and in that spelling; the
+  documentation covers stackable ERS in general, not these two models.
 
 Also: Avaya's ERS 5000 configuration guide says that series does not run LACP
 over SMLT. If B1 shows a 5000-series pair, an "LACP over SMLT" plan entry on
@@ -61,15 +76,13 @@ What is left:
 * **a real `.xlsx` export.** The reader is the same column logic over openpyxl
   and is tested against a workbook the suite writes itself. C3 arrived as CSV
   on purpose ("the content per se is the same"), so this is nice-to-have.
-* **the order of the racks** (**R24**, mostly answered 2026-12-03). The naming
-  is settled and company-wide: `zx-31.ua12.r1` is building, floor+room, rack,
-  height, so a locality group is one rack and the importer's key was right.
-  What is left is whether sorting the rack names walks them in the order
-  someone pushing a trolley would - the engineer is checking a rack map,
-  because which letter of `ua12` encodes the row is not certain. This affects
-  **ordering only, never grouping**: being wrong costs a longer walk, not a
-  wrong plan. Details in
-  [../council/OPEN-QUESTIONS.md](../council/OPEN-QUESTIONS.md#r24-how-the-rack-names-work--offered-by-the-engineer-and-yes-it-is-needed).
+* ~~**the order of the racks** (**R24**)~~ — **answered in full 2026-12-04 and
+  done.** The DC is a table, the letters of `ua12` are the row and the number
+  is the position along it, and *"near each other in the U* row is more
+  important than the numbers"*. `plan._location_key` sorts row-major with the
+  digit runs read as numbers, so the walk no longer depends on every rack
+  number being typed with two digits. Nothing left waiting. Details in
+  [../council/OPEN-QUESTIONS.md](../council/OPEN-QUESTIONS.md#r24-how-the-rack-names-work--offered-by-the-engineer-answered-in-full-2026-12-04).
 * **the second source for `Link.location`.** Today a link the export does not
   cover falls back to the old vIST pair's name. That is right far more often
   than not, but a run with a partial export now mixes two kinds of locality
@@ -82,9 +95,12 @@ What is left:
   both peers. C4.1 is answered twice over - both production captures carry it
   (`lacp smlt-sys-id 02:00:05:52:94:67` on the leaf,
   `02:00:07:8e:22:be` on the 8404), so it is ZTP's / the pair's, and the
-  running-config form is now known. What is still open is only whether
-  `--preflight` should compare it across a pair it reads live, which it does
-  today from `show lacp`.
+  running-config form is now known. ~~What is still open is only whether
+  `--preflight` should compare it across a pair.~~ **Nothing is open (checked
+  2026-12-05):** `preflight.check_pair` already compares the value across the
+  two peers of a vIST pair, and `_smlt_sys_id_findings` already refuses an LACP
+  SMLT on a switch that has none. This entry outlived its work - struck through
+  rather than deleted, so the sweep that found it leaves a trace.
 * ~~**LACP timeout**~~ **done, 2026-12-03** (D36). `timeout-time short` is in
   capture C6 and on all 18 LACP member ports of the VSP-8404 being migrated, so
   the generator writes it. C4.7 is answered: the global `lacp enable` is already

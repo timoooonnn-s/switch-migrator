@@ -75,3 +75,23 @@ EXTRA, "something on the switch the file didn't ask for", with no way to say
 "and it should be in the file next time". See the end of
 [../council/OPEN-QUESTIONS.md](../council/OPEN-QUESTIONS.md). Nobody has asked
 for it.
+
+**Sharper than that, found 2026-12-04** while writing up R9: a hand-made change
+at the **global** level is not even EXTRA - it is invisible. `config_check`
+reports EXTRA only for a non-global context the file configures, because the
+global level "holds far more than this file" and is deliberately exempt
+(`config_check.check`, the `if context:` guard). So a global line nobody asked
+for - a `vlan create`, a `vlan members add`, anything outside an `interface` or
+`i-sid` block - is neither MISSING nor EXTRA on the next check.
+
+That is correct for the rule as written: the alternative is reporting every
+global default the switch prints, which would bury the real findings. It does
+mean this idea is two ideas, and the cheaper one may be the better buy:
+
+* **the whole thing** - carry a hand-made change into the next plan. Needs a
+  decision about what a "parameter changed by hand" even is, and somewhere to
+  record intent;
+* **just see it** - let `--check-config` report global statements it did not
+  ask for, for a named list of global commands rather than all of them. Small,
+  self-contained, and turns a silent gap into a note. Still nobody has asked
+  for either.

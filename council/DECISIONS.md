@@ -50,7 +50,7 @@ MACs. Weaker evidence is shown, never acted on silently.
 because it looks redundant and isn't." **Adopted:** the plan validator
 refuses a dual-homed attachment that has a leg on only one peer.
 
-## D3 — Config is produced per NEW switch, in three blocks only (draft: R9–R11)
+## D3 — Config is produced per NEW switch, in three blocks only (draft: R9–R11; **R9 closed 2026-12-04**)
 
 One file per new switch, containing **only**:
 
@@ -67,10 +67,46 @@ baseline capture of the new switch exists (C1), it is used as a check:
 I-SIDs that already exist are not created again, and NNI / vIST /
 `auto-sense` ports are refused.
 
+**Built differently, and better (noted 2026-12-05).** The baseline is read
+**live**, not from a stored capture: `--preflight` reads the new switch as it is
+now and reports against the generated file (IS-IS or auto-sense-NNI port →
+ERROR, MLT id clash → ERROR, port already up or already carrying an I-SID →
+WARN, existing I-SID the file extends → NOTE), and `--read-new-switch` feeds
+ports already in use into the allocator (D32). The file itself is **not**
+subtracted: it stays complete and idempotent, so it can be re-pasted and
+re-read, and what the switch already has is reported to a human instead of
+silently omitted. C1 is therefore not a prerequisite for this check - it is the
+fixture that would prove the check against a real ZTP'd box.
+
 I-SID per VLAN, in order: explicit decision → the fabric's existing I-SID
 (DvR read) → `port-preparer`'s rule for a new service (lower prefix of the
 environment) **only if** a human has named the environment → otherwise a
 `[REVIEW]` placeholder, commented out.
+
+**Amended 2026-12-04 — R9's second half is answered, and the answer is "never".**
+R9 had been half-answered since round 2 ("the user's choice, I-SID by default"),
+which left open whether a VLAN on a DC leaf is ever plain platform-VLAN config
+instead of an I-SID service - and therefore whether the three blocks above are
+all of it. The engineer: *"each DC leaf looks like what I provided, so no"*, and
+no, a port does not carry both. So **there is no fourth block and no renderer
+option**: flex-UNI I-SID services are not the default form, they are the only
+one. The consequences are worth stating because they are what the question was
+for:
+
+* a `[REVIEW]` block has exactly **one** meaning - an I-SID nobody has decided
+  yet - and never the wrong *shape* for the service. Noted in `isid.py` so it
+  is not re-derived;
+* nothing is ever inferred from "the fabric has no I-SID for this VLAN". That
+  reading was the tempting one and it would have emptied the REVIEW list, which
+  is the only thing that makes an unresolved VLAN visible;
+* port choice in `--plan` needs no knowledge of VLAN form. The one branch of R9
+  that could have reached back into phase 1 (a port carrying a platform VLAN
+  *and* flex-UNI services, which would have had no single-port answer) does not
+  exist;
+* capture **C7** was written down for this and withdrawn the same day, unasked.
+
+D1's "flex-UNI only" is therefore not just the scope of the tool, it is the
+scope of the estate it runs on.
 
 *Critic:* LACP member-port syntax on VOSS is still unverified (no real
 running-config of an LACP port). **Accepted:** no LACP line is emitted until
@@ -1006,6 +1042,25 @@ pair wholly on its own new pair.
 * The split is reported once as a hint naming which old switches landed on
   which new pair — the one planning decision a human most wants to check
   against the floor plan, and the cabling sheet shows it one row at a time.
+
+**Amended 2026-12-04 (R24 answered in full).** "Locality order" now means
+what the data centre means by it. The DC is laid out like a table: a rack is
+`<room>.<row><position>`, the **letters are the row** of racks and the number
+is the position along it (GX runs `ua01` to `ul17`; ZX is two tables, `ua-uf`
+01-15 and `ug-ul` 01-17). The engineer's rule, verbatim: *"near each other in
+the U* row is more important than the numbers"* — so the row letter sorts
+before the number, which is what the old plain string sort already did, and
+only because every number in the one export is written with two digits. One
+rack typed `ua2` instead of `ua02` and a string sort files it after `ua10`,
+splitting the row. `plan._location_key` now compares runs of digits as numbers
+and the text between them as text, so the row leads and the position is read
+as a number; `port_sort_key` could not be reused, because it keeps only the
+digits and `ue05` and `uf05` would sort equal. No name seen so far orders
+differently than before. ZX's two tables stay whole and two rooms never
+interleave, both for free — the first from row-major order, the second because
+the room is the leading component — and both are pinned by tests rather than
+left to look right. See R24 in
+[OPEN-QUESTIONS.md](OPEN-QUESTIONS.md#r24-how-the-rack-names-work--offered-by-the-engineer-answered-in-full-2026-12-04).
 
 **Still open (R22 part 2):** `allocate` hands ONE `Layout` to every switch on
 `--new-switch`, and `PlanSettings` holds one global `ports`/`uplinks`/`media`,

@@ -11,6 +11,15 @@ candidate per offset. So resolution is, in order:
 
 Nothing is ever guessed: an unresolved VLAN becomes a REVIEW placeholder, never
 an auto-picked I-SID.
+
+A REVIEW outcome means ONE thing: an I-SID nobody has decided yet. It never
+means "this VLAN is not an I-SID at all" - R9 asked whether a VLAN on a DC leaf
+is ever plain platform-VLAN config instead of a flex-UNI service, and the
+answer (2026-12-04) is never: every DC leaf is I-SID throughout, so there is no
+other form for a service to take and no fifth outcome to add. Which also says
+why "the fabric has no I-SID for this VLAN" must not be read as "then it is a
+platform VLAN": that is exactly outcome 4, and reading it that way would empty
+the REVIEW list - the only thing that makes an unresolved VLAN visible.
 """
 
 from __future__ import annotations
