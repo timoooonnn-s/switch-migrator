@@ -65,6 +65,36 @@ def looks_like_ipv6(value: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# the prompt of a terminal session
+# ---------------------------------------------------------------------------
+# `fe-01:1#show vlan basic`, `gx-11-s72-p1:1(config-if)#flex-uni enable`,
+# `sw-1:1(elan:2500695)#c-vid 695 port 1/18`, a BOSS `switch-1>`. The host is
+# group 1, because this is also how the anonymiser LEARNS a name
+# (`anonymize._NAME_LINES`) and how `paste_log` finds the commands in a session
+# log - one spelling of the prompt for both, so neither can drift.
+#
+# The brackets are the part that matters. Until 2026-12-06 the anonymiser's own
+# pattern required the sigil straight after the optional unit number, so it
+# knew the enable prompt and not the config prompt - and a pasted config
+# session, every line of which is in `(config)` or `(config-if)`, carries the
+# switch's name on every one of them and nowhere else: no `sysname :` line, no
+# JSON key, nothing in the file name. A 326-line paste log went through the
+# anonymiser with the hostname on 138 lines, under a review list that said
+# nothing came through unchanged.
+#
+# A digit may start the host: a box that never got a name answers as its model
+# (`5520-24T-FabricEngine`). That one is replaced like any other, because the
+# model is in the capture under its own label (`show sys-info`) where it is
+# kept - so nothing a vendor needs is lost by renaming the prompt, and a gate
+# that keeps a hostname because it LOOKS like a model is a gate with a hole in
+# it the shape of whatever a site names its switches.
+PROMPT = re.compile(r"(?m)^(?P<host>[A-Za-z0-9][A-Za-z0-9._-]{2,})"
+                    r"(?::(?P<unit>\d+))?"
+                    r"(?:\((?P<mode>[^)\n]*)\))?"
+                    r"(?P<sigil>[#>])(?P<rest>.*)$")
+
+
+# ---------------------------------------------------------------------------
 # addresses people type: mail, web, DNS
 # ---------------------------------------------------------------------------
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?![\w.-])")
@@ -109,6 +139,42 @@ def domains(line: str) -> list[str]:
             continue
         out.append(token)
     return out
+
+
+# ---------------------------------------------------------------------------
+# the name of the file a capture was saved as
+# ---------------------------------------------------------------------------
+# `gx-11-s72-p1_show_mlt.txt`, `fe-01_show_running_config.txt`,
+# `node-b_config.txt`: the device, then the command, which is how a capture
+# saved by hand is named - D28 called it "the normal way", and this
+# repository's own lab fixtures are named like that.
+#
+# `anonymize_tree` learns a device from the FOLDERS a file sits in and never
+# from the file's own name, so a folder of hand-saved captures came out of the
+# anonymiser with the real switch in every file name - contents clean, review
+# list empty, "2 file(s) anonymised" on the console. D28 found the same leak
+# from the other side (a learned name was not replaced inside a file name,
+# because `_` is a word character) and fixed the replacing; nothing taught the
+# name in the first place when the file was the only place it appeared.
+#
+# Only the chunks BEFORE the command are a name, and only when a command is
+# there to mark them. Guessing further would be worse than not guessing: a
+# chunk learned by mistake is replaced everywhere in the capture's text, so
+# `basic` out of `show_vlan_basic` would rewrite the word wherever the switch
+# printed it. Where there is no marker this returns nothing and the file name
+# is left to the patterns that read the file's contents.
+_COMMAND_CHUNKS = frozenset({"show", "shw", "display", "dir", "running-config",
+                             "running", "config", "cfg"})
+
+
+def names_in_file_name(name: str) -> list[str]:
+    """The device a capture's file name starts with, '' if it does not."""
+    stem = name.rsplit(".", 1)[0] if "." in name else name
+    chunks = stem.split("_")
+    for at, chunk in enumerate(chunks):
+        if chunk.lower() in _COMMAND_CHUNKS:
+            return chunks[:at]
+    return []
 
 
 # ---------------------------------------------------------------------------

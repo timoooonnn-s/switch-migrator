@@ -18,11 +18,26 @@ lower-cased. Comments are ignored, which is also what keeps the commented-out
     EXTRA    the switch has it in a context the file configures, and the file
              did not ask for it - leftovers, or a default the switch prints.
              A note, not an error.
+
+The global level is exempt from EXTRA, because it holds far more than this file
+ever writes - and that exemption had a hole in it. A hand-made change at the
+global level was not EXTRA either, it was *invisible*: a `vlan create` typed
+during a window to get a server talking is neither missing (the file never
+asked for it) nor extra (the global level is not compared), so the next plan
+never learns of it and `--preflight` goes on comparing a file that has stopped
+describing the switch (idea I2, `docs/IDEAS.md`).
+
+So the global level is compared for a short, named list of command families -
+`WATCHED_GLOBAL` - rather than all of it. One of them is the whole reason this
+is worth doing: a platform VLAN. R9 settled that every DC leaf is flex-UNI
+I-SID throughout (2026-12-04), which makes a `vlan create` on one a deviation
+somebody made by hand rather than a shape the tool should expect.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -114,6 +129,12 @@ class CheckResult:
     present: int = 0
     findings: list[Finding] = field(default_factory=list)
     problem: str = ""               # the switch could not be checked at all
+    # the contexts the generated file configures - `interface gigabitethernet
+    # 1/18`, `interface mlt 401`, `i-sid 2500695 elan`. Kept because a reader
+    # of the findings cannot otherwise tell "on one port" from "on every port
+    # this file touches", and that is the difference between a `plan.port_lines`
+    # line and one port's exception (`adopt.py`).
+    file_contexts: tuple[str, ...] = ()
 
     @property
     def missing(self) -> list[Finding]:
@@ -148,14 +169,58 @@ def _present(statement: str, got: set[str]) -> bool:
     return not any(s.startswith(f"mlt {m.group(1)} member ") for s in got)
 
 
-def check(switch: str, generated: str, running: str) -> CheckResult:
-    """Every statement of `generated` against `running`."""
+# The global command families compared against the file, and nothing else at
+# that level. Each is here because the generated file is the authority on it
+# and a hand-made one will not survive the next plan:
+#
+#   vlan create / vlan members / vlan i-sid  a platform VLAN. A DC leaf is
+#       flex-UNI I-SID throughout (R9), so one of these is either ZTP's (the
+#       onboarding and B-VLANs, which `excluded_vlans` already lists) or
+#       somebody's hand during a window.
+#
+# `mlt` is deliberately NOT in the list, though the file writes global `mlt`
+# lines. A new leaf's vIST is an MLT, ZTP owns it, and it would be a note on
+# every switch on every run - and a note that fires every time is one the
+# reader learns to skip, which costs the ones that mean something.
+WATCHED_GLOBAL: tuple[str, ...] = ("vlan create", "vlan members", "vlan i-sid")
+GLOBAL = "(global)"
+# `vlan create 40 ...`, `vlan i-sid 40 20040`, `vlan members add 40 1/4`: the
+# VLAN is the first number after the family, whether or not an `add`/`remove`
+# stands in between.
+_VLAN_AT = 2
+
+
+def vlan_of(statement: str) -> int | None:
+    """The VLAN a watched global statement is about, if it names one."""
+    for token in statement.split()[_VLAN_AT:]:
+        if token.isdigit():
+            return int(token)
+    return None
+
+
+def _watched(statement: str, ignore_vlans: frozenset[int]) -> bool:
+    if not statement.startswith(WATCHED_GLOBAL):
+        return False
+    vlan = vlan_of(statement)
+    return vlan is None or vlan not in ignore_vlans
+
+
+def check(switch: str, generated: str, running: str,
+          ignore_vlans: Collection[int] = ()) -> CheckResult:
+    """Every statement of `generated` against `running`.
+
+    `ignore_vlans` is the site's `excluded_vlans`: the VLANs the tool never
+    plans and ZTP or the fabric owns (1, the IST VLAN, the B-VLANs). A watched
+    global statement about one of those is not a hand-made change, it is the
+    switch being a switch.
+    """
     result = CheckResult(switch)
     if not running.strip():
         result.problem = ("no running-config was read from the switch - it cannot "
                           "be checked")
         return result
     want, have = statements(generated), statements(running)
+    result.file_contexts = tuple(sorted(c for c in want if c))
     for context in sorted(want):
         got = have.get(context, set())
         for statement in sorted(want[context]):
@@ -163,13 +228,25 @@ def check(switch: str, generated: str, running: str) -> CheckResult:
             if _present(statement, got):
                 result.present += 1
             else:
-                result.findings.append(Finding(switch, context or "(global)",
+                result.findings.append(Finding(switch, context or GLOBAL,
                                                statement, MISSING))
         if context:          # the global level holds far more than this file
             result.findings += [Finding(switch, context, s, EXTRA)
                                 for s in sorted(got - want[context])
                                 if f"no {s}" not in want[context]]
+    result.findings += _global_extras(switch, want.get("", set()),
+                                      have.get("", set()), frozenset(ignore_vlans))
     return result
+
+
+def _global_extras(switch: str, want: set[str], have: set[str],
+                   ignore_vlans: frozenset[int]) -> list[Finding]:
+    """The watched global statements the switch has and the file did not ask
+    for. Computed outside the loop above: a file with no global statement of
+    its own still gets this check, and the switch's global level is one set
+    however many contexts the file has."""
+    return [Finding(switch, GLOBAL, s, EXTRA) for s in sorted(have - want)
+            if _watched(s, ignore_vlans) and f"no {s}" not in want]
 
 
 def load_generated(folder: Path) -> dict[str, str]:

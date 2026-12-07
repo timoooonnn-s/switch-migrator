@@ -451,6 +451,31 @@ def _modules(plan: MigrationPlan, moves: list[Move]) -> str:
                                                            key=lambda kv: (-kv[1], kv[0])))
 
 
+def _layout_note(plan: MigrationPlan) -> str:
+    """Which model the plan assumed, on the sheet a human reads.
+
+    One layout is planned onto every switch of a run, which is D30's decision
+    and the right one - per-model layouts would bloat `plan:` and the flags for
+    a case that has not happened. What D30 leaves open is that the assumption
+    is silent: a run that mixes a 24-port and a 48-port leaf plans servers onto
+    ports the smaller one does not have, or onto its uplinks, and the only
+    check that would catch it (`--preflight`) happens after this sheet is
+    printed. So the sheet says what was assumed and to which switches, which
+    turns a silent assumption into a sentence - and costs nothing.
+    """
+    layout = plan.layout
+    names = ", ".join(f.name for f in plan.fill) or "every --new-switch"
+    media = (" The RJ45/SFP split of its ports comes from `plan.media`."
+             if layout.mixed else "")
+    return (f"all of {names} planned as one model: {layout.ports} port(s) on slot "
+            f"{layout.slot}, the last {layout.uplinks} of them fabric uplinks and "
+            f"never planned, leaving {layout.access_ports} access port(s) "
+            f"(`plan.ports` / `plan.uplinks`).{media} A switch of a DIFFERENT "
+            f"model in this run is planned wrong - onto ports it has not got, or "
+            f"onto its uplinks. Check the port count of each before the sheet "
+            f"goes out.")
+
+
 def build_plan_tables(plan: MigrationPlan) -> list[Table]:
     """The plan at a glance: how full each new switch is and which modules its
     ports need, and what a human should look at before the sheet goes out.
@@ -473,6 +498,7 @@ def build_plan_tables(plan: MigrationPlan) -> list[Table]:
                  "error" if f.free < 0 else ("warn" if full else None))
     notes = Table("Plan notes", ["Kind", "Note"])
     notes.wrap_columns = ["Note"]
+    notes.add(["assumed", _layout_note(plan)])
     for problem in plan.problems:
         notes.add(["problem", problem], "warn")
     for item in plan.overflow:

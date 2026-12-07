@@ -221,6 +221,7 @@ Key settings in `config.yaml` (see the example file for full comments):
 | `excluded_vlans` | VLANs to skip (default 1, B-VLANs 4048–4059, IST VLAN, …). |
 | `excluded_vlan_names` | Name globs to skip, e.g. `quarant*` for a local quarantine VLAN. |
 | `unused_after_days` | How long a port must have been down to count as unused (default 30). |
+| `snapshot_stale_days` | How old a loaded snapshot may get before the tool warns that the ports may have moved since (default 7; `0` turns it off). Every load says the age regardless. |
 | `mac_cap` | Learned MACs kept per port in the sheets (default 10). |
 | `locations` | Maps switch names to sites, for `--split-by-location`. |
 | `ssh` | Timeouts, retries, parallel workers, legacy-algorithm support. |
@@ -930,10 +931,20 @@ migration-ready extract** to `<output>/config/old-1to1/<device>.cfg` for review 
 you build the new device. It keeps the **port / MLT / VLAN / I-SID** banner
 sections verbatim and drops everything else, so:
 
-* **neutralized by construction** — device identity and every secret (mgmt/OOB,
-  SNMP, RADIUS/TACACS, SSH/cert, syslog/NTP, boot flags, and the SPB/IS-IS core
-  identity: nick-name, system-id, manual-area) live in sections that are never
-  emitted, so nothing sensitive can leak;
+* **no secrets, no addresses, no fabric identity** — SNMP, RADIUS/TACACS,
+  SSH/cert, syslog/NTP, boot flags and the SPB/IS-IS core identity (nick-name,
+  system-id, manual-area) are printed in sections this file never keeps, and
+  that is checked over every VOSS capture in the repository rather than argued
+  from the mechanism. Two things the mechanism did **not** cover, found by
+  auditing the claim on 2026-12-06 (**D46**): VOSS prints `interface
+  mgmtEthernet mgmt` inside `PORT CONFIGURATION - PHASE II` and an addressed
+  VLAN interface inside `VLAN CONFIGURATION`, both kept sections — so those are
+  now dropped by name and listed in the header's `LEFT OUT`;
+* **but not anonymised** — it keeps, deliberately, the names a person typed:
+  the source switch in its header, and every port, MLT, VLAN and I-SID name in
+  its body. One of this repo's own captures has a port named after the
+  neighbouring switch. Run `switch-migrator anonymize` before the file leaves
+  the building; the header says so too;
 * **model-agnostic** — keys on the config's own section banners, so a flex-UNI
   leaf, a traditional `vlan i-sid` BEB, a BCB (almost nothing to keep) or an
   isolated VLAN-only box all work;
@@ -1134,8 +1145,75 @@ are not expected.
   exit code 1.
 * **EXTRA** - on the switch, in a port/MLT/I-SID the file configures, but not
   in the file: a leftover or a default worth a glance.
+* **EXTRA at `(global)`** - a platform VLAN the file knows nothing about:
+  `vlan create`, `vlan members` or `vlan i-sid` on a VLAN outside
+  `excluded_vlans`. A DC leaf is flex-UNI I-SID throughout (R9), so one of
+  these was configured by hand - during a window, most likely - and no later
+  plan will carry it unless somebody puts it there. The rest of the global
+  level is not compared: it holds the whole switch (D42).
 
 Sheets: **Config Check Summary** and **Config Check**. Works with `--offline`.
+
+#### Folding a hand-made change back in (`--adopt`)
+
+```bash
+switch-migrator --check-config --adopt
+```
+
+A window ends with the switch and the file diverged - that is what a window is
+("shut / no shut and eventually troubleshooting ... maybe then changing some
+parameters") - and the next plan starts from the file, so anything done by hand
+is lost unless somebody puts it back. `--adopt` writes what each switch has
+that its file does not to
+`<output>/config/adopted/<switch>.adopted.txt`, sorted three ways:
+
+* **to fold in** - a port, MLT or I-SID parameter. A statement the switch has
+  on *every* port the file configures is a standard line and belongs in
+  `plan.port_lines` / `plan.mlt_member_lines` in config.yaml: one line, every
+  future port on every switch. One on a single port is that port's exception.
+* **to decide first** - the global level. A platform VLAN on a flex-UNI leaf
+  (R9 says there is none), so the question is whether it should exist at all.
+* **never** - `isis`, `spbm`, auto-sense and link state (`shutdown` /
+  `no shutdown`), commented out with the reason. A UNI port that runs IS-IS is
+  an uplink, and `--preflight` calls one an ERROR; folding those in would put
+  IS-IS on a server port.
+
+**It is a worksheet, not a config.** Every context line in it is a comment, so
+it cannot be pasted - the switch already has all of it and another switch
+should not. It is `.adopted.txt` rather than `.cfg` for the same reason, and
+because `--check-config DIR` reads every `*.cfg` in a folder as a generated
+config. A switch with nothing extra gets no file. The flag needs
+`--check-config`; alone it is a config error (D44).
+
+### What did the switch say while you pasted? (`check-paste`)
+
+```bash
+switch-migrator check-paste paste.log                      # what it refused
+switch-migrator check-paste paste.log output/config/new/leaf-1a.cfg
+```
+
+`--check-config` asks the switch afterwards what it has, and infers what the
+paste missed. Two things it cannot see: a switch prints a setting and not its
+absence (so a rejected line and a line the switch simply does not print read
+the same), and a `(y/n)` question eats the next line of the paste as its answer
+- an eaten line configures nothing and leaves nothing behind to find.
+
+The switch said what it thought of every line *as it was typed*, in its own
+words, and your terminal kept it. Save the session log and this reads it:
+
+* **what it refused** - every command the switch answered with an `Error:`, a
+  `%` or a `Failure`, quoted, with the mode it happened in. Needs the log and
+  nothing else, so a log mailed after the fact is enough.
+* **what never ran** - with the generated `.cfg` named too, every statement of
+  the file in file order: ran clean, refused, answered with a note, or **never
+  echoed at all**. A `(y/n)` question eats the line *after* it, so look at the
+  statement above each of those.
+* **what you typed by hand** - commands in the log the file did not ask for.
+
+It reads files and connects to nothing: no inventory, no credentials, no
+config. Exit code 1 when something was refused or never ran. Run against the
+two 9.4 lab logs it reports five refusals on the first paste and none on the
+second - which is D36, read off the log alone.
 
 ### After: verification (`--verify-migration`)
 
@@ -1423,9 +1501,18 @@ Two flags matter when the captures come from a real site:
 
 A `.json` file - a `--save-snapshot`, a MAC snapshot, a manifest - is handled
 too, but by key rather than by line: JSON says what a name is with
-`"sysname": "..."`, which no line pattern sees. The anonymised snapshot still
-loads and still carries the same ports, VLANs, MLTs and uplinks, so a snapshot
-is a reasonable thing to hand over.
+`"sysname": "..."`, which no line pattern sees. A snapshot taken with
+`--extract-config` carries a whole running-config as one JSON string, newlines
+and all, and that string is lifted out and handled as the text it is (D45). The
+anonymised snapshot still loads and still carries the same ports, VLANs, MLTs
+and uplinks, so a snapshot is a reasonable thing to hand over.
+
+The files this tool writes itself go through the same gate and are learned from
+by name: a generated config, a neutralised extract, an I-SID worksheet and an
+adopted worksheet each name their switch in a header of ours, the generated
+config names the old switches and the SMLT peer in its one prose line, and its
+per-port comments name the **far end** of every link. A `.cfg` sent on its own
+- "is this config right?" - is the normal way all of that leaves.
 
 Still best effort for prose: a banner that names a customer in a sentence is a
 sentence, and no pattern knows that. The review list is what makes that

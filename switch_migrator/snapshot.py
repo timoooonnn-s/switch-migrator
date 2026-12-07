@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import fields, is_dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, get_origin
 
@@ -237,7 +237,55 @@ def load(path: Path) -> tuple[list[SwitchAudit], FabricState, dict[str, Any]]:
 def describe(meta: dict[str, Any], audits: list[SwitchAudit]) -> str:
     """One line for the console when a snapshot is loaded."""
     when = meta.get("created", "unknown time")
+    old = age(meta)
+    ago = f", {old.days} day(s) ago" if old is not None else ""
     reachable = sum(1 for a in audits if a.reachable)
-    return (f"snapshot from {when} (switch-migrator "
+    return (f"snapshot from {when}{ago} (switch-migrator "
             f"{meta.get('tool_version', '?')}): {len(audits)} switch(es), "
             f"{reachable} reachable")
+
+
+# How old a snapshot has to be before loading it says so. A snapshot is a
+# photograph of the old switches - which ports are up, what hangs off them,
+# which VLANs they carry - and a plan, a cabling sheet and a generated config
+# are all made out of it. Nothing in it ages visibly: a port that was moved
+# last week still reads as it did, and the sheet sends an installer to the
+# rack with a cable for a server that is not there any more.
+#
+# Seven days, because a week is the shortest period in which a data centre port
+# can move without the migration engineer hearing about it - the ordinary
+# change cycle - and because the number is the point at which the warning stops
+# being noise: prep work starts weeks before a window (the engineer, round 7),
+# so a snapshot that is one or two days old is the normal case and must say
+# nothing. `snapshot_stale_days: 0` in config.yaml turns it off.
+#
+# A warning and not an error on purpose. An old snapshot is still the truth
+# about the night it was taken, and re-reading 300 switches to refresh it is
+# the expensive, disruptive thing this file exists to avoid. The tool says how
+# old, and names the flag that answers the question it raises.
+STALE_AFTER_DAYS = 7
+
+
+def age(meta: dict[str, Any]) -> timedelta | None:
+    """How long ago the snapshot was taken; None when the stamp is unreadable.
+
+    `created` is written by `to_dict` and has been an ISO stamp in every format
+    this build reads, but a snapshot is a text file an engineer may have
+    edited, and a missing or mangled stamp must not stop the report that was
+    asked for - the age is a courtesy, not the data.
+    """
+    try:
+        return datetime.now() - datetime.fromisoformat(str(meta.get("created", "")))
+    except (TypeError, ValueError):
+        return None
+
+
+def staleness(meta: dict[str, Any], after_days: int = STALE_AFTER_DAYS) -> str:
+    """The warning for a snapshot old enough to have stopped being true, or ''."""
+    old = age(meta)
+    if after_days <= 0 or old is None or old.days < after_days:
+        return ""
+    return (f"This snapshot is {old.days} days old (over {after_days}): ports may "
+            f"have moved since, and the plan, the cabling sheet and the generated "
+            f"configs are all made out of it. --changes-since <this file> on a "
+            f"fresh read says what changed.")

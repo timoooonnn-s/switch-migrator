@@ -94,6 +94,11 @@ _HEADER = """\
 #   - uplink/MLT handling (see notes below) - those become the fabric uplink;
 #   - everything NOT translated (QoS, EAP, rate-limit, MSTP details, ...) is a
 #     separate step.
+#
+# NOT ANONYMISED: this draft carries the switch above, the VLAN names of the
+#   old box in its I-SID comments, and - on a management switch - the port
+#   names, which name end devices. Before it leaves the building run:
+#   switch-migrator anonymize <file> <copy>
 # ==========================================================================
 """
 

@@ -177,6 +177,14 @@ will know. Free prose — a note, a motd, a `[REVIEW]` comment someone typed —
 best effort. The `place` and `quoted` sections of the review list are what make
 that visible, and `--replace` is how it gets answered.
 
+A name is also only replaced if something **learned** it, and the read-back
+looks for the values that were replaced — so a name no learner reads is a name
+the leak check never looks for (D45). Four of the five leaks that found came
+out under a review list that reported nothing. The learners are listed in
+`_NAME_COLUMNS`, `_NAME_LINES`, `_NAME_LIST_LINES` and `_JSON_NAME_KEYS`, and
+anything this tool writes itself belongs in one of them, because we own the
+shape.
+
 It is also not a classifier. An LLDP SysDescr like `HPE ProLiant DL380 Gen10`
 is kept, because on switch gear that field is a hardware string — but on a
 server it can be whatever the admin put there, and nothing here can tell the
@@ -256,9 +264,30 @@ Four things, run over this repository's eleven capture sets:
 4. **The leak signal does not cry wolf.** 132 runs with random keys over all
    eleven sets reported nothing.
 
+5. **Nothing this tool WRITES keeps a device name.** One offline run with
+   every output flag on — configs, extracts, worksheets, CSVs, a commands
+   file, a manifest, a snapshot, a handover bundle — anonymised whole, and any
+   name left in a file or in a file name fails with the line.
+   `test_nothing_this_tool_writes_keeps_a_device_name`. This is the sweep that
+   found four of D45's five leaks: the first four checks above all run over the
+   capture sets, the files the tool *reads*.
+
+### JSON, and the config inside it
+
 A JSON file (`--save-snapshot`, a MAC snapshot, a manifest) is learned from by
 **key**, not by line: JSON says what a name is with `"sysname": "..."`, which
 no line pattern sees. The keys that hold this tool's own labels are excluded —
 `sources[].name` is `sys-info`, not a device — and the review list skips its
 quoted-free-text detector inside JSON, where every key and value is quoted and
 it otherwise reported 489 findings for one snapshot.
+
+A snapshot taken with `--extract-config` also keeps a **whole running-config**
+as one JSON string, where the newlines are `\n` escapes — so every
+line-anchored pattern here saw one enormous line and matched nothing in it
+(D45: the copy came out with `snmp-server name`, `prompt`, location, contact
+and two RADIUS keys in clear, while the addresses in it *were* replaced,
+because the address passes are the only ones that do not care where a line
+starts). Such a string is lifted out of the file, learned from and rewritten as
+the text it is, then encoded and put back — apart from the file around it, so
+its addresses are not rewritten twice and still match the same addresses in the
+`show lldp` capture beside it.

@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from switch_migrator.config import ConfigError, default_inventory, load_config, load_inventory
+from switch_migrator.snapshot import STALE_AFTER_DAYS
 
 MINIMAL = """
 dvr_controllers:
@@ -187,3 +188,17 @@ def test_a_console_port_template_that_is_not_a_number_is_a_config_error(tmp_path
     with pytest.raises(ConfigError) as caught:
         load_config(cfg_path, require_fabric=False)
     assert "does not make a TCP port number" in str(caught.value)
+
+
+def test_how_old_a_snapshot_may_get_is_configurable(tmp_path: Path):
+    """C4.5: the warning's threshold is the estate's change cycle, not ours.
+    `0` turns it off - a site that re-collects for every window does not need
+    telling, and a warning nobody needs is one more line to learn to skip."""
+    assert load_config(_write(tmp_path, "")).snapshot_stale_days == STALE_AFTER_DAYS
+    assert load_config(_write(tmp_path, "snapshot_stale_days: 14\n")
+                       ).snapshot_stale_days == 14
+    assert load_config(_write(tmp_path, "snapshot_stale_days: 0\n")
+                       ).snapshot_stale_days == 0
+    # a negative number is somebody meaning 'off', not every snapshot warning
+    assert load_config(_write(tmp_path, "snapshot_stale_days: -1\n")
+                       ).snapshot_stale_days == 0

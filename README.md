@@ -33,6 +33,8 @@ the walkthrough, in order, for the two people doing it.
 | | `… --aixboms EXPORT` | 5 | …and where the cabling documentation and the switches disagree about which port has what - in both directions |
 | New switches racked | `--preflight` | k | Does each generated config fit the switch it is for? |
 | After the paste *(still prep)* | `--check-config` | k | Did every line of the pasted config take? |
+| | `--check-config --adopt` | k | …and what does this switch have that its file doesn't - the worksheet for folding a hand-made change back into config.yaml |
+| | `check-paste LOG [FILE.cfg]` | - | What did the switch *say* while you pasted - what it refused, in its own words, and what never ran at all |
 | Window opens | `--changes-since SNAPSHOT` | d | What changed on the old switches since the plan? |
 | | `--health-check` | h | Is anything already broken that this would make worse? |
 | After the re-patch | `--verify-migration SHEET` | v | Did every link come back where it should? |

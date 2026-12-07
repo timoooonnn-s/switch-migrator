@@ -32,6 +32,7 @@ from switch_migrator import (
     location,
     mac_check,
     mlt_generate,
+    paste_log,
     paths,
     standard,
     usage,
@@ -133,9 +134,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--extract-config", action="store_true",
                         help="also pull each VOSS switch's running-config and "
                              "write a neutralized, migration-ready extract "
-                             "(port/MLT/VLAN/I-SID only, secrets & identity "
-                             "removed, uplinks annotated) to "
-                             "<output>/config/<device>.cfg. Review before use.")
+                             "(port/MLT/VLAN/I-SID only, no secrets and no "
+                             "addresses, uplinks annotated) to "
+                             "<output>/config/<device>.cfg. Review before use - "
+                             "it keeps port/VLAN/MLT names, so it is not "
+                             "anonymised.")
     parser.add_argument("--migration-sheets", action="store_true",
                         help="add the migration-day deliverables: a per-port "
                              "info sheet, a DC cabling sheet (connected ports, "
@@ -253,6 +256,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "statement of the file the switch does not have - a "
                              "rejected line scrolls past in a paste. The file "
                              "names are the switches to read.")
+    parser.add_argument("--adopt", action="store_true",
+                        help="with --check-config: write what each switch has "
+                             "that its file does not ask for to "
+                             "<output>/config/adopted/<switch>.adopted.txt, "
+                             "grouped by whether it can be folded back into "
+                             "config.yaml, needs a decision first, or must "
+                             "never be adopted (the fabric's own lines, link "
+                             "state). A window ends with the switch and the "
+                             "file diverged; the next plan starts from the file.")
     parser.add_argument("--preflight", nargs="?", const="", default=None, metavar="DIR",
                         help="before pasting: read every new switch with a "
                              "generated config in DIR (default <output>/config/new) "
@@ -668,7 +680,8 @@ def _output_options(args: argparse.Namespace, stamp: str) -> OutputOptions:
     return OutputOptions(output_dir=args.output_dir, stamp=stamp,
                          excel=not args.no_excel, csv=args.csv,
                          extract_config=args.extract_config,
-                         commands=args.migration_sheets, new_switch=args.new_switch)
+                         commands=args.migration_sheets, new_switch=args.new_switch,
+                         adopt=args.adopt)
 
 
 @dataclass
@@ -748,6 +761,13 @@ def _after_inputs(args: argparse.Namespace, targets: list[SwitchTarget],
     if args.check_config is not None:
         out.check_config, out.targets = _load_generated(
             args.check_config, "--check-config", args, out.targets, console)
+    elif args.adopt:
+        # Nothing to adopt FROM: the file is one half of the comparison, and
+        # without it there is no "what the switch has that the file does not".
+        raise ConfigError(
+            "--adopt goes with --check-config: it writes out what the check "
+            "finds on the switch and not in the generated config. Run "
+            "`switch-migrator --check-config --adopt`.")
     if args.preflight is not None:
         out.preflight, out.targets = _load_generated(
             args.preflight, "--preflight", args, out.targets, console)
@@ -939,6 +959,8 @@ def _collect_or_load(args: argparse.Namespace, run: _Run, opts: CollectOptions,
                       f"{snapshot_mod.describe(meta, audits)}")
         console.print("[yellow]No device was contacted: reporting from the "
                       "saved snapshot.[/yellow]")
+        if stale := snapshot_mod.staleness(meta, run.cfg.snapshot_stale_days):
+            console.print(f"[bold yellow]{stale}[/bold yellow]")
         # A snapshot carries facts; the policy on top of them is this run's.
         # Without this, a wrong `core_switch_patterns` was only fixable by
         # re-reading every old switch - inside the window, after the
@@ -1247,6 +1269,7 @@ _OFFLINE_VERBS: dict[str, Callable[[list[str]], int]] = {
     "anonymize": anonymize.main,          # a capture folder in, an anonymised one out
     "explain-config": explain.main,       # what the config generator emits, from the real code
     "commands": catalogue.main,           # every command it can send, from commands.toml
+    "check-paste": paste_log.main,        # a session log in, what the switch said back
 }
 
 

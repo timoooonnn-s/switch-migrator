@@ -118,6 +118,14 @@ excluded_vlans:
 # reported as a fault on a live cable.
 unused_after_days: 30
 
+# --- How old a saved snapshot may get ----------------------------------------
+# A snapshot is a photograph of the old switches, and the plan, the cabling
+# sheet and the generated configs are all made out of one. Nothing in it looks
+# older than it is: a port moved last week still reads as it did. Loading one
+# always says how old it is; past this many days it also warns, and names
+# --changes-since as the way to find out what moved. 0 turns the warning off.
+snapshot_stale_days: 7
+
 # --- Locations ----------------------------------------------------------------
 # Switch names carry the site in their prefix, so the DC cabling sheet can be
 # split per location (--split-by-location) without maintaining a second list of

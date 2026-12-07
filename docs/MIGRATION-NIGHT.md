@@ -99,13 +99,34 @@ a device plugged into a new port that is already configured simply comes up.
 Paste `config/new/<switch>.cfg` on each new switch (`enable`, `configure
 terminal`, paste, `end`). The file contains no line that asks a y/n question.
 
+**Turn on your terminal's session log first.** The switch answers each line as
+it is typed and that answer is the most precise thing you will ever get about
+this paste - afterwards it can only be inferred. The log costs nothing and
+makes the next command possible.
+
 ```bash
 switch-migrator --check-config         # menu: k, then a
+switch-migrator check-paste paste.log config/new/<switch>.cfg
 ```
 
 **MISSING** is a line the switch refused, or that was never pasted. Paste it
 by hand and check again. **EXTRA** is something on the switch the file didn't
-ask for: a leftover or a default. Take a look; it isn't an error.
+ask for: a leftover or a default. Take a look; it isn't an error - unless it
+says `(global)`, which is a platform VLAN somebody created by hand and no plan
+knows about.
+
+`check-paste` reads the session log and quotes what the switch refused, in its
+own words, plus any statement of the file that **never echoed at all** - the
+case `--check-config` cannot see, because a line that never ran leaves nothing
+behind to find. Run both: one reads the switch, the other reads what the
+switch said.
+
+**After a window where you changed something by hand**, add `--adopt` to the
+check: it writes what each switch has that its file does not to
+`config/adopted/<switch>.adopted.txt`, with the lines that belong in
+config.yaml separated from the ones only you can decide about. The next plan
+starts from the file, so a change nobody folds back is a change that comes
+undone (D44).
 
 ## 4. Print the Cabling tab
 

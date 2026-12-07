@@ -1987,3 +1987,407 @@ locality group is one rack or five - in the 8404's export, exactly that
 difference - so D26 could group confidently wrong rather than merely
 incompletely. Nothing is blocked: the importer reports every location it cannot
 read. The four questions are in `OPEN-QUESTIONS.md` R24.
+
+## D39. Four things built without asking (2026-12-05)
+
+The engineer: *"DO what you can without any inputs from my side!"* - after a
+sweep that had just established that every remaining item on the three waiting
+lists needs a capture from the estate or a decision from them. So the four
+decisions below (D40-D43) were taken without them, and each names what would
+reverse it. Three of the four had been written down already and parked for
+exactly this reason:
+
+| Built | Was parked as | Parked because |
+|---|---|---|
+| `check-paste` | REVIEW.md, *"one feature I recommend building, which no decision argues against"* | a new command surface, and D8 froze features |
+| the snapshot staleness warning | **C4.5**, *"an idea, not a blocker"* | nobody had picked N |
+| the global-level check | **I2**'s cheaper half, *"just see it"* | nobody had asked for either half |
+| the layout note on the Plan sheet | REVIEW.md recommendation 1 | *"a change to a deliberate decision's reasoning rather than a defect"* |
+
+None of them needs a device, a capture or an answer, which is why these four
+and not others: **B1**, **B2**, **B3**, **C5**, the per-port `fdb-entry` form
+and **C1** are all still waiting on output from the estate, and no amount of
+work here substitutes for it. Nothing was invented to fill the time.
+
+## D40. `check-paste`: the switch already said what it thought of every line (2026-12-05)
+
+`--check-config` asks the switch afterwards what it has and infers what the
+paste missed. That inference has a floor it cannot get under, and both halves
+of the floor are recorded in this file already:
+
+* a switch prints a setting, not its absence (D36's `_present` rules: an
+  admin-down port, auto-sense off, an MLT's tagging with no static members), so
+  a rejected line and a line the switch simply does not print read the same;
+* a `(y/n)` question eats the next line of the paste as its answer (D33), and
+  an eaten line configures nothing while leaving nothing behind to find.
+
+The switch said what it thought of each line *at the moment it was typed*, in
+its own words, and the transcript is kept anyway - `--save-raw` keeps the
+reads, and a console session keeps the paste. `switch-migrator check-paste
+<log> [<file.cfg>]` reads it and reports what was refused, quoted, and - with
+the file - every statement that never echoed at all.
+
+**It is evidence this repo already had.** Run against the two lab logs of
+2026-11-28 it reports five refusals on the first paste and none on the second:
+the before and after of D36, derived from the log alone. A reader of that
+output would have reached D36's six fixes without the switch in front of them.
+
+Decisions inside it:
+
+* **an offline verb** (`cli._OFFLINE_VERBS`), not a flag on a run. It reads two
+  files and connects to nothing, so it has no inventory, no credentials and no
+  config - the same shape as `anonymize` and `explain-config`.
+* **the file is optional.** Most logs will arrive without it (pasted into a
+  change record, mailed after the fact), and the refusals are worth reporting
+  on their own. With the file it also answers "did every line run".
+* **matched in order, not as a set.** `exit`, `smlt` and the hygiene lines
+  repeat all through a file; a set comparison would call a whole port block
+  present on the strength of one line. A statement that is not found ahead of
+  the last match consumes nothing, so a paste the switch took in a different
+  order still lines up.
+* **no menu key.** The menu is the migration-night surface and this is read
+  after the fact, usually on a laptop with the log and not the switch. If it
+  turns out to be used during a window it belongs on key `k` beside
+  `--check-config`.
+
+**What would reverse it:** nothing short of the logs stopping - if a site
+pastes from a script that keeps no transcript, the verb has nothing to read and
+`--check-config` is the only check there is. That is why this is an addition
+and not a replacement.
+
+## D41. How old a snapshot may get: seven days, and it only warns (2026-12-05)
+
+**C4.5 answered** - *"should the tool warn when the plan's snapshot is older
+than N days, and what is N?"* Yes, and seven.
+
+A snapshot is a photograph of the old switches, and the plan, the cabling sheet
+and every generated config are made out of one (that is D-everything about
+`--from-snapshot`: collection is the expensive, disruptive part, so the state is
+worth keeping). Nothing in it looks older than it is: a port moved last week
+still reads as it did, and the sheet sends an installer to the rack with a cable
+for a server that is not there.
+
+* **Seven days**, because a week is the shortest period in which a DC port can
+  move without the migration engineer hearing about it - the ordinary change
+  cycle - and because prep starts weeks before a window, so a snapshot one or
+  two days old is the normal case and has to say nothing. A warning that fires
+  every run is one the reader learns to skip.
+* **A warning, not an error.** An old snapshot is still the truth about the
+  night it was taken, and re-reading 300 switches is the thing `--from-snapshot`
+  exists to avoid. The tool says how old, and names `--changes-since` - which
+  exists and answers exactly the question the warning raises.
+* **`snapshot_stale_days: 0` turns it off**, for a site that re-collects for
+  every window.
+* **Every load says the age** regardless of the threshold (`snapshot from
+  2026-11-15T..., 20 day(s) ago`). The stamp alone is a date the reader has to
+  subtract in their head.
+* **Not on `--changes-since`.** There the old snapshot is *meant* to be old: it
+  is the before-state, and the report is what answers the warning.
+
+**What would reverse it:** the estate's own change cycle. If ports here move
+weekly by design, seven days is noise and the number should be three; if the DC
+is frozen for a month at a time, it should be thirty. `snapshot_stale_days` is
+in `config.yaml` for exactly that, and the default is a guess at an estate the
+tool has not watched for a year yet.
+
+## D42. `--check-config` compares a named list of global statements (2026-12-05)
+
+**Idea I2's cheaper half, built.** The whole idea - carry a hand-made change
+back into the next plan - still needs a decision nobody has made. The half that
+did not was *seeing* it.
+
+The global level is exempt from EXTRA because it holds far more than the
+generated file ever writes, and that exemption had a hole: a hand-made change at
+the global level was not EXTRA either, it was **invisible**. A `vlan create`
+typed during a window to get a server talking is neither MISSING (the file never
+asked for it) nor EXTRA (the global level is not compared), so no later run
+mentions it and `--preflight` goes on comparing a file that has stopped
+describing the switch.
+
+So the global level is now compared for three command families and nothing else:
+`vlan create`, `vlan members`, `vlan i-sid`.
+
+* **Why those three.** **R9** settled on 2026-12-04 that every DC leaf is
+  flex-UNI I-SID throughout, which is exactly what makes a platform VLAN on one
+  a deviation somebody made by hand rather than a shape to expect. R9 closed
+  with no code; this is the one place its answer earns something.
+* **`mlt` is deliberately not in the list**, though the file writes global `mlt`
+  lines. A new leaf's vIST is an MLT and ZTP owns it, so it would be a note on
+  every switch on every run.
+* **The site's `excluded_vlans` is the exemption**, not a second list. It
+  already holds VLAN 1, the IST VLAN and the B-VLANs - the VLANs ZTP and the
+  fabric own. On the 9.4 lab node this is the difference between three findings
+  and eight: with the exclusions it reports `vlan create 40`, `vlan members 40
+  1/4` and `vlan i-sid 40 20040` - the platform VLAN somebody made - and stays
+  quiet about the onboarding VLAN and the two B-VLANs.
+* **It is a note, not an error**, and it prints on the console rather than only
+  landing in the table, because it is the newly visible thing.
+
+**What would reverse it:** a DC leaf that legitimately carries a platform VLAN.
+R9 says there is no such leaf; if one appears, its VLAN goes in
+`excluded_vlans` and the note stops.
+
+## D43. The Plan sheet says which model it assumed (2026-12-05)
+
+**D30 is unchanged**: one `Layout` per run, because per-model layouts would
+bloat `plan:` and the flags for a case that has not happened, and `--preflight`
+catches the exception. What D30 leaves silent is the assumption itself, and the
+2026-12-02 review named the consequence: a run that mixes a 24-port and a
+48-port leaf plans servers onto ports the smaller one has not got, or onto its
+uplinks - and `--preflight` happens *after* the sheet is printed, so the repair
+is a reprint and a re-plan, which is the cost D30 is trying to avoid.
+
+The fix is one row on the Plan notes, first, before the problems: all of
+`leaf-1a, leaf-1b` planned as one model, so many ports on slot 1, the last so
+many uplinks and never planned, where to change it, and that a switch of a
+different model in the run is planned wrong. It turns a silent assumption into
+a sentence a human reads before the paper goes out, and costs nothing.
+
+**What would reverse it:** the day a window really does mix two models. Then
+the note is not enough and D30 is the decision to re-open, with `Layout`
+per new switch.
+
+## D44. `--check-config --adopt`, and why it was not "one file over a computation" (2026-12-06)
+
+Built on the engineer's instruction, from the second recommendation of the
+2026-12-02 review (`REVIEW.md`, *"the highest-value unbuilt feature, not a
+someday"*). The problem it addresses is D31's own quote:
+
+> *"Migration night should only be shut / no shut and eventually
+> troubleshooting if something doesn't work and **maybe then changing some
+> parameters**, but the rest is prep work definitely."*
+
+If that is what a window is, then **every window ends with the switch and the
+generated file diverged** - not by accident but as the designed outcome - and
+the next window's prep starts from the file. Over a few windows the file stops
+describing the fleet, and what suffers first is `--preflight`, whose whole
+value is comparing a file against a switch.
+
+`switch-migrator --check-config --adopt` writes
+`<output>/config/adopted/<switch>.adopted.txt`: what that switch has and its
+file does not, grouped for a human to fold back into the generator's inputs.
+
+**The review was wrong about the cost, and the measurement is why.** It argued
+*"no new read, no new parse, no write access, no new decision - one file over a
+computation that is already performed and already printed"*. Running the
+comparison over the lab captures first says otherwise: the EXTRA list of one
+real switch against its own generated file held **four kinds** of thing, and
+dumping them into one file would have been actively dangerous.
+
+| In the EXTRA list | What it is | Verdict |
+|---|---|---|
+| `default-vlan-id 0`, `encapsulation dot1q`, `slpp-guard enable`, a hygiene line | a UNI port's own configuration, and the file is the authority on it | **adopt** |
+| `vlan create 50`, `vlan members 50 1/5-1/6` | a platform VLAN, which **R9** says a DC leaf never has | **decide first** |
+| `isis`, `isis enable`, `isis spbm 1`, `auto-sense enable` | the fabric's, on a port auto-sense made an NNI | **never** |
+| `no shutdown` | link state an operator set on the night | **never** |
+
+The third row is the one that matters: folded into a UNI port's config that is
+**IS-IS on a server port**, which is exactly what `--preflight` reports as an
+ERROR. A feature whose output has to be hand-filtered before it is safe is not
+a file over a computation; the filter *is* the feature. So:
+
+* **adopt** - a port, MLT or I-SID parameter at a context the file already
+  configures.
+* **decide first** - the global level. R9's answer means the question is not
+  "which config.yaml key carries this forward" but "should this exist at all".
+  Carrying a platform VLAN into the generator would institutionalise the one
+  thing the estate says it does not do.
+* **never** - `isis*` / `spbm*` / `auto-sense*`, and `shutdown` / `no
+  shutdown`. Listed with the reason, commented out, so nobody goes looking for
+  them.
+
+**Where it should go, which the data answers for free.** A statement the switch
+has on *every* port the file configures is a standard line and belongs in
+`plan.port_lines` / `plan.mlt_member_lines` - one line in config.yaml, every
+future port on every switch. One on a single port is that port's exception, and
+only a person can carry that. Ports and MLTs are counted apart, and a file with
+one context never reports "on every one of them" - with a single port that
+sentence says nothing and would send somebody to edit config.yaml on the
+strength of one port.
+
+**`<switch>.adopted.txt`, not `<switch>.cfg`.** Two reasons that both end in
+somebody pasting the wrong thing: it is not a config, and `--check-config DIR`
+reads every `*.cfg` in a folder as a generated config - pointed at
+`config/adopted/` it would compare each switch against its own leftovers and
+call the whole file missing. For the same reason every context line in the file
+is a comment, so a paste of the whole thing reaches the global level and is
+refused there rather than configuring anything.
+
+**A switch with nothing extra gets no file.** An empty worksheet in the folder
+is one more thing to open and close.
+
+**What this is not.** It is the *manual* bridge: a worksheet, read by a person,
+who edits config.yaml. Idea **I2**'s whole half - the tool carrying a hand-made
+change into the next plan by itself - still needs a decision about what
+"changed by hand" means and somewhere to record intent, and still nobody has
+asked for it. Three features now sit on this gap and none of them closes it:
+`--check-config` sees a divergence at a configured context, D42 made the global
+level visible, and this writes both down. The next step would be the tool
+deciding, which is a different kind of thing.
+
+**What would reverse it:** nobody opening the file. It is a worksheet, and a
+worksheet that is not read is worse than nothing, because `--check-config`
+already said the same thing on the console. If after a couple of windows the
+adopted files are untouched, the honest move is to delete the flag rather than
+to make the file prettier.
+
+---
+
+## D45. Five leaks in the gate, and the rule they all broke (2026-12-06)
+
+**Decision.** The anonymiser learns a device name from five more places, and
+one of them changed how a file is processed rather than which pattern is
+applied. Found by sweeping every file this tool **writes**, which D28's sweep
+did not do: it ran over the twelve fixture *capture* sets - the files the tool
+reads - and the tool has since grown a dozen writers of its own.
+
+**What they had in common.** In every one of the five, the name was *in the
+file* and *not in a shape a learner reads*. That is worse than a pattern miss,
+because of how the gate is built: the read-back looks for the values that were
+replaced, **so a name that is never learned is never a value the read-back
+looks for**. Four of these five came out under a review list that reported
+nothing and a summary that said the folder had been anonymised. The read-back
+checks the learner's work. It cannot check the file.
+
+| Found in | The name was in | Now learned from |
+|---|---|---|
+| a paste log | `gx-11-s72-p1:1(config-if)#` on 138 lines | `identifiers.PROMPT`, which now knows the `(config)` brackets |
+| a capture saved by hand | the file name `<device>_show_x.txt` | `identifiers.names_in_file_name` |
+| a generated config, an extract, two worksheets | our own headers, and `; SMLT peer <name>` / `link(s) from <names>` in the header's prose | a list of our four header spellings, and the two list-valued lines |
+| a generated config | `# 1/24 <- fe-old-01 1/1 (esx-prod-07)` and `#   far end: ...` - the **far end**, so a server's name, not a switch's | the same two shapes |
+| a `--save-snapshot --extract-config` file | the whole running-config, inside one JSON string | the string is lifted out and handled as the text it is |
+
+**The fifth is the serious one, and it is not a pattern.** A snapshot keeps a
+whole running-config as a single JSON string, where the newlines are `\n`
+escapes. Every line-anchored pattern in `anonymize.py` - `_NAME_LINES`,
+`_MASK_LINES`, and the secret pass, which works line by line - therefore saw
+one enormous line and matched nothing in it. Measured on the ERS fixture: the
+copy came out with `snmp-server name`, `prompt`, `snmp-server location`,
+`snmp-server contact` and **two RADIUS keys in clear**.
+
+What made it look anonymised is the part worth remembering: the addresses in it
+*were* replaced, because the address and MAC passes are the only ones that do
+not care where a line starts. A reader opening that file sees rewritten IPs and
+concludes the pass ran.
+
+So an embedded multi-line string is now lifted out of the JSON, rewritten as
+the text it is, encoded and put back. It is rewritten **apart from** the file
+around it rather than as part of it: doing both would rewrite its addresses
+twice, and an address replaced twice no longer matches the same address in the
+`show lldp` capture beside it - the one promise this file makes about a folder.
+Pinned by two tests: that the config inside the copy has none of the five
+values and keeps its line count, and that the anonymised snapshot still
+**replays** under `--from-snapshot`, which is the only thing a snapshot is for.
+
+**A far end is a name too, and an address is not.** `#   far end: <name>` and
+the parenthesis of a port comment hold what LLDP reported - a server, a NAS, a
+neighbour switch. In a raw capture folder the neighbour tables teach those
+names, which is why this was invisible until a generated `.cfg` was anonymised
+on its own, and a `.cfg` on its own is exactly what a person sends when they
+ask "is this config right?". The same parenthesis holds a management **address**
+when the neighbour gave no sysname, and that is skipped deliberately: the
+address pass is prefix-preserving, so hosts of one subnet stay in one subnet,
+and the name pass knows nothing of subnets.
+
+**Why a list of our own headers is not a guess.** Prose stays best effort (D28:
+*"a banner that names a customer in a sentence is a sentence"*). These
+sentences are not prose we found - this tool writes them, in one place in the
+code, in one shape. That is the same reasoning as `_JSON_NAME_KEYS`: where we
+own the format, a list is exact.
+
+**The sweep is a test, not a one-off.** The risk the five share is that the
+next writer added to this tool is the sixth, and a sweep run once on
+2026-12-06 does not cover that. `test_nothing_this_tool_writes_keeps_a_device_name`
+makes one offline run with every output flag on - forty-odd files: configs,
+extracts, worksheets, CSVs, a commands file, a manifest, a snapshot, a handover
+bundle - anonymises the whole output folder and fails with file and line on any
+device name left in it, in a file's contents or in its name.
+
+**What would reverse it:** nothing here is a judgement call to revisit. What
+remains exposed is what neither the sweep nor the read-back can see: a name
+this repository's capture fixtures do not contain, in a shape no pattern reads,
+in a file written by something the sweep's one run does not switch on. The
+review list beside the copy is still the only thing standing there, and it is
+still best effort.
+
+---
+
+## D46. Auditing the extract's own claim: it was half true (2026-12-06)
+
+**Why this file.** The 2026-12-02 review listed `config_extract.py` among the
+modules it had not read, and D45 had just shown what an unread module next to
+the data path is worth. This one makes a claim about itself, in the header of
+every file it writes, which somebody reads before deciding whether to send it:
+
+> `# Neutralized by construction - device identity & secrets are NOT here`
+> `#   (mgmt/OOB, SNMP, RADIUS/TACACS, SSH/cert, syslog/NTP, boot flags,`
+> `#    SPB/IS-IS core identity: nick-name, system-id, manual-area).`
+
+A claim like that is checkable, so it was checked: the extract was run over
+every VOSS capture in the repository - eight of them, including the 5257-line
+9.4 verbose dump - and the output scanned for secrets, addresses, MACs and
+anything the tool's own anonymiser calls identity-shaped.
+
+**The secrets half holds, and now holds by test.** Not one of the forbidden
+statements appears in any of the eight extracts. The mechanism is real: VOSS
+prints SNMP, RADIUS, TACACS, SSH, NTP, logging, boot config, `prompt`,
+`sys-name`, nick-name, system-id and manual-area in sections this file does not
+keep, and the omitted-sections list in the header names them one by one. The
+only addresses and MACs that come through are `255.255.255.255`,
+`00:00:00:00:00:00` and `01:80:c2:00:11:00` - a broadcast, an unset MAC and the
+802.1 reserved group address a default config prints as the VLACP function MAC.
+
+**Two things the mechanism did not cover, because the claim reasoned about
+sections rather than lines.**
+
+| Printed by VOSS inside | Which is | So the claim was |
+|---|---|---|
+| `interface mgmtEthernet mgmt` in `PORT CONFIGURATION - PHASE II` | the management interface - *the claim's own first example* | false |
+| an addressed `interface Vlan N` in `VLAN CONFIGURATION` | this box's L3 address | false |
+
+The lab box has no management address configured, so the capture shows the
+*placement* rather than a leak - but on a switch with an OOB address this file
+would have carried it out of the building under a line saying it could not.
+Both are now dropped by name - the management interface as a whole block, since
+the settings inside it would otherwise land under whatever interface came
+before - and listed in the header's `LEFT OUT`. Nothing of migration value goes
+with them: ZTP sets management up on the new switch, and a routed VLAN's
+address is the DvR gateway's decision, not a line to carry over.
+
+**The identity half was simply wrong, and the fix is the opposite of a
+filter.** The file keeps - verbatim, deliberately, and usefully - the names a
+person typed: the source switch in its header, and every port, MLT, VLAN and
+I-SID name in its body. This repository's own VOSS fixture has `name
+"core-s74-w5"` on a port: a port named after the neighbouring switch. D28's
+list of what the anonymiser replaces is *"switch names ..., port names, VLAN
+and I-SID names"* - exactly these four. So the tool's two halves disagreed
+about what identity means, and the extract was the half that was wrong.
+
+Those names are why the file is worth reading, so they stay. What goes is the
+sentence that said they were not there:
+
+> `# BUT THIS IS NOT ANONYMISED. It keeps, verbatim and deliberately, the`
+> `#   names a person typed ... Before this file leaves the`
+> `#   building run:  switch-migrator anonymize <file> <copy>`
+
+**A false assurance is worse than no assurance**, which is the whole finding
+here. Nobody skims a 200-line config for a RADIUS key if the top of the file
+says there is none; the sentence is read *instead of* the file. The same
+sentence had been copied into `docs/REFERENCE.md` and the `--extract-config`
+help, so it was corrected in all three.
+
+**The ERS draft got the same sentence.** `config_generate.py` was audited in
+the same pass and makes no false claim - its first line says DRAFT, and it
+carries no address, no MAC and no secret from any ERS capture here. But it sits
+in the same `config/old-1to1/` folder and carries the same class of name: the
+switch, the old box's VLAN names in its I-SID comments, and on a management
+switch the port names, one of which is `srv-esx-01` in this repository's own
+fixture. Two files in one folder should not disagree about whether they may be
+sent.
+
+**What would reverse it:** a release that prints the management interface or an
+`ip address` somewhere else again, or prints something else sensitive inside
+one of the eight kept sections. The parametrised test is what would catch that
+- it runs over every VOSS capture in the repository, so a new capture that
+breaks the claim fails the suite the day it is added rather than the day
+somebody sends the file.

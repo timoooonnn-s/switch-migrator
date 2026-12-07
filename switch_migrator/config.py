@@ -18,6 +18,7 @@ from typing import Any
 import yaml
 
 from switch_migrator import paths, standard
+from switch_migrator import snapshot as snapshot_mod
 from switch_migrator.location import LocationRules
 from switch_migrator.models import Platform
 
@@ -195,6 +196,9 @@ class Config:
     downstream_switch_patterns: list[str] = field(default_factory=list)
     # a port down longer than this counts as unused (see usage.py)
     unused_after_days: int = 30
+    # how old a loaded snapshot has to be before the tool says so; 0 turns the
+    # warning off (snapshot.STALE_AFTER_DAYS has the reasoning)
+    snapshot_stale_days: int = snapshot_mod.STALE_AFTER_DAYS
     # learned MACs kept per port for the migration sheets. Raise it on
     # server-heavy access ports, lower it on busy uplinks - the full count is
     # always reported as '(+N more)' regardless.
@@ -270,6 +274,8 @@ def load_config(path: Path, require_fabric: bool = True) -> Config:
         excluded_vlans=_excluded_vlans(data, path),
         excluded_vlan_names=[str(p) for p in (data.get("excluded_vlan_names") or [])],
         unused_after_days=int(data.get("unused_after_days", 30)),
+        snapshot_stale_days=max(0, int(data.get("snapshot_stale_days",
+                                                snapshot_mod.STALE_AFTER_DAYS))),
         mac_cap=max(1, int(data.get("mac_cap", DEFAULT_MAC_CAP))),
         locations=_locations(data, path),
         ssh=_ssh(data, path),

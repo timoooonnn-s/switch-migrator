@@ -1,8 +1,12 @@
 """VOSS -> VOSS running-config extraction (slice 1)."""
 
+import re
 import shutil
 from pathlib import Path
 
+import pytest
+
+from captures import capture_set
 from switch_migrator.cli import main
 from switch_migrator.config_extract import (
     _norm,
@@ -157,3 +161,127 @@ def test_the_1to1_extract_and_the_planned_config_never_share_a_folder(tmp_path):
     text = (out / "config" / "old-1to1" / "leaf-01.cfg").read_text()
     assert "config/old-1to1/" in text
     assert "OLD switch's" in text
+
+
+# --- the audit of the file's own claim (D46) -----------------------------------
+
+VOSS_CAPTURES = sorted(
+    p for p in FIXTURES.rglob("*")
+    if p.is_file() and p.suffix in (".txt", ".cfg")
+    and "running_config" in p.name
+    and "PORT CONFIGURATION - PHASE I" in p.read_text(errors="replace"))
+
+# What the header promises is absent. Each is a statement, anchored, because
+# the words appear in settings that are not the thing: `lldp tx-tlv sys-name`
+# advertises the name rather than setting it, `no eapol radius-dynamic-server
+# enable` turns a feature off and names no server, and `ip irdp address
+# 255.255.255.255` is a timer default.
+FORBIDDEN = [
+    re.compile(r"^\s*snmp-server\b", re.IGNORECASE),
+    re.compile(r"^\s*(?:radius|tacacs)\s+server\b", re.IGNORECASE),
+    re.compile(r"^\s*(?:password|username|cli password)\b", re.IGNORECASE),
+    re.compile(r"^\s*(?:ssh|web-server|ntp|logging|syslog)\b", re.IGNORECASE),
+    re.compile(r"^\s*boot config\b", re.IGNORECASE),
+    re.compile(r"^\s*(?:prompt|sys-name|snmp-server name)\b", re.IGNORECASE),
+    re.compile(r"^\s*spbm\s+\d+\s+(?:nick-name|b-vid)\b", re.IGNORECASE),
+    re.compile(r"^\s*(?:manual-area|system-id)\b", re.IGNORECASE),
+    re.compile(r"^\s*(?:ip|ipv6)\s+address\b", re.IGNORECASE),
+    re.compile(r"^\s*interface\s+mgmtEthernet\b", re.IGNORECASE),
+]
+# addresses that are not an address of anything
+NOT_AN_ADDRESS = {"255.255.255.255", "0.0.0.0", "00:00:00:00:00:00"}
+# ...and the 802.1 reserved group range, which a default config prints as the
+# VLACP function MAC (`funcmac-addr 01:80:c2:00:11:00`) and for MACsec: a
+# protocol constant, the same on every switch ever made
+RESERVED_GROUP = "01:80:c2:"
+_IPV4 = re.compile(r"(?<![\w.:])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
+_MAC = re.compile(r"\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b", re.IGNORECASE)
+
+
+def _body(text: str) -> list[str]:
+    """The config lines - the header is comments, and it quotes what it left
+    out, so scanning it would report the very lines that were dropped."""
+    return [ln for ln in text.splitlines() if not ln.strip().startswith("#")]
+
+
+@pytest.mark.parametrize("capture", VOSS_CAPTURES, ids=lambda p: p.name[:40])
+def test_the_extract_carries_no_secret_and_no_address(capture: Path) -> None:
+    """The claim in the header, as a test over every VOSS capture here - the
+    5257-line verbose one included, which is where the audit found the hole.
+
+    It is a claim about the mechanism: only eight sections are kept, so nothing
+    sensitive is supposed to be able to appear. Two things could, and that is
+    the difference between this test and the prose it replaces (D46).
+    """
+    result = extract_voss_config(capture.read_text(errors="replace"), "node-a")
+
+    for line in _body(result.text):
+        for pattern in FORBIDDEN:
+            assert not pattern.match(line), f"{capture.name}: {line.strip()}"
+        for found in (*_IPV4.finditer(line), *_MAC.finditer(line)):
+            value = found.group(0).lower()
+            assert value in NOT_AN_ADDRESS or value.startswith(RESERVED_GROUP), \
+                f"{capture.name}: {line.strip()}"
+
+
+def test_the_management_interface_is_dropped_and_listed() -> None:
+    """VOSS prints `interface mgmtEthernet mgmt` inside PORT CONFIGURATION -
+    PHASE II, a KEPT section. The old claim said mgmt/OOB "live in sections we
+    never emit"; it does not, and on a box with an OOB address this file would
+    have carried it. The lab box has none configured, which is why the capture
+    shows the placement rather than a leak."""
+    lab = capture_set("voss_94_lab3")      # a skip, not a crash, in a bundle
+    source = (lab / "r4_node-b_show_running_config_verbose.txt").read_text()
+    assert "interface mgmtEthernet mgmt" in source, "the fixture changed"
+
+    result = extract_voss_config(source, "node-b")
+
+    assert not any("mgmtEthernet" in line for line in _body(result.text))
+    # the whole block, not just its first line - the settings inside it would
+    # otherwise land under whatever interface came before
+    assert [line.strip() for line in result.never] == [
+        "interface mgmtEthernet mgmt", "auto-negotiate", "no shutdown", "exit"]
+    # and the reader is told, once, which is the point of dropping by name
+    assert "#   - interface mgmtEthernet mgmt" in result.text
+    assert "#   - auto-negotiate" not in result.text
+
+
+def test_an_addressed_vlan_interface_leaves_its_address_behind() -> None:
+    """The other section that is kept and can hold an address. No capture here
+    has one - a flex-UNI leaf is L2 - so this is the hand-written case, which
+    is how a hole gets closed before a capture proves it."""
+    running = ("#\n# VLAN CONFIGURATION\n#\n"
+               'vlan create 40 name "servers" type port-mstprstp 0\n'
+               "interface Vlan 40\n"
+               "ip address 10.20.30.1 255.255.255.0\n"
+               "ip dhcp-relay\n"
+               "exit\n")
+
+    result = extract_voss_config(running, "leaf-a")
+
+    assert "10.20.30.1" not in "\n".join(_body(result.text))
+    assert [line.strip() for line in result.never] == [
+        "ip address 10.20.30.1 255.255.255.0"]
+    # the interface and the rest of its block stay: an addressless `interface
+    # Vlan 40` is still the VLAN's own config, and dropping the block would
+    # take `ip dhcp-relay` with it
+    assert "interface Vlan 40" in result.text
+    assert "ip dhcp-relay" in result.text
+
+
+def test_the_extract_says_it_is_not_anonymised_and_keeps_the_names() -> None:
+    """The half of the claim that was false. The file keeps the switch's name
+    in its header and every port, MLT, VLAN and I-SID name in its body - which
+    is what makes it worth reading, and what makes it a file that names
+    servers, neighbouring switches and rooms. It is pinned together with the
+    warning so the two cannot drift apart again: whoever deletes the sentence
+    has to delete the names."""
+    result = extract_voss_config(_cfg(), "gx-11-s72-p1")
+    body = "\n".join(_body(result.text))
+
+    assert 'name "core-s74-w5"' in body        # a port named after a NEIGHBOUR
+    assert 'mlt 197 enable name "srv-lag"' in body
+    assert "# Source switch : gx-11-s72-p1" in result.text
+
+    assert "NOT ANONYMISED" in result.text
+    assert "switch-migrator anonymize" in result.text

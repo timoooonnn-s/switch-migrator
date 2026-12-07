@@ -88,10 +88,26 @@ That is correct for the rule as written: the alternative is reporting every
 global default the switch prints, which would bury the real findings. It does
 mean this idea is two ideas, and the cheaper one may be the better buy:
 
-* **the whole thing** - carry a hand-made change into the next plan. Needs a
-  decision about what a "parameter changed by hand" even is, and somewhere to
-  record intent;
-* **just see it** - let `--check-config` report global statements it did not
-  ask for, for a named list of global commands rather than all of them. Small,
-  self-contained, and turns a silent gap into a note. Still nobody has asked
-  for either.
+* **the whole thing** - carry a hand-made change into the next plan *by
+  itself*. Needs a decision about what a "parameter changed by hand" even is,
+  and somewhere to record intent. **Still an idea; nobody has asked for it** -
+  and since 2026-12-06 the manual bridge exists (`--check-config --adopt`,
+  D44), which writes the divergence out as a worksheet for a person to fold
+  into config.yaml. Three features now sit on this gap and none closes it: the
+  check sees it, D42 made the global half visible, D44 writes both down. The
+  next step is the tool *deciding*, which is a different kind of thing - and
+  worth building only once somebody has read a few of those worksheets and can
+  say which lines they always carry forward.
+* ~~**just see it**~~ - **built 2026-12-05** (D42). `--check-config` now
+  compares the global level for three command families - `vlan create`,
+  `vlan members`, `vlan i-sid` - and nothing else, with the site's own
+  `excluded_vlans` as the exemption so ZTP's onboarding VLAN and the B-VLANs
+  stay quiet. On the 9.4 lab node that is the difference between three findings
+  and eight: it reports the platform VLAN somebody created (`vlan create 40`,
+  its member port and its I-SID) and says nothing about the rest.
+
+The half that was built does not make the other half smaller: seeing a
+hand-made change is not carrying it forward, and the note says so in as many
+words - *"on the switch and nobody asked for it - configured by hand, and not
+in the next plan unless somebody puts it there"*. Which is the honest state of
+it: the tool now points at the gap it cannot close by itself.

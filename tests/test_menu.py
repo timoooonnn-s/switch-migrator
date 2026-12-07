@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import shutil
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -244,6 +245,28 @@ def test_snapshot_save_then_load_restores_the_session(env):
     assert [(a.name, len(a.ports), len(a.mlts)) for a in fresh.audits] == before
     assert fresh.loaded_from == snap
     assert fresh.collected_macs                 # MAC collection is remembered
+
+
+def test_the_menu_says_when_the_snapshot_it_loads_has_gone_stale(env):
+    """The same warning the CLI prints (D41). The menu is where a snapshot is
+    most likely to be re-opened weeks later - it is the surface somebody uses
+    when they are not sure what they have."""
+    tmp, _cfg_path, _inv, _raw = env
+    s = _session(env)
+    M.action_collect(s, ScriptedConsole(["n", "y"]), _offline_creds)
+    snap = tmp / "old.json"
+    M.action_snapshot(s, ScriptedConsole(["1", str(snap)]))
+    aged = json.loads(snap.read_text())
+    aged["created"] = (datetime.now() - timedelta(days=40)).isoformat(
+        timespec="seconds")
+    snap.write_text(json.dumps(aged))
+
+    console = ScriptedConsole([str(snap)])
+    M.action_snapshot(_session(env), console)
+
+    printed = console.file.getvalue()
+    assert "40 days old" in printed
+    assert "--changes-since" in printed
 
 
 def test_reports_from_a_loaded_snapshot_need_no_devices(env):

@@ -2,11 +2,13 @@
 
 import json
 import shutil
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from switch_migrator import snapshot
+from switch_migrator.cli import main
 from switch_migrator.collectors.switch import Reads, collect_switch
 from switch_migrator.config import Config, SshSettings, SwitchTarget
 from switch_migrator.connection import OfflineRunner
@@ -155,3 +157,95 @@ def test_a_port_saved_with_description_comes_back_as_media(tmp_path):
     audits, _, _ = snapshot.load(path)
     assert audits[0].ports[0].media == "10GbSR"
     assert audits[0].ports[0].name == ""
+
+
+# --- how old is it? (C4.5, answered 2026-12-05) --------------------------------
+#
+# A snapshot is a photograph, and nothing in it looks older than it is: every
+# report, sheet and generated config is made out of one, and a port that moved
+# last week still reads as it did. So loading one says how old it is, and says
+# more than that once it is old enough to have stopped being true.
+
+def _meta(created: str) -> dict[str, str]:
+    return {"created": created, "tool_version": "1.0.0"}
+
+
+def _days_ago(days: int) -> str:
+    return (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+
+
+def test_loading_a_snapshot_says_how_long_ago_it_was_taken():
+    """The stamp alone is a date an engineer has to subtract in their head."""
+    line = snapshot.describe(_meta(_days_ago(12)), [])
+
+    assert "12 day(s) ago" in line
+
+
+def test_a_snapshot_older_than_the_threshold_warns_and_names_the_way_out():
+    text = snapshot.staleness(_meta(_days_ago(30)))
+
+    assert "30 days old" in text
+    assert "--changes-since" in text          # the question it raises has an answer
+
+
+def test_a_fresh_snapshot_says_nothing():
+    """Prep starts weeks before a window, so a snapshot a day or two old is the
+    normal case - a warning on it would be noise, and noise gets ignored."""
+    assert snapshot.staleness(_meta(_days_ago(1))) == ""
+    assert snapshot.staleness(_meta(_days_ago(snapshot.STALE_AFTER_DAYS - 1))) == ""
+
+
+def test_the_threshold_is_configurable_and_zero_turns_it_off():
+    old = _meta(_days_ago(10))
+
+    assert snapshot.staleness(old, after_days=14) == ""
+    assert snapshot.staleness(old, after_days=3) != ""
+    assert snapshot.staleness(old, after_days=0) == ""
+
+
+def test_an_unreadable_stamp_costs_the_age_and_not_the_run():
+    """A snapshot is a text file somebody may have edited. The age is a
+    courtesy; the report that was asked for is the job."""
+    assert snapshot.staleness({"created": "last Tuesday"}) == ""
+    assert snapshot.staleness({}) == ""
+    assert snapshot.age({"created": ""}) is None
+    assert "ago" not in snapshot.describe({"created": "last Tuesday"}, [])
+
+
+def test_a_run_from_an_old_snapshot_says_so_on_the_console(tmp_path, capsys):
+    """The unit tests above prove the sentence; this one proves a real
+    --from-snapshot run prints it, which is the only place it does any good."""
+    old = {
+        "format": snapshot.SNAPSHOT_FORMAT, "tool_version": "1.0.0",
+        "created": _days_ago(21), "fabric": {},
+        "switches": [{"name": "sw", "host": "sw", "platform": "voss",
+                      "reachable": True, "ports": [{"port": "1/1"}]}],
+    }
+    snap = tmp_path / "old.json"
+    snap.write_text(json.dumps(old))
+    config = tmp_path / "config.yaml"
+    config.write_text("core_switch_patterns: []\n")
+
+    # the exit code is the report's verdict on the switch, not this test's
+    main(["-c", str(config), "--from-snapshot", str(snap),
+          "-o", str(tmp_path / "out"), "--no-fabric", "--no-excel"])
+
+    assert "21 days old" in capsys.readouterr().err
+
+
+def test_the_same_run_from_a_fresh_snapshot_is_quiet(tmp_path, capsys):
+    fresh = {
+        "format": snapshot.SNAPSHOT_FORMAT, "tool_version": "1.0.0",
+        "created": _days_ago(1), "fabric": {},
+        "switches": [{"name": "sw", "host": "sw", "platform": "voss",
+                      "reachable": True, "ports": [{"port": "1/1"}]}],
+    }
+    snap = tmp_path / "fresh.json"
+    snap.write_text(json.dumps(fresh))
+    config = tmp_path / "config.yaml"
+    config.write_text("core_switch_patterns: []\n")
+
+    main(["-c", str(config), "--from-snapshot", str(snap),
+          "-o", str(tmp_path / "out"), "--no-fabric", "--no-excel"])
+
+    assert "days old" not in capsys.readouterr().err

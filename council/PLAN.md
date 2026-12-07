@@ -192,6 +192,69 @@ behind. It is a verification capture - a golden fixture for a path that exists
 **Done when:** the rendered file for one new switch matches what you would
 have typed, line for line, apart from documented differences.
 
+### Done 2026-12-05 — what the switch said, and three silent gaps (D39-D43)
+
+Built with no input from the engineer, on their instruction, after the staleness
+sweep found that everything else left on the three lists needs a capture from
+the estate:
+
+* **`check-paste`** (D40), a new offline verb: the session log of a paste in,
+  what the switch refused in its own words out - plus, with the generated
+  `.cfg`, every statement that never echoed at all. That is the one failure
+  `--check-config` cannot see: a `(y/n)` question eats the line after it, and a
+  line that never ran leaves nothing behind to find. Against the two 9.4 lab
+  logs it reports five refusals on the first paste and none on the second,
+  which is D36 derived from the log alone.
+* **a snapshot says how old it is**, and warns past seven days (D41) - **C4.5
+  answered**. `snapshot_stale_days` in config.yaml, `0` to turn it off.
+* **`--check-config` compares the global level** for `vlan create` /
+  `vlan members` / `vlan i-sid` and nothing else (D42) - **idea I2's cheaper
+  half**. A platform VLAN typed during a window used to be invisible rather
+  than merely EXTRA. R9's answer (a DC leaf is I-SID throughout) is what makes
+  it a finding.
+* **the Plan notes say which model the plan assumed** (D43), first row, by port
+  count and uplink count and to which switches by name. D30 is unchanged; what
+  it left silent is now a sentence on the paper.
+
+**2026-12-06, on the engineer's go-ahead:** **`--check-config --adopt`** (D44)
+writes the divergence out per switch - `config/adopted/<switch>.adopted.txt` -
+sorted into what can be folded into config.yaml, what needs a decision first
+(the global level: a platform VLAN R9 says should not exist), and what must
+never be adopted (the fabric's `isis` / auto-sense lines and link state).
+Measuring the real EXTRA list first is what shaped it: the 2026-12-02 review
+had called this "one file over a computation that is already performed", and
+the lab node's list turned out to include `isis enable` on a port auto-sense
+had made an NNI - which folded into a UNI port's config is IS-IS on a server
+port. The filter is the feature. **Idea I2's remaining half** - the tool
+carrying a change forward by itself - is unchanged and still unasked-for.
+
+**2026-12-06, same session:** **five leaks in the anonymiser** (D45), found by
+sweeping the files this tool *writes* rather than the ones it reads - which is
+what D28's sweep had done. The device name was in the file and not in a shape
+any learner reads: a config-mode prompt in a paste log, a hand-named capture's
+file name, our own generated headers and the SMLT peer and old switches in
+their prose, the **far end** of every link in a generated config's per-port
+comments, and - the serious one - a whole running-config inside one JSON string
+of a `--save-snapshot --extract-config` file, whose `\n` escapes made every
+line-anchored pattern blind to it: it came out with the switch's name, its
+location, its contact and two RADIUS keys in clear. Four of the five came out
+under a review list that reported nothing, because **the read-back looks for
+the values that were learned**. The sweep is now a test over one run with every
+output flag on.
+
+**2026-12-06, on the engineer's instruction to audit it:** `--extract-config`'s
+header claim - *"device identity & secrets are NOT here"* - measured over all
+eight VOSS captures (**D46**). Secrets, addresses and the fabric identity: not
+there, and now pinned by a parametrised test instead of by the argument that
+they live in sections we never emit. Identity: there twice. VOSS prints
+`interface mgmtEthernet mgmt` and an addressed `interface Vlan N` inside
+sections the file *does* keep - so the claim's own first example was never
+covered, and a switch with an OOB address would have had it carried out of the
+building. Both are dropped by name now. And the file keeps every port, MLT,
+VLAN and I-SID name on purpose (one fixture names a port after the neighbouring
+switch), which is what makes it useful - so the header now says it is not
+anonymised and names the command that fixes that.
+
 ### Phase 4 — verify against the plan
 
 1. `--verify-migration` reads the plan, not only the sheet.

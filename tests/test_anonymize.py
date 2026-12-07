@@ -1,12 +1,13 @@
 """Anonymising captures so they can leave the building (anonymize.py)."""
 
+import json
 import shutil
 from pathlib import Path
 
 import pytest
 
 from captures import capture_set
-from switch_migrator import anonymize, cli, snapshot
+from switch_migrator import anonymize, cli, identifiers, paste_log, snapshot
 from switch_migrator.anonymize import (
     Anonymizer,
     Summary,
@@ -613,3 +614,326 @@ def test_the_host_half_of_a_mac_changes_in_every_digit() -> None:
         for new, old in zip(out[9:], "92:00:81", strict=True):
             if new != ":":
                 assert new != old, out
+
+
+# --- a session log: the hostname is in the prompt and nowhere else -------------
+#
+# Found 2026-12-06, after `check-paste` made a session log a capture worth
+# sending: a 326-line paste log went through here with the switch's name on 138
+# lines, "1 file(s) anonymised" on the console and "Nothing identity-shaped came
+# through unchanged" in the review list. The learner's prompt pattern knew the
+# enable prompt (`fe-01:1#`) and not the config prompt, and every line of a
+# pasted config session is in `(config)` or `(config-if)`.
+
+_PROMPTS = [
+    ("fe-01:1#show vlan basic", "fe-01"),
+    ("gx-11-s72-p1:1(config)#mlt 401 enable name \"f11\"", "gx-11-s72-p1"),
+    ("gx-11-s72-p1:1(config-if)#flex-uni enable", "gx-11-s72-p1"),
+    ("sw-1:1(elan:2500695)#c-vid 695 port 1/18", "sw-1"),
+    ("gx-11-s72-p1:1(config)#", "gx-11-s72-p1"),      # a bare prompt line
+    ("switch-1>", "switch-1"),                        # BOSS, unprivileged
+]
+
+
+@pytest.mark.parametrize(("line", "host"), _PROMPTS, ids=[h for _, h in _PROMPTS])
+def test_every_mode_of_a_prompt_teaches_the_switch_s_name(line: str, host: str) -> None:
+    anon = Anonymizer(KEY)
+    anon.learn_from(line)
+
+    assert host in anon.names, f"{line!r} taught nothing"
+
+
+def test_a_pasted_config_session_leaves_no_hostname_behind(tmp_path: Path) -> None:
+    """The real log, with a real-shaped name, over many keys: one key can hide
+    a hole by luck, which is how the leak behind D28 was missed."""
+    log = (capture_set("voss_94_lab3") / "paste_log_lab_a.txt").read_text()
+    log = log.replace("5520-24T-FabricEngine", "gx-11-s72-p1")
+    assert log.count("gx-11-s72-p1") > 100          # it is on nearly every line
+
+    for seed in range(50):
+        anon = Anonymizer(bytes([seed % 256, seed // 256]) + b"\x00" * 30)
+        anon.learn_from(log)
+        out = anon.rewrite(log)
+        assert "gx-11-s72-p1" not in out, f"seed {seed}"
+
+
+def test_the_prompt_is_one_pattern_for_the_whole_tool() -> None:
+    """`paste_log` finds the commands in a log with the same shape the
+    anonymiser learns the name from. Two spellings of it would mean a log this
+    tool can read and cannot anonymise - which is exactly what happened."""
+    assert paste_log._PROMPT is identifiers.PROMPT
+    assert identifiers.PROMPT in anonymize._NAME_LINES
+
+
+def test_the_anonymised_log_still_says_what_the_switch_said() -> None:
+    """D28's shape-keeping promise, on a file type that did not exist then: the
+    copy has to be as good as evidence as the original. Same commands, same
+    refusals in the switch's own words, same verdict per line - only the name
+    differs.
+
+    Both sides go through ONE anonymiser, which is what `--key-file` is for: a
+    log and the config that was pasted into it are one piece of evidence, and
+    the names in them have to agree. The second half of this test is what
+    happens when they do not.
+    """
+    lab = capture_set("voss_94_lab3")
+    log = (lab / "paste_log_lab_a.txt").read_text().replace(
+        "5520-24T-FabricEngine", "gx-11-s72-p1")
+    generated = (lab / "paste_test_lab_a_v1.cfg").read_text()
+    anon = Anonymizer(KEY)
+    anon.learn_from(log)
+    anon.learn_from(generated)
+
+    real = paste_log.check(log, generated)
+    copy = paste_log.check(anon.rewrite(log), anon.rewrite(generated))
+
+    assert copy.switch != real.switch                      # the name is gone
+    assert copy.commands == real.commands
+    assert [(e.command, e.said) for e in copy.refused] == [
+        (e.command, e.said) for e in real.refused]
+    assert [f.status for f in copy.findings] == [f.status for f in real.findings]
+    assert len(copy.of(paste_log.REJECTED)) == 5           # D36's five, intact
+
+    # and the pair has to be anonymised together: an anonymised log read against
+    # the real file disagrees about every line that carries a name, which is a
+    # tool saying "never pasted" about a line that ran.
+    mixed = paste_log.check(anon.rewrite(log), generated)
+    assert mixed.of(paste_log.NOT_PASTED) != []
+
+
+# --- the name in a file's NAME, and in our own headers (2026-12-06) -----------
+#
+# Two more of the same shape as the prompt leak, found by asking the same
+# question of every file a user might send: where else is the switch named in a
+# place no learner reads? D28 fixed the REPLACING of a learned name inside a
+# file name; nothing taught the name when the file name was the only place it
+# appeared, because `anonymize_tree` learns a device from the folders a file
+# sits in and never from the file itself.
+
+@pytest.mark.parametrize(("name", "learned"), [
+    ("gx-11-s72-p1_show_mlt.txt", ["gx-11-s72-p1"]),
+    ("fe-01_show_running_config.txt", ["fe-01"]),
+    ("r2_node-a_show_isis_adjacencies.txt", ["r2", "node-a"]),
+    ("node-b_config.txt", ["node-b"]),
+    ("gx-11.s72.p1_show_vlan_basic.txt", ["gx-11.s72.p1"]),   # dots in the name
+    ("show_mlt.txt", []),                  # our own --save-raw naming: no device
+    ("paste_log_lab_a.txt", []),           # no command word: do not guess
+    ("notes.txt", []),
+])
+def test_the_device_a_capture_s_file_name_starts_with(name, learned) -> None:
+    """Only the chunks before the command, and only when a command marks them.
+    A chunk learned by mistake is replaced everywhere in the text, so `basic`
+    out of `show_vlan_basic` would rewrite the word wherever the switch printed
+    it - worse than not guessing."""
+    assert identifiers.names_in_file_name(name) == learned
+
+
+def test_a_folder_of_hand_named_captures_is_renamed(tmp_path: Path) -> None:
+    """The leak: contents clean, review list empty, "2 file(s) anonymised" on
+    the console - and the real switch in both file names."""
+    source = tmp_path / "in"
+    source.mkdir()
+    prod = capture_set("voss_prod") / "gx-11-s72-p1"
+    for name in ("show_mlt.txt", "show_vlan_basic.txt"):
+        (source / f"gx-11-s72-p1_{name}").write_text((prod / name).read_text())
+
+    anonymize_tree(source, tmp_path / "out", KEY)
+
+    names = sorted(p.name for p in (tmp_path / "out").iterdir())
+    assert len(names) == 2
+    assert not any("gx-11-s72-p1" in name for name in names), names
+    assert not any("gx-11-s72-p1" in p.read_text()
+                   for p in (tmp_path / "out").iterdir())
+
+
+_OUR_HEADERS = [
+    "# NEW SWITCH CONFIG - gx-11-s72-p1 - GENERATED, REVIEW BEFORE PASTING",
+    "# ADOPTED FROM gx-11-s72-p1 - 2026-12-06 16:44",
+    "# I-SID decision worksheet - gx-11-s72-p1",
+    "# Source switch : gx-11-s72-p1",
+]
+
+
+@pytest.mark.parametrize("header", _OUR_HEADERS, ids=lambda h: h.split(" - ")[0][2:])
+def test_our_own_file_headers_name_the_switch_to_the_learner(header: str) -> None:
+    """A generated config, an extract, an I-SID worksheet and an adopted
+    worksheet each name the switch in their first lines and nowhere else, and
+    the file is called `<switch>.cfg`. A user sending one - "is this config
+    right?" - sends the name with it, twice."""
+    anon = Anonymizer(KEY)
+    anon.learn_from(header)
+
+    assert "gx-11-s72-p1" in anon.names
+
+
+def test_a_generated_config_leaves_no_switch_name_behind(tmp_path: Path) -> None:
+    """End to end on the file a user is most likely to send: the real config
+    the lab pasted, with a real-shaped name."""
+    source = tmp_path / "in"
+    source.mkdir()
+    text = (capture_set("voss_94_lab3") / "paste_test_lab_a_v2.cfg").read_text()
+    text = text.replace("lab-a", "gx-11-s72-p1").replace("lab-b", "gx-11-s72-p2")
+    (source / "gx-11-s72-p1.cfg").write_text(text)
+
+    anonymize_tree(source, tmp_path / "out", KEY)
+
+    copy = next((tmp_path / "out").iterdir())
+    assert "gx-11-s72-p1" not in copy.name
+    assert "gx-11-s72-p1" not in copy.read_text()
+    assert "gx-11-s72-p2" not in copy.read_text()      # and the SMLT peer
+
+
+_FAR_ENDS = [
+    # a generated config's per-port comment, and the MLT block's own
+    "# 1/24 <- fe-old-01 1/1 (esx-prod-07) - single-homed",
+    "#   far end: esx-prod-07",
+]
+
+
+@pytest.mark.parametrize("line", _FAR_ENDS, ids=["port comment", "mlt comment"])
+def test_the_far_end_of_a_link_is_a_name_too(line: str) -> None:
+    """The far end is a SERVER's name, not a switch's, and it comes from LLDP -
+    so a raw capture folder teaches it through the neighbour tables. A
+    generated config sent on its own carries no neighbour table, and then this
+    comment is the only place the name is."""
+    anon = Anonymizer(KEY)
+    anon.learn_from(line)
+
+    assert "esx-prod-07" in anon.names
+
+
+def test_a_far_end_with_no_sysname_stays_an_address() -> None:
+    """LLDP reports a neighbour that gave no sysname by its management address,
+    so that parenthesis can hold one. Learning it as a NAME would take it out
+    of its subnet: the address pass is prefix-preserving - hosts of one subnet
+    stay in one subnet - and the name pass knows nothing of subnets."""
+    anon = Anonymizer(KEY)
+    anon.learn_from("# 1/24 <- fe-old-01 1/1 (10.20.30.40) - single-homed")
+
+    assert anon.names == set()
+
+
+def _snapshot_with_a_config(tmp_path: Path) -> Path:
+    """A `--save-snapshot --extract-config` file of one ERS switch: the whole
+    running-config inside one JSON string."""
+    raw = _raw(tmp_path, "ers", "fe-old-01")
+    source = tmp_path / "in"
+    source.mkdir()
+    cli.main(["-c", str(_config_file(tmp_path)), "--offline", str(raw),
+              "--no-fabric", "--no-excel", "--extract-config",
+              "-s", "fe-old-01:ers", "-o", str(tmp_path / "run"),
+              "--save-snapshot", str(source / "snap.json")])
+    return source
+
+
+def _config_file(tmp_path: Path) -> Path:
+    path = tmp_path / "config.yaml"
+    path.write_text("core_switch_patterns: ['dvr-*']\n")
+    return path
+
+
+def _embedded(path: Path) -> str:
+    """The running-configs a snapshot carries, as the text they are."""
+    data = json.loads(path.read_text())
+    out: list[str] = []
+
+    def walk(obj: object) -> None:
+        if isinstance(obj, dict):
+            for key, value in obj.items():
+                if key == "running_config" and isinstance(value, str):
+                    out.append(value)
+                else:
+                    walk(value)
+        elif isinstance(obj, list):
+            for value in obj:
+                walk(value)
+
+    walk(data)
+    return "\n".join(out)
+
+
+def test_a_whole_config_inside_a_snapshot_is_anonymised_line_by_line(
+        tmp_path: Path) -> None:
+    """A snapshot keeps the running-config as ONE JSON string, where the
+    newlines are `\\n` escapes - so every line-anchored pattern in the
+    anonymiser saw one enormous line and matched nothing in it. Measured
+    2026-12-06: this file came out with the switch's own name, its location,
+    its contact and two RADIUS keys in clear, under a summary that said the
+    folder was anonymised. The addresses WERE replaced, which is what made it
+    look done: the address passes are the ones that do not care about line
+    starts."""
+    source = _snapshot_with_a_config(tmp_path)
+    before = _embedded(source / "snap.json")
+    assert 'snmp-server name "ers-access-01"' in before, "the fixture changed"
+    assert "key topsecret" in before
+
+    anonymize_tree(source, tmp_path / "out", KEY)
+
+    after = _embedded(tmp_path / "out" / "snap.json")
+    assert after.count("\n") == before.count("\n")      # the shape is kept
+    assert "ers-access-01" not in after
+    assert 'snmp-server location "site"' not in after
+    assert "topsecret" not in after
+    assert "key xxxxxxxxx" in after                     # masked, same length
+
+
+def test_an_anonymised_snapshot_still_replays(tmp_path: Path) -> None:
+    """The lifted-and-replaced string has to go back as valid JSON under the
+    same keys, or the anonymised capture cannot be used for the one thing a
+    snapshot is for."""
+    source = _snapshot_with_a_config(tmp_path)
+    anonymize_tree(source, tmp_path / "out", KEY)
+
+    code = cli.main(["-c", str(_config_file(tmp_path)), "--no-fabric",
+                     "--no-excel", "--from-snapshot",
+                     str(tmp_path / "out" / "snap.json"),
+                     "-o", str(tmp_path / "replayed")])
+
+    assert code in (0, 1)        # the exit code is the report's verdict
+
+
+def test_nothing_this_tool_writes_keeps_a_device_name(tmp_path: Path) -> None:
+    """The sweep that found four of D45's five leaks, as a test.
+
+    D28's sweep ran over the fixture CAPTURE sets - the files the tool reads -
+    and the tool has since grown a dozen writers of its own: a generated
+    config, an extract, two worksheets, a commands file, a manifest, a
+    snapshot, a handover bundle. Each of them names switches, and some name the
+    far end too. The risk every one of D45's findings shares is that the next
+    writer added here is the sixth, so this runs with every output flag on and
+    anonymises the whole output folder.
+    """
+    raw = _raw(tmp_path, "voss", "gx-11-s72-p1")
+    shutil.copytree(FIXTURES / "ers", raw / "fe-old-01")
+    config = tmp_path / "config.yaml"
+    config.write_text("core_switch_patterns: ['core-*', 'dvr-*']\n")
+    out = tmp_path / "out"
+
+    cli.main(["-c", str(config), "--offline", str(raw), "--no-fabric",
+              "--no-excel", "--csv", "--migration-sheets", "--extract-config",
+              "--manifest", "--handover", "--plan",
+              "-s", "gx-11-s72-p1:voss", "-s", "fe-old-01:ers",
+              "--new-switch", "zs-67-k16-h2,zs-67-k16-h5",
+              "--new-ports", "28", "--new-uplinks", "4",
+              "-o", str(out), "--save-snapshot", str(out / "snap.json")])
+    written = sorted(p for p in out.rglob("*") if p.is_file())
+    assert len(written) > 30, "the run wrote almost nothing - check the flags"
+
+    anonymize_tree(out, tmp_path / "anon", KEY)
+
+    # every device the captures name: the two switches, the two new ones, and
+    # the neighbours the LLDP tables report
+    names = ["gx-11-s72-p1", "fe-old-01", "ers-access-01", "old-acc-01",
+             "old-agg-02", "core-01", "dvr-01", "dvr-02", "leaf-01",
+             "zs-67-k16-h2", "zs-67-k16-h5"]
+    left = []
+    for path in sorted(p for p in (tmp_path / "anon").rglob("*") if p.is_file()):
+        where = path.relative_to(tmp_path / "anon")
+        text = path.read_text(errors="replace")
+        for name in names:
+            if name in str(where):
+                left.append(f"{where}  (in the file name)")
+            for number, line in enumerate(text.splitlines(), 1):
+                if name in line:
+                    left.append(f"{where}:{number}: {line.strip()[:90]}")
+    assert left == []

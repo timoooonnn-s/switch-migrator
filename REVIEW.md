@@ -503,6 +503,10 @@ leaves are not yet racked at prep time, a second model is caught by **nothing**.
 then, the repair is a reprint and a re-plan, which is the cost D30 is trying to
 avoid.
 
+**Built 2026-12-05** (D43), in the form this paragraph proposed and no other:
+the Plan notes' first row names the model, its port and uplink counts, and
+every switch planned with it. D30 is untouched.
+
 What I would change is not the `Layout` schema — D30 is right that per-model
 layouts bloat `plan:` and the flags for a case that has not happened. It is one
 line in the plan's own output: **the Plan notes should say which model the plan
@@ -541,6 +545,22 @@ one file over a computation that is already performed and already printed.
 I did not build it because it is a feature the decisions explicitly set aside,
 and because the judgement of whether an engineer wants that file is yours.
 
+**Built 2026-12-05 and 2026-12-06** (D42, D44): the global level is now
+compared for `vlan create` / `vlan members` / `vlan i-sid`, so a hand-made
+platform VLAN is a reported note instead of being invisible, and
+`--check-config --adopt` writes the divergence out per switch.
+
+**One claim above did not survive contact with the captures.** *"No new read,
+no new parse, no write access, no new decision - one file over a computation
+that is already performed"* is wrong on the last point. Measured against the
+lab node, the EXTRA list of one switch against its own generated file held four
+kinds of thing, and one of them was `isis` / `isis enable` / `isis spbm 1` on a
+port auto-sense had made an NNI. Dumped into a file for folding back, that is
+IS-IS on a server port - what `--preflight` reports as an ERROR. The filter
+turned out to *be* the feature, which is why D44 sorts every statement into
+adopt / decide first / never rather than writing the EXTRA list out. The
+recommendation was right; its cost estimate was not.
+
 ### 3. Where my cold read agreed with the decision, for the record
 
 * **D34, templates for the generated config.** I did not reach for Jinja on the
@@ -561,6 +581,12 @@ and because the judgement of whether an engineer wants that file is yours.
 ---
 
 ## One feature I recommend building, which no decision argues against
+
+**Built 2026-12-05** as `switch-migrator check-paste` (D40), with one change of
+scope: the generated `.cfg` is optional, because most logs arrive without it
+and the refusals are worth quoting on their own. The verdict below held up -
+run against both lab logs it reports five refusals on the first paste and none
+on the second, which is D36 read off the log alone.
 
 **Read the paste log.** `--check-config` infers what a paste missed by reading
 the running-config afterwards, and cannot always tell a rejected line from a
@@ -681,6 +707,24 @@ letter surviving), which says the area rewards reading. The ERS and VOSS config
 parsers are the other: `ers_config` is doc-derived and waiting on capture B1,
 so reading it would mostly re-derive what `docs/FOLLOW-UPS.md` item 2 already
 says is unproven.
+
+**Followed up 2026-12-06: `anonymize.py` was read, and the guess was right.**
+Five leaks (**D45**), found by sweeping the files the tool *writes* rather than
+the captures it reads. Four came out under a review list that reported nothing
+- the read-back looks for the values that were learned, so a name in a shape no
+learner reads is never checked for - and one was a whole running-config inside
+a JSON string, which came through with the switch's name, its location, its
+contact and two RADIUS keys in clear. That part of the list is now read; the
+config parsers below it are not.
+
+**And 2026-12-06: `config_extract.py` too** (**D46**), picked because it makes
+a claim about itself in the header of every file it writes - *"device identity
+& secrets are NOT here"*. The secrets half holds and is now a test over all
+eight VOSS captures; the identity half was false twice. VOSS prints the
+management interface and an addressed VLAN interface inside sections the file
+keeps, so the mechanism never covered the claim's own first example - and the
+file deliberately keeps every port, MLT, VLAN and I-SID name, which D28 calls
+identity in as many words. A false assurance is read instead of the file.
 
 I also chased and **dropped** several hypotheses rather than report them, which
 is worth recording so they are not re-chased:

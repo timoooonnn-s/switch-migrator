@@ -4,12 +4,18 @@
 work; each item unblocks one thing that is currently a guess. The decisions take
 a sentence each and need no device, so they are first.
 
+**One decision is left in that first table (2026-12-05): R18, and it blocks
+nothing** - see its row. C4.4 and C4.5 were answered without you, from
+documentation and from what the code already did (D39-D41). Everything else
+this tool still wants is **output from a switch**, in the tables below: no
+amount of work here substitutes for one capture of real ERS gear (**B1**).
+
 ## Decisions — no device, no capture, one line each
 
 | # | The question | What it unblocks |
 |---|---|---|
 | ~~C4.4~~ | ERS servers with LACP: is the **LACP key** an MLT id, or free-form? | **answered from documentation 2026-12-05, no decision needed:** free-form, and *bound* to an MLT id by a global `lacp key <key> mlt-id <mlt>` line. `parsers/ers_config` already reads that binding and the collector already uses it. What is left is **B1** confirming the spelling on a 4800/5900 release |
-| C4.5 | How many days before a window is the plan made, and is a fresh read of the old switches allowed on the night? | **narrowed 2026-12-05:** `--changes-since` is built, so only the *staleness policy* is open - should the tool warn when the plan's snapshot is older than N days, and what is N. There is no age check today. An idea, not a blocker |
+| ~~C4.5~~ | How many days before a window is the plan made, and is a fresh read of the old switches allowed on the night? | **answered 2026-12-05 without you** (D41): `--changes-since` was already built, and the staleness policy is now **seven days** - a week is the shortest period in which a DC port can move without you hearing about it, prep starts weeks before a window so one or two days must stay silent, and `snapshot_stale_days` in config.yaml is there because the number is a guess at your change cycle. A warning, never an error, and it names `--changes-since` as the way to find out what moved |
 | R18 | Which RHEL, and is the package index PyPI or an internal mirror? | **neither half blocks anything (2026-12-05).** The RHEL *major* version is not used anywhere - the one RHEL-sensitive note (paramiko vs system crypto policy) already covers 8 and 9. PyPI-vs-mirror is a fact about your network that only you can state, and D13 already mitigates it with `--no-index` everywhere; a mirror would close it *for good*, which D13 records as your action |
 | ~~R14–R17~~ | AixBOMS columns: the exact shape of `switch(unit)x(port)`; one row per fibre strand or per link; do patch panels get their own rows; who updates it after a migration | **all answered 2026-12-03** - R14–R16 by the export itself (D37), R17 by cancelling what it blocked (D38). **R24** took its place: how the rack names work |
 
@@ -363,7 +369,7 @@ a locality group is one rack, and the walk is row-major
 | C4.2 | ~~Does your ZTP leave access ports in auto-sense?~~ **Answered (2026-11-28):** the DC does not use auto-sense; it runs during ZTP only and is switched off by hand right after. | - |
 | ~~C4.3~~ | An I-SID the DvR controllers attach to a VLAN that does **not** follow the 250/251/270/271/299 convention: reuse it, or stop and ask? | **answered 2026-11-30** (D33): reuse it and keep the `[!]` mark - today's behaviour, confirmed |
 | ~~C4.4~~ | ERS servers with LACP: is the **LACP key** = an MLT id on ERS, or free-form? | **answered 2026-12-05 from BOSS documentation + the code that was already written to it** - see below the table |
-| C4.5 | Old-switch snapshots: how many days before the window is the plan made, and is a fresh read on the night allowed? | `--changes-since` is **built**; only a staleness warning is open (2026-12-05) |
+| ~~C4.5~~ | Old-switch snapshots: how many days before the window is the plan made, and is a fresh read on the night allowed? | **answered 2026-12-05** (D41): `--changes-since` built, and a snapshot over `snapshot_stale_days` (7) old now warns on load. Change the number if your change cycle is faster or slower |
 | ~~C4.7~~ | LACP towards servers: `timeout-time short` on the member ports, or the default? And does your ZTP set `lacp enable` globally? | **answered 2026-12-03 by capture C6** (D36): `timeout-time short` is on all 18 LACP member ports of the 8404 and the generator writes it; the global `lacp enable` is already there, so ZTP sets it and the file's own line is idempotent |
 | ~~C4.6~~ | Still open from round 2: R6 (downstream switches), R19 (paper or tablet, language), R20 (how many real migrations so far). | **all three are answered** - R6 2026-11-30 (D33, `downstream_switch_patterns`), R19 and R20 2026-11-29. Nothing is left under C4.6 (checked 2026-12-05) |
 

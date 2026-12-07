@@ -45,6 +45,15 @@ Three things make the result checkable rather than merely hoped for:
    it to `<target>-review.txt`, BESIDE the folder, never inside it. That list is
    the review; the folder is what leaves.
 
+A name is replaced only if something LEARNED it, and point 2 looks for the
+values that were replaced - so a name no learner reads is a name the read-back
+never looks for. That is the whole of D45: four leaks came out of here under a
+review list that reported nothing, each one a device name sitting where no
+learner was looking (a config-mode prompt, a file name, our own generated
+headers, the far end of a link). Anything this tool writes itself is therefore
+learned from by name, because we own the shape - and the files it writes are
+swept as a test, not only the captures it reads.
+
 Still best effort: a banner that names a customer in a sentence is a sentence,
 and no pattern here will know. The review list is what makes that visible.
 """
@@ -116,10 +125,48 @@ _NAME_LINES = (
     # a serial is never at the start of its line: '#  CardSerial#  : SIM...',
     # 'Vendor Serial:  XYZ0001', 'Ps#1 Serial Number: ...'
     re.compile(r"(?im)^[^:\n]{0,60}serial\s*(?:#|number|num)?\s*[:=][ \t]*(\S.*?)[ \t]*$"),
-    # the prompt of a pasted terminal session: 'fe-01:1#show vlan basic'
-    re.compile(r"(?m)^([A-Za-z][\w.-]{2,})(?::\d+)?[#>]\s*\S"),
+    # the prompt of a pasted terminal session - `fe-01:1#show vlan basic`,
+    # `gx-11-s72-p1:1(config-if)#flex-uni enable`. In a session log this is the
+    # ONLY place the switch's name appears, so this one pattern is the whole
+    # difference between an anonymised paste log and one with the hostname on
+    # every line (`identifiers.PROMPT` says what went wrong when it did not
+    # know the `(config)` brackets).
+    identifiers.PROMPT,
     # the login in a path: a snapshot's `meta.config`, a manifest, a prompt
     re.compile(r"(?:/home/|/Users/|\\Users\\)([^/\\\s\"']+)"),
+    # The headers THIS TOOL writes. A generated config, a neutralised extract,
+    # an I-SID worksheet and an adopted worksheet each name the switch they are
+    # for in their first lines and nowhere else in the file, and the file is
+    # called `<switch>.cfg` - so a user who sends one ("is this config right?")
+    # sends the name with it, twice. Our own formats, so this is a list rather
+    # than a guess, the same reasoning as `_JSON_NAME_KEYS` below. A switch
+    # name has no spaces in it, which is what lets one pattern do for four
+    # headers that punctuate differently.
+    re.compile(r"(?im)^#\s*(?:new switch config|adopted from"
+               r"|i-sid decision worksheet|source switch)\s*[-:]?\s*(\S+)"),
+    # ...and the vIST peer, named in the same header's prose: `# From the plan:
+    # 5 link(s) from ers-1; SMLT peer gx-11-s72-p2`. Prose is best effort in
+    # general (D28) - this sentence is not, because this tool writes it.
+    re.compile(r"(?im)\bsmlt peer\s+(\S+)"),
+)
+# ...and the lines of ours whose value is a LIST of names. Kept apart from
+# `_NAME_LINES` because each value has to be split on its commas, and splitting
+# every learned value would take a VLAN name like `hall 4, rack B` apart as
+# well.
+#
+#   from the plan      the OLD switches: `# From the plan: 5 link(s) from
+#                      ers-1, ers-2; SMLT peer ...`
+#   `<-` and far end   the far end of a link, which is a SERVER's name rather
+#                      than a switch's: `# 1/24 <- ers-1 1/1 (esx-prod-07) -
+#                      single-homed` per port, `#   far end: nas-backup-02` on
+#                      an MLT. Both come from LLDP, so in a raw capture folder
+#                      the neighbour tables teach them - but a generated `.cfg`
+#                      sent on its own ("is this config right?") carries no
+#                      LLDP table, and then this is the only place the name is.
+_NAME_LIST_LINES = (
+    re.compile(r"(?im)^#\s*from the plan:[^\n]*?\blink\(s\) from\s+([^;\n]+)"),
+    re.compile(r"(?m)^#\s*\S+\s*<-\s*\S+\s+\S+\s+\(([^)\n]+)\)"),
+    re.compile(r"(?im)^#\s*far end:[ \t]*(\S.*?)[ \t]*$"),
 )
 # label: value lines whose whole value is masked
 _MASK_LINES = (
@@ -137,6 +184,53 @@ _SECRET_AFTER = re.compile(
     r"(?i)\b(key|key-string|password|secret|community|md5|sha|sha1|sha256|aes|des|"
     r"3des|aes128|aes256|auth|priv|authentication-key|user)\s+(\"[^\"]*\"|\S+)")
 _QUOTED = re.compile(r'"([^"]*)"')
+
+
+# A snapshot keeps a WHOLE running-config as one JSON string, where the
+# newlines are `\n` escapes - so every line-anchored pattern in this file
+# (`_NAME_LINES`, `_MASK_LINES`, and the secret pass, which works line by line)
+# sees one enormous line and matches nothing in it. Measured 2026-12-06: a
+# `--save-snapshot --extract-config` file came out of here with `snmp-server
+# name`, `prompt`, `snmp-server location`, `snmp-server contact` and two RADIUS
+# keys in clear - under a summary that said the folder was anonymised, and with
+# the leak check silent, because a name that is never learned is never a value
+# the read-back looks for. The addresses in it WERE replaced, which is what
+# made it look anonymised: the IP and MAC passes are the ones that do not care
+# about line starts.
+#
+# So such a string is lifted out, handled as the text it is, and put back.
+_JSON_STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"')
+# digits between NULs: a mark no pass here can match - the name pass replaces
+# learned names only and `_HARMLESS` never learns a bare number, and the
+# address passes need a dot, a colon or a hyphen.
+_MARK = "\0\0{}\0\0"
+
+
+def _lift_json_blocks(text: str) -> tuple[str, list[str]]:
+    """`text` with each embedded multi-line string marked, and the strings."""
+    blocks: list[str] = []
+
+    def take(m: re.Match[str]) -> str:
+        literal = m.group(0)
+        if "\\n" not in literal:
+            return literal
+        try:
+            decoded = json.loads(literal)
+        except ValueError:
+            return literal
+        blocks.append(decoded)
+        return '"' + _MARK.format(len(blocks) - 1) + '"'
+
+    return _JSON_STRING.sub(take, text), blocks
+
+
+def _is_address(value: str) -> bool:
+    """An LLDP neighbour that gave no sysname is reported by its management
+    address, so a far-end value can be one. An address is not a name: the IPv4
+    and IPv6 passes already handle it, and learning it as a name would take it
+    out of its subnet - the IPv4 pass is prefix-preserving, so hosts of one
+    subnet stay in one subnet, and the name pass knows nothing of subnets."""
+    return bool(_IPV4.fullmatch(value)) or looks_like_ipv6(value)
 
 # JSON - a --save-snapshot file, a MAC snapshot, a manifest - says what a name
 # is with a KEY rather than a label, so not one of the line patterns above sees
@@ -337,6 +431,8 @@ class Anonymizer:
             self.names.add(name)
 
     def learn_from(self, text: str) -> None:
+        for block in _lift_json_blocks(text)[1]:
+            self.learn_from(block)
         for value in _json_names(text):
             self.learn(value)
         for found in _IPV4.finditer(text):
@@ -345,6 +441,11 @@ class Anonymizer:
         for pattern in _NAME_LINES:
             for found in pattern.finditer(text):
                 self.learn(found.group(1))
+        for pattern in _NAME_LIST_LINES:
+            for found in pattern.finditer(text):
+                for value in found.group(1).split(","):
+                    if not _is_address(value.strip()):
+                        self.learn(value)
         for neighbor in [*parse_lldp_neighbors(text).values(),
                          *parse_lldp_neighbors_summary(text).values()]:
             self.learn(neighbor.sysname)
@@ -353,6 +454,23 @@ class Anonymizer:
 
     # -- pass 2: rewrite ----------------------------------------------------
     def rewrite(self, text: str) -> str:
+        """The whole file, embedded output and all.
+
+        An embedded block is rewritten apart from the file around it rather
+        than as part of it, because doing both would rewrite its addresses
+        twice - and an address replaced twice no longer matches the same
+        address in the `show lldp` capture beside it, which is the one promise
+        this file makes about a folder.
+        """
+        stripped, blocks = _lift_json_blocks(text)
+        if not blocks:
+            return self._rewrite(text)
+        out = self._rewrite(stripped)
+        for at, block in enumerate(blocks):
+            out = out.replace(_MARK.format(at), json.dumps(self._rewrite(block))[1:-1])
+        return out
+
+    def _rewrite(self, text: str) -> str:
         # location/contact before the secret pass: that pass masks every quoted
         # value of an `snmp-server ...` line, and a value masked twice would be
         # recorded as 'xxxx', which is then found again in the next file and
@@ -728,9 +846,14 @@ def anonymize_tree(src: Path, dst: Path, key: bytes | None = None, *,
             continue
         texts[path] = text
         anon.learn_from(text)
-    # folder names are device names
+    # folder names are device names, and so is the start of a file called
+    # `<device>_show_<something>` - the way a capture saved by hand is named,
+    # and for such a file the only place the name appears at all
     for path in files:
-        for part in path.relative_to(src).parts[:-1]:
+        relative = path.relative_to(src)
+        for part in relative.parts[:-1]:
+            anon.learn(part)
+        for part in identifiers.names_in_file_name(relative.name):
             anon.learn(part)
     pairs: dict[str, tuple[str, str]] = {}
     was, now = [], []
@@ -766,6 +889,8 @@ def anonymize_file(src: Path, dst: Path, key: bytes | None = None, *,
     for word in replace:
         anon.learn(word, forced=True)
     anon.learn_from(text)
+    for part in identifiers.names_in_file_name(src.name):
+        anon.learn(part)          # `gx-11_show_mlt.txt`: the device is the name
     out = anon.rewrite(text)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(out, encoding="utf-8")

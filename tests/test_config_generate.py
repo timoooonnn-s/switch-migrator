@@ -214,3 +214,19 @@ def test_pvid_on_a_tagall_trunk_stays_a_cvid_not_untagged_traffic():
     assert "untagged-traffic port 1/6" in text          # true access port
     assert "untagged-traffic port 1/5" not in text      # trunk stays tagged
     assert "c-vid 100 port 1/5" in text
+
+
+def test_the_draft_says_it_is_not_anonymised() -> None:
+    """The sibling of D46. This file makes no false claim - it says DRAFT in
+    its first line - but it sits in the same `config/old-1to1/` folder as the
+    extract and carries the same class of name: the switch, the old box's VLAN
+    names in its I-SID comments, and on a management switch the port names,
+    which name end devices. One of them is `srv-esx-01` in this repo's own ERS
+    fixture."""
+    cfg = _cfg(management_switches=["*"])
+
+    text = generate_voss_from_ers(_ers(), cfg, device_name="ers-access-01").text
+
+    assert 'name "srv-esx-01"' in text
+    assert "NOT ANONYMISED" in text
+    assert "switch-migrator anonymize" in text

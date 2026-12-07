@@ -495,7 +495,16 @@ def _header(b: _Builder, peer: str, moves: list[Move]) -> list[str]:
            "# Contains ONLY the MLTs, the ports and the flex-UNI I-SID services.",
            "# Not here, on purpose: everything ZTP set (domain, DNS, syslog, SSH, SNMP,",
            "# mgmt) and the vIST / NNI uplinks.",
-           "# Apply after review: enable / configure terminal / <paste> / end"]
+           "# Apply after review: enable / configure terminal / <paste> / end",
+           "#",
+           # D46's consistency argument, applied to the third file in this
+           # family: the extract says it, the ERS draft says it, and this one
+           # names MORE devices than either - the switch, the old switches and
+           # the SMLT peer above, and the far end of every link in the port
+           # comments below (which is a server's name, not a switch's).
+           "# NOT ANONYMISED: this file names the switches above and, per port,",
+           "#   the end device at the far end of each link. Before it leaves the",
+           "#   building run:  switch-migrator anonymize <file> <copy>"]
     if b.unverified:
         out += ["#", "# UNVERIFIED - no real capture shows these yet; check them on the",
                 "# first switch before pasting the rest:"]

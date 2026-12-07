@@ -164,6 +164,14 @@ def print_config_check(results: list[config_check.CheckResult],
                       f"missing, {len(r.extra)} extra")
         for f in r.missing:
             console.print(f"  [red]MISSING[/red] {f.context}: {f.statement}")
+        # The global ones are printed and the rest counted: a statement at a
+        # context the file configures is usually a default the switch prints
+        # back, while a watched global statement is a platform VLAN somebody
+        # created by hand and the next plan will not carry (idea I2).
+        for f in r.extra:
+            if f.context == config_check.GLOBAL:
+                console.print(f"  [yellow]NOT IN THE FILE[/yellow] {f.context}: "
+                              f"{f.statement}")
 
 
 # how many of each kind of disagreement to print; the rest are in the file
@@ -270,11 +278,12 @@ def build_report(audits: list[SwitchAudit], fabric: FabricState, cfg: Config,
         report.sections["health"] = [build_health_summary(report.health),
                                      build_health(report.health)]
 
-    _add_checks(report, audits, opts)
+    _add_checks(report, audits, opts, cfg)
     return report
 
 
-def _add_checks(report: Report, audits: list[SwitchAudit], opts: ReportOptions) -> None:
+def _add_checks(report: Report, audits: list[SwitchAudit], opts: ReportOptions,
+                cfg: Config) -> None:
     """The checks around the change itself: the moved links, the pasted
     configs before and after, and what moved on the old switches since the
     plan."""
@@ -288,7 +297,10 @@ def _add_checks(report: Report, audits: list[SwitchAudit], opts: ReportOptions) 
         by_name = {a.name: a for a in audits}
         report.config_check = [
             config_check.check(name, text,
-                               by_name[name].running_config if name in by_name else "")
+                               by_name[name].running_config if name in by_name else "",
+                               # so a watched global statement about the IST
+                               # VLAN or a B-VLAN is not read as somebody's hand
+                               ignore_vlans=cfg.excluded_vlans)
             for name, text in sorted(opts.check_config.items())]
         report.sections["config-check"] = build_config_check(report.config_check)
 

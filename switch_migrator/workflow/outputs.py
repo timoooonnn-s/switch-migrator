@@ -7,6 +7,7 @@ from pathlib import Path
 
 from rich.console import Console
 
+from switch_migrator import adopt, config_check
 from switch_migrator.config import Config
 from switch_migrator.config_extract import extract_voss_config
 from switch_migrator.config_generate import generate_voss_from_ers
@@ -30,6 +31,9 @@ class OutputOptions:
     extract_config: bool = False     # config/old-1to1/<old switch>.cfg
     commands: bool = False           # migration-commands-<stamp>.txt (with the sheets)
     new_switch: str = ""             # the target named in the commands file
+    # --check-config --adopt: config/adopted/<switch>.adopted.txt, the
+    # divergence written out to be folded back into the generator's inputs
+    adopt: bool = False
 
 
 def write_outputs(report: Report, audits: list[SwitchAudit], cfg: Config,
@@ -53,12 +57,40 @@ def write_outputs(report: Report, audits: list[SwitchAudit], cfg: Config,
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(report.doc_report) + "\n", encoding="utf-8")
         written.append(path)
+    if opts.adopt and report.config_check is not None:
+        written += write_adopted(report.config_check, out, console)
     if opts.commands:
         path = out / f"migration-commands-{opts.stamp}.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(build_commands(audits, new_switch=opts.new_switch,
                                        plan=report.plan), encoding="utf-8")
         written.append(path)
+    return written
+
+
+def write_adopted(results: list[config_check.CheckResult], output_dir: Path,
+                  console: Console) -> list[Path]:
+    """One worksheet per switch that has something the file does not
+    (`--check-config --adopt`). A switch with nothing to adopt gets no file: an
+    empty worksheet in the folder is one more thing to open and close."""
+    out_dir = output_dir / "config" / "adopted"
+    written: list[Path] = []
+    for result in results:
+        if result.problem or not result.extra:
+            continue
+        items = adopt.candidates(result, result.file_contexts)
+        text = adopt.render(result.switch, items,
+                            source=f"config/new/{result.switch}.cfg")
+        path = adopt.write(out_dir, result.switch, text)
+        written.append(path)
+        tally = adopt.counts(items)
+        console.print(f"Adopted from {result.switch}: {path} "
+                      f"({tally[adopt.ADOPT]} to fold in, "
+                      f"{tally[adopt.CHECK]} to decide, "
+                      f"{tally[adopt.REFUSED]} never)")
+    if not written:
+        console.print("[dim]--adopt: every switch has exactly what its file "
+                      "asks for; nothing to adopt.[/dim]")
     return written
 
 

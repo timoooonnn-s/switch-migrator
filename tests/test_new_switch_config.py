@@ -376,3 +376,17 @@ def test_two_new_pairs_do_not_pool_each_others_services():
     assert cvids["leaf-c"] == cvids["leaf-d"] == ["c-vid 300 mlt 401"]
     assert not [p for c in by_switch.values() for p in c.problems], \
         "no VLAN had to be added: neither old trunk was missing anything"
+
+
+def test_the_generated_config_says_it_is_not_anonymised():
+    """The third file of D46's family, and the one that names most: the switch,
+    every old switch, the SMLT peer, and per port the LLDP neighbour at the far
+    end - a server's name, not a switch's. D45 taught the anonymiser all four
+    shapes; this is the sentence that tells a person to run it."""
+    configs, plan = _configs()
+    text = configs[plan.move_for("ers-1", "1/1").new_switch].text
+
+    assert "NOT ANONYMISED" in text
+    assert "switch-migrator anonymize" in text
+    # and it is true of this very file: the old switch is in it
+    assert "ers-1" in text

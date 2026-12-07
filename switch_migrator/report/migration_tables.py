@@ -97,6 +97,22 @@ def build_verification_summary(report: verify.VerifyReport,
     return t
 
 
+def _config_check_meaning(f: config_check.Finding) -> str:
+    """What one row of the Config Check table means, in words.
+
+    The global row is its own case and not a leftover: the file writes nothing
+    at that level that the switch would print back, so a watched global
+    statement is a platform VLAN somebody created - during a window, most
+    likely - and the next plan will not carry it (idea I2).
+    """
+    if f.status == config_check.MISSING:
+        return "in the generated file, not on the switch - rejected or never pasted"
+    if f.context == config_check.GLOBAL:
+        return ("on the switch and nobody asked for it - configured by hand, and "
+                "not in the next plan unless somebody puts it there")
+    return "on the switch, not in the file - a leftover or a default"
+
+
 def build_config_check(results: list[config_check.CheckResult]) -> list[Table]:
     """Config Check Summary (one row per new switch) and Config Check (every
     statement the switch does not have, and the extras beside them)."""
@@ -113,9 +129,7 @@ def build_config_check(results: list[config_check.CheckResult]) -> list[Table]:
                                    "statements missing - see Config Check")],
                     severity)
         for f in r.findings:
-            meaning = ("in the generated file, not on the switch - rejected or "
-                       "never pasted" if f.status == config_check.MISSING else
-                       "on the switch, not in the file - a leftover or a default")
+            meaning = _config_check_meaning(f)
             detail.add([f.switch, f.context, f.statement, f.status, meaning],
                        "error" if f.status == config_check.MISSING else "warn")
     detail.wrap_columns = ["Meaning"]

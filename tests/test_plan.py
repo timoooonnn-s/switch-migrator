@@ -637,3 +637,47 @@ def test_a_pin_onto_an_uplink_port_is_not_booked_as_an_access_port():
                   pins={("sw", "1/1"): ("leaf-a", "1/26", None, ""),
                         ("sw2", "1/1"): ("leaf-a", "1/26", None, "")})
     assert any("planned twice" in p for p in again.problems)
+
+
+# --- which model the plan assumed (REVIEW.md's first recommendation) ----------
+
+def test_the_plan_notes_say_which_model_every_new_switch_was_planned_as():
+    """D30 plans ONE layout onto every switch of a run, and that is the right
+    decision - but it was silent. A run that mixes a 24-port and a 48-port leaf
+    plans servers onto ports the smaller one has not got, and `--preflight`
+    only catches it after this sheet is printed."""
+    audit = SwitchAudit("sw", "sw", Platform.VOSS, reachable=True,
+                        ports=[_port("1/1", neighbor="srv-1")])
+    _fill, notes = build_plan_tables(_plan([audit]))
+
+    assumed = [row for row in notes.rows if row[0] == "assumed"]
+    assert len(assumed) == 1
+    note = assumed[0][1]
+    assert "leaf-a, leaf-b" in note              # to which switches, by name
+    assert "28 port(s)" in note                  # LAYOUT
+    assert "last 4" in note
+    assert "24 access port(s)" in note
+    assert "plan.ports" in note                  # where to change it
+    assert "DIFFERENT" in note                   # and what it would cost
+
+
+def test_the_assumption_is_the_first_thing_on_the_plan_notes():
+    """It frames every row under it: a problem read without knowing which
+    model was assumed is a problem read half way."""
+    audit = SwitchAudit("sw", "sw", Platform.VOSS, reachable=True,
+                        ports=[_port("1/1", neighbor="srv-1")])
+    _fill, notes = build_plan_tables(_plan([audit], switches=("leaf-z",)))
+
+    assert notes.rows[0][0] == "assumed"
+    assert "leaf-z" in notes.rows[0][1]
+
+
+def test_a_mixed_media_model_says_where_the_rj45_sfp_split_came_from():
+    audit = SwitchAudit("sw", "sw", Platform.VOSS, reachable=True,
+                        ports=[_port("1/1", neighbor="srv-1")])
+    layout = P.Layout(ports=8, uplinks=2,
+                      media={1: P.RJ45, 2: P.RJ45, 3: P.SFP, 4: P.SFP,
+                             5: P.SFP, 6: P.SFP})
+    _fill, notes = build_plan_tables(_plan([audit], layout=layout))
+
+    assert "plan.media" in notes.rows[0][1]

@@ -79,7 +79,11 @@ from switch_migrator.workflow.collect import (
     render_dry_run,
 )
 from switch_migrator.workflow.macs import after_recorder, run_mac_check
-from switch_migrator.workflow.outputs import OutputOptions, write_outputs
+from switch_migrator.workflow.outputs import (
+    OutputOptions,
+    write_adopted,
+    write_outputs,
+)
 from switch_migrator.workflow.report import (
     PlanSetup,
     Report,
@@ -903,6 +907,8 @@ def action_snapshot(s: Session, console: Console) -> None:
     s.collected_config = any(a.running_config for a in audits)
     s.collected_macs = any(p.macs or p.usage for a in audits for p in a.ports)
     console.print(f"[green]Loaded:[/green] {snapshot_mod.describe(meta, audits)}")
+    if stale := snapshot_mod.staleness(meta, s.cfg.snapshot_stale_days):
+        console.print(f"[bold yellow]{stale}[/bold yellow]")
 
 
 def action_window(s: Session, console: Console) -> None:
@@ -1157,6 +1163,10 @@ def action_new_switch_check(s: Session, console: Console, creds_fn: CredsFn) -> 
         print_preflight(built.preflight, console)
     if built.config_check is not None:
         print_config_check(built.config_check, console)
+        # The worksheet costs nothing when there is nothing to adopt (no file
+        # is written), and the console says where it went - so it is not worth
+        # a question of its own on a surface that already asks two.
+        write_adopted(built.config_check, s.output_dir, console)
 
 
 def action_changes(s: Session, console: Console) -> None:
