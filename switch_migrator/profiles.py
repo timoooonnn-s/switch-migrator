@@ -4,7 +4,9 @@ A profile bundles the things one recurring scenario always needs - the
 inventory, the output directory, the collection settings, the target switch -
 so "scenario A" is one load away instead of six prompts. Loading a profile
 only SETS the session/run values; everything stays changeable on the fly
-afterwards, and nothing in a profile is ever a credential.
+afterwards, and nothing in a profile is ever a credential: the key list below
+is the only thing either end of this file will write or read, and no key on it
+is one (D47 - it used to be enforced on the way in only).
 
 Stored as plain YAML next to the config, in the tool's home directory
 (`paths.py`; default `profiles.yaml` there), so it can be reviewed, diffed and
@@ -44,10 +46,28 @@ def default_file() -> Path:
 _STR_KEYS = ("new_switch",)
 _BOOL_KEYS = ("save_raw", "manifest", "auto_snapshot", "split_by_location")
 _PATH_KEYS = ("inventory", "output_dir", "offline")
+# One list, used reading AND writing. Audited 2026-12-08 (D47): the reader
+# refused an unknown key and the writer accepted anything, so `save_profile`
+# could write a file `load_profiles` then refused - and it refuses the whole
+# file, so one bad key took every other profile in it down. It is also what
+# makes this module's first promise ("nothing in a profile is ever a
+# credential") structural instead of a habit of the one caller: the session
+# this dict is built from holds a `Credentials` object two lines away.
+KNOWN_KEYS = frozenset(_STR_KEYS) | frozenset(_BOOL_KEYS) | frozenset(_PATH_KEYS) | {
+    "location_groups"}
 
 
 class ProfileError(Exception):
     pass
+
+
+def _refuse_unknown(raw: dict[str, Any], where: str) -> None:
+    """Unknown keys are reported rather than dropped: a typo should not lose a
+    setting silently, and a key nobody knows is a key nobody meant."""
+    unknown = [k for k in raw if k not in KNOWN_KEYS]
+    if unknown:
+        raise ProfileError(f"{where}: unknown key(s) {', '.join(sorted(unknown))} "
+                           f"(known: {', '.join(sorted(KNOWN_KEYS))})")
 
 
 def load_profiles(path: Path | None = None) -> dict[str, dict[str, Any]]:
@@ -77,12 +97,7 @@ def load_profiles(path: Path | None = None) -> dict[str, dict[str, Any]]:
 def _clean(raw: dict[str, Any], where: str, beside: Path) -> dict[str, Any]:
     """Keep only known keys, with the right types; unknown keys are reported
     once rather than silently dropped (a typo should not lose a setting)."""
-    known = set(_STR_KEYS) | set(_BOOL_KEYS) | set(_PATH_KEYS) | {
-        "location_groups"}
-    unknown = [k for k in raw if k not in known]
-    if unknown:
-        raise ProfileError(f"{where}: unknown key(s) {', '.join(sorted(unknown))} "
-                           f"(known: {', '.join(sorted(known))})")
+    _refuse_unknown(raw, where)
     out: dict[str, Any] = {}
     for key in _STR_KEYS:
         if raw.get(key) is not None:
@@ -109,8 +124,16 @@ def _clean(raw: dict[str, Any], where: str, beside: Path) -> dict[str, Any]:
 
 def save_profile(name: str, settings: dict[str, Any],
                  path: Path | None = None) -> Path:
-    """Add or replace one profile, keeping every other profile in the file."""
+    """Add or replace one profile, keeping every other profile in the file.
+
+    `settings` goes through the same key list the reader uses, and nothing is
+    written if a key is not on it: the file is reviewed, diffed and handed
+    around, and a profile the reader would refuse is worse than no profile -
+    `load_profiles` refuses the whole FILE on an unknown key, so one bad write
+    would take every other profile in it with it (D47).
+    """
     path = default_file() if path is None else path
+    _refuse_unknown(settings, where=f"profile '{name}'")
     data: dict[str, Any] = {}
     if path.is_file():
         try:

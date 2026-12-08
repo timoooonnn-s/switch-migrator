@@ -2391,3 +2391,55 @@ one of the eight kept sections. The parametrised test is what would catch that
 - it runs over every VOSS capture in the repository, so a new capture that
 breaks the claim fails the suite the day it is added rather than the day
 somebody sends the file.
+
+---
+
+## D47. One key list for both ends of a profile (2026-12-08)
+
+**Why this file.** `profiles.py` was next on the review's not-read list, and
+like the extract in D46 it opens with a claim about itself:
+
+> *"Loading a profile only SETS the session/run values ... and nothing in a
+> profile is ever a credential."*
+
+`profiles.yaml` is plain YAML in the tool's home directory, written to be
+*"reviewed, diffed and handed around"*. So the claim is worth the same check.
+
+**What was true.** The reading side enforces it properly: `_clean` keeps a
+fixed list of keys and *raises* on anything else, so a credential typed into
+the file by hand is refused rather than loaded. None of the seven keys a
+profile may carry is a credential, and the tool takes credentials only from
+`SM_USERNAME` / `SM_PASSWORD` or a prompt (D-era rule, `docs/REFERENCE.md`).
+
+**What was not.** `save_profile` had no such list. It wrote whatever dict the
+caller handed it, straight into the file. Today's only caller,
+`menu._session_profile`, happens to build exactly the right seven keys - so the
+promise held by the discipline of one function, twenty lines above
+`menu._default_creds`, which resolves the session's `Credentials`. One
+well-meant `prof.update(...)` in that function and a password would have been
+written to a file whose own documentation invites handing it around.
+
+**And the same gap was a plain bug, credentials aside.** The reader refuses the
+whole FILE on one unknown key - deliberately, because *"a typo should not lose
+a setting"*. The writer accepting a key the reader refuses therefore meant:
+save a profile with a mistyped key, and from then on **every** profile in that
+file is unloadable, with an error about the file rather than about the profile
+that broke it. Write once, never load again.
+
+**The fix is one list, used at both ends.** `KNOWN_KEYS` is now module-level
+and both `load_profiles` and `save_profile` go through the same
+`_refuse_unknown`; nothing is written when a key is not on it, so the file that
+was fine a moment ago still loads. The promise is now a property of the format
+instead of a property of the caller - and a new key has to be added in one
+place, where the type coercions already live.
+
+Pinned by four tests: a key the reader refuses is never written (and the
+already-saved profile survives the attempt), five credential spellings are
+refused and no file is created, everything the writer takes the reader gives
+back (which fails if a key is added without a line in the test), and the live
+caller's keys are a subset of the list.
+
+**What would reverse it:** a wanted key that genuinely cannot be coerced here -
+then it goes on the list with its coercion, which is the point. Nothing about
+this trades anything away: the strict reader was already the design, and the
+writer simply did not share it.

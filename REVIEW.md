@@ -726,6 +726,22 @@ keeps, so the mechanism never covered the claim's own first example - and the
 file deliberately keeps every port, MLT, VLAN and I-SID name, which D28 calls
 identity in as many words. A false assurance is read instead of the file.
 
+**And 2026-12-08: `profiles.py`** (**D47**), picked by the same rule - it opens
+by promising *"nothing in a profile is ever a credential"*. True on the reading
+side, which refuses any key not on a fixed list; not on the writing side, which
+wrote whatever the caller passed, twenty lines below the function that resolves
+the session's credentials. The same gap was a plain bug too: the writer could
+write a key the reader refuses, and the reader refuses the whole file. One list
+now governs both ends.
+
+The pattern across D45, D46 and D47 is worth naming for whoever reviews next:
+each was a module whose promise was enforced on one path and merely stated on
+the other. The read-back checked learned values but not unlearned ones; the
+extract filtered sections but claimed something about lines; the profile reader
+had a key list and the writer did not. Prose in this repository is unusually
+careful, which is exactly why it is worth checking which half of a claim the
+code actually implements.
+
 I also chased and **dropped** several hypotheses rather than report them, which
 is worth recording so they are not re-chased:
 

@@ -48,3 +48,55 @@ def test_a_typoed_key_is_an_error_not_a_silent_drop(tmp_path):
     path.write_text("profiles:\n  a:\n    new_swich: leaf-01\n")
     with pytest.raises(P.ProfileError, match="new_swich"):
         P.load_profiles(path)
+
+
+# --- the audit of this module's own promise (D47) ------------------------------
+
+def test_a_key_the_reader_refuses_is_never_written(tmp_path):
+    """The writer used to accept anything. `load_profiles` refuses the whole
+    FILE on an unknown key, so one bad write took every other profile in it
+    down - write-then-never-load-again, and the profile that broke it is the
+    one you cannot see because the error is about the file."""
+    path = tmp_path / "profiles.yaml"
+    P.save_profile("good", {"new_switch": "leaf-a-01"}, path)
+
+    with pytest.raises(P.ProfileError) as exc:
+        P.save_profile("typo", {"new_swith": "leaf-a-02"}, path)
+
+    assert "new_swith" in str(exc.value)
+    # nothing written, so the profile that was fine is still loadable
+    assert sorted(P.load_profiles(path)) == ["good"]
+
+
+def test_a_credential_cannot_be_written_into_a_profile(tmp_path):
+    """The promise at the top of profiles.py. It was true because the one
+    caller happened to build the right dict - and that caller builds it from a
+    Session that holds a `Credentials` object two lines away
+    (`menu._default_creds`). The file is plain YAML in the tool's home
+    directory, meant to be diffed and handed around."""
+    for key in ("password", "username", "enable_password", "creds", "secret"):
+        with pytest.raises(P.ProfileError):
+            P.save_profile("site-a", {"new_switch": "leaf-a-01", key: "hunter2"},
+                           tmp_path / "profiles.yaml")
+
+    assert not (tmp_path / "profiles.yaml").exists()
+
+
+def test_everything_the_writer_takes_the_reader_gives_back(tmp_path):
+    """One list for both ends, so the two cannot drift again: every key this
+    module knows, written and read back."""
+    path = tmp_path / "profiles.yaml"
+    every = {
+        "new_switch": "leaf-a-01",
+        "save_raw": True, "manifest": True,
+        "auto_snapshot": True, "split_by_location": True,
+        "inventory": tmp_path / "inv.yaml",
+        "output_dir": tmp_path / "out",
+        "offline": tmp_path / "raw",
+        "location_groups": {"Frankfurt": ["gx-11", "gx-12"]},
+    }
+    assert set(every) == P.KNOWN_KEYS, "a new key needs a line in this test"
+
+    P.save_profile("all", every, path)
+
+    assert set(P.load_profiles(path)["all"]) == P.KNOWN_KEYS

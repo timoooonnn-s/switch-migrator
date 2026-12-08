@@ -255,6 +255,15 @@ VLAN and I-SID name on purpose (one fixture names a port after the neighbouring
 switch), which is what makes it useful - so the header now says it is not
 anonymised and names the command that fixes that.
 
+**2026-12-08:** the audit continued into `profiles.py` (**D47**) - promise
+enforced reading, not writing: `save_profile` wrote any key the caller passed,
+including one `load_profiles` then refuses, which takes the whole file down.
+One `KNOWN_KEYS` list for both ends now, which also makes *"nothing in a
+profile is ever a credential"* a property of the format rather than of its one
+caller. The generated new-switch config got D46's `NOT ANONYMISED` line as
+well: it names more devices than either file that already had it - the switch,
+the old switches, the SMLT peer and, per port, the far end.
+
 ### Phase 4 — verify against the plan
 
 1. `--verify-migration` reads the plan, not only the sheet.

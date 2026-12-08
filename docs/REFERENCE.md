@@ -267,8 +267,14 @@ A profile bundles what one recurring scenario always needs - inventory, output
 directory, collection settings, target switch - so "scenario A" is one load
 instead of six prompts. Menu option `p` loads or saves them; on the command
 line, `--profile NAME` applies one (explicit flags always win), including with
-`--menu`, where the whole profile is applied to the session. Profiles never
-hold credentials.
+`--menu`, where the whole profile is applied to the session.
+
+**Profiles never hold credentials**, and since 2026-12-08 (**D47**) that is the
+file format rather than a habit: one key list governs both ends, so a key
+nobody knows is refused on the way in *and* on the way out, and nothing is
+written when it is. Before that the writer accepted anything the caller handed
+it, which was also a way to write a profile the reader then refused - and it
+refuses the whole file, taking every other profile in it down.
 
 Every path in a profile is relative to `profiles.yaml` itself, so a profile
 works from any working directory:

@@ -16,6 +16,7 @@ from mac_check_samples import FE_LAB2, FE_LAB6
 from switch_migrator import connection as C
 from switch_migrator import menu as M
 from switch_migrator import paths
+from switch_migrator import profiles as profiles_mod
 from switch_migrator.collectors.switch import Reads
 from switch_migrator.config import Credentials, load_config, load_inventory
 
@@ -751,3 +752,14 @@ def test_the_menus_sheets_carry_the_documentation(env, tmp_path):
     written = next(s.output_dir.glob("aixboms-*.txt")).read_text()
     assert "sw-voss in zx-09.ub04" in written
     assert "srv-doc.dom" in written
+
+
+def test_the_menu_saves_only_keys_a_profile_may_carry(env):
+    """D47's live caller, pinned against the key list rather than read by eye.
+    `_session_profile` builds its dict from a Session that holds a
+    `Credentials` object - `_default_creds` is twenty lines below it."""
+    s = _session(env)
+    s.new_switch = "leaf-a-01"
+    s.location_groups = {"Frankfurt": ["gx-11"]}
+
+    assert set(M._session_profile(s)) <= profiles_mod.KNOWN_KEYS
