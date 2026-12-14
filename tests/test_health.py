@@ -10,6 +10,7 @@ from switch_migrator.models import (
     Platform,
     PortState,
     SwitchAudit,
+    VlanBinding,
     VlanComparison,
     VlanInfo,
 )
@@ -239,6 +240,37 @@ def test_degraded_ports_are_found_without_the_usage_classification():
     finding = _findings(health.check([a]), "degraded ports")[0]
     assert finding.verdict == health.WARN
     assert "1/9" in finding.detail
+
+
+def test_a_memberless_mlt_with_a_service_on_it_is_not_treated_as_residue():
+    """A production VSP-7520 has MLT 410 'z823': `lacp enable`, no member port,
+    and `untagged-traffic mlt 410` binding I-SID 2500695 in the running-config.
+
+    An MLT with no members is usually config residue - an id whose ports were
+    moved away and which nobody deleted - and `_check_mlts` skipped every one of
+    them for that reason. Skipping THIS one is how a configured service that no
+    cable currently carries walks out of the migration without anybody deciding
+    it should: no sheet row names it either, because a sheet row is a link and
+    this has none.
+    """
+    a = _audit()
+    a.mlts = [MltState(mlt_id=410, name="z823", members=[], lacp=True,
+                       in_datapath=False, isids=[2500695],
+                       bindings=[VlanBinding(vlan=None, isid=2500695, tagging="u",
+                                             source="running-config")])]
+    findings = _findings(health.check([a]), "MLT 410")
+    assert len(findings) == 1
+    assert findings[0].verdict == health.WARN
+    assert "2500695" in findings[0].detail
+    assert "no member port" in findings[0].detail
+
+
+def test_a_memberless_mlt_with_nothing_on_it_stays_silent():
+    """The common case, and the reason the skip was there: a freed MLT id with
+    no service bound is residue, and residue is not worth a finding."""
+    a = _audit()
+    a.mlts = [MltState(mlt_id=411, name="", members=[], in_datapath=False)]
+    assert _findings(health.check([a]), "MLT 411") == []
 
 
 def test_no_degraded_finding_for_a_down_port_of_a_dead_mlt_without_usage():

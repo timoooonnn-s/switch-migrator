@@ -82,8 +82,13 @@ def test_full_pipeline(raw_root: Path, cfg: Config, tmp_path: Path):
     uplink_mlt = next(m for m in ers.mlts if m.mlt_id == 1)
     assert uplink_mlt.is_uplink
     assert uplink_mlt.members_up == UPLINK_MEMBERS
-    # MLT 2 has no members: flagged as dead, nothing to recreate
-    assert any("MLT 2" in w and "DEAD MLT" in w for w in ers.warnings)
+    # MLT 2 has no members and no service bound, so it IS residue and the
+    # warning says so. The other branch - a memberless MLT that still carries an
+    # I-SID - must not claim it needs no recreating; see test_health.py.
+    dead = [w for w in ers.warnings if "MLT 2" in w and "DEAD MLT" in w]
+    assert len(dead) == 1
+    assert "no service bound" in dead[0]
+    assert "does not need to be recreated" in dead[0]
 
     comparisons = {
         a.name: compare_switch(a, fabric, cfg) for a in (voss, ers)

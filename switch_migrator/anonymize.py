@@ -57,8 +57,31 @@ headers, the far end of a link). Anything this tool writes itself is therefore
 learned from by name, because we own the shape - and the files it writes are
 swept as a test, not only the captures it reads.
 
-Still best effort: a banner that names a customer in a sentence is a sentence,
-and no pattern here will know. The review list is what makes that visible.
+Still best effort, and the login banner is where that bites. Be precise about
+which banner, because the two are not alike:
+
+* in a RUNNING-CONFIG, a banner is masked whole, both spellings - `banner motd
+  "..."` on VOSS, `banner <n> "..."` on ERS/BOSS - because `banner` is one of
+  the keywords in `_SECRET_LINE`. The two production captures carry 20 such
+  lines between them and every value in them is 'x'. This is handled.
+* PRINTED at login, in a session log, it is not. There is no keyword in front
+  of it: it is prose between two rules of asterisks, so nothing substitutes it
+  and - this is the part the review list does not cover - nothing reports it
+  either. `identifiers.py` scans for identity-SHAPED text, and a sentence like
+  'Property of <a real company> - unauthorised access prohibited' has no shape:
+  no label, no colon, no quotes. A line of the same banner that happens to read
+  'Site contact: <a name>, <a phone number>' IS listed, because of the colon.
+  So the one example this caveat used to give - "a banner that names a customer
+  in a sentence" - was the one case it wrongly claimed the review list caught.
+
+For a printed banner the answer is `--replace`, used deliberately, before the
+capture leaves. Nothing here detects it for you.
+
+It is latent rather than live: no capture in this repository is a session log,
+so no run has met one. Making the review list report the prose above a session
+log's first prompt is the fix, and it waits on one real session log to know what
+the fence around a banner actually looks like - guessing in the anonymiser
+either leaks or mangles a capture, and both are expensive.
 """
 
 from __future__ import annotations

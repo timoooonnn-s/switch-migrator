@@ -115,6 +115,41 @@ What is left:
   group in one allocation. Nothing has gone wrong with it; it is worth
   watching on the first real plan that uses an export.
 
+* **The production VSP-7520 capture cannot go through the pipeline** - it is
+  **partial**. Seven of the collector's commands are missing and two of those are
+  fatal: `show interfaces gigabitEthernet` (every variant, so there is no port
+  state at all) and `show vlan i-sid`. `show virtual-ist` and
+  `show lldp neighbor` are missing too, which disables uplink detection. The
+  `MLT 401/402: lists VLAN(s) that no member port carries` warnings on that run
+  are cascades of the missing port state, not defects.
+
+  So the most realistic capture in the tree is the one the pipeline has never
+  processed, and `tests/test_end_to_end.py` still runs on the small bundled
+  `voss`/`ers` sets. `ers_794_stack` is complete by contrast - nothing missing
+  against the `ers` set - which is why its collector run worked.
+
+  *Waits on* `show interfaces gigabitEthernet state`, `show vlan i-sid`,
+  `show virtual-ist` and `show lldp neighbor` from that same 7520. The first of
+  those also settles whether the switch lists the insight port at all.
+
+* **A banner PRINTED at login is neither masked nor reported.** In a
+  running-config a banner is masked whole, both spellings - that part works and
+  is now pinned by a test. Printed at login it is prose between two rules of
+  asterisks with no keyword in front of it, so nothing substitutes it, and the
+  review list does not report it either, because it scans for identity-*shaped*
+  text and a sentence has no shape. A line of the same banner with a colon in it
+  (`Site contact: ...`) IS reported, which is what made the old claim - "the
+  review list is what makes that visible" - look true for weeks. Corrected in
+  the module docstring and in section 2b of
+  [ANONYMIZING.md](ANONYMIZING.md) on 2026-12-14.
+
+  **Latent, not live:** no capture here is a session log, so no run has met one,
+  and `--replace` is the answer until then. *Waits on* one real session log with
+  its banner intact (`--save-raw` from any switch), to know what the fence
+  around a printed banner looks like before widening the review list to report
+  the prose above a session log's first prompt. Guessing at that fence either
+  leaks or mangles a capture.
+
 ## 4. Smaller
 
 * **`lacp smlt-sys-id`** in `--preflight`: an LACP SMLT needs the same value on

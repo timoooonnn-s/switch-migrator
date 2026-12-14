@@ -1437,9 +1437,28 @@ def _warn_ist_and_mlts(audit: SwitchAudit) -> None:
     for mlt in audit.mlts:
         label = f"MLT {mlt.mlt_id} ({mlt.name or 'unnamed'})"
         if not mlt.members:
-            audit.warnings.append(
-                f"{label}: DEAD MLT - no member ports left; does not need to be "
-                f"recreated on the new switch")
+            # An MLT with no members is USUALLY config residue - an id somebody
+            # freed by moving its ports and never deleted - and saying it does
+            # not need recreating is right for those. It is wrong for the ones
+            # that still have a SERVICE bound, and the production VSP-7520 has
+            # one: MLT 410 'z823', `lacp enable`, no member port, and
+            # `untagged-traffic mlt 410` binding I-SID 2500695 in the
+            # running-config. That is a cable that is out or a port that moved,
+            # not residue, and the engineer who reads "does not need to be
+            # recreated" and moves on loses the service. Nothing here can tell
+            # which it is, so where there is a service bound this says what is
+            # on it and leaves the decision where it belongs.
+            carried = sorted({b.isid for b in mlt.bindings if b.isid} | set(mlt.isids))
+            if carried:
+                audit.warnings.append(
+                    f"{label}: DEAD MLT - no member ports left, but it still "
+                    f"carries I-SID(s) {', '.join(str(i) for i in carried)}: a "
+                    f"configured service with no cable on it, not config "
+                    f"residue. Decide whether it is recreated on the new switch")
+            else:
+                audit.warnings.append(
+                    f"{label}: DEAD MLT - no member ports left and no service "
+                    f"bound; does not need to be recreated on the new switch")
         elif mlt.members_up is None:
             # No usable port state. Fall back to the data-path table: NONE means
             # the MLT is genuinely down; LOCAL/REMOTE means it is forwarding.

@@ -95,7 +95,17 @@ WEFT_CAPTURES = ("prod-vsp7254-voss8.10", "fe-9.4-gns3-lab6-fe-01",
                  "fe-9.4-gns3-lab2-fe-04",      # test_parsing, test_session_*
                  "fe-9.4-gns3-lab4-fe-01",      # test_parsing
                  "fe-9.4-gns3-r1-fe-03",        # test_counts, test_parsing
-                 "prod-vsp7400-dvr-controller-9.1")  # test_column_overflow
+                 "prod-vsp7400-dvr-controller-9.1",  # test_column_overflow
+                 # The production VSP-7520 on 9.4.2.0, added 2026-12-14. VOSS -
+                 # the platform this tool migrates TO - read by the library
+                 # parsers this tool actually calls, which is why it ships where
+                 # the library's ERS and Junos sets stay home (D48). Its
+                 # `show mlt i-sid` and `show lacp interface` are read by name by
+                 # `test_parsing.py`, so the vendored suite fails without it.
+                 # It became affordable the same day: its I-SID FDB moved into
+                 # `prod-vsp7520-fe9.4.2-isid-fdb/`, which does NOT ship, taking
+                 # the set from 1.7 MB to ~168 KB.
+                 "prod-vsp7520-fe9.4.2")
 _WEFT_KEPT = "|".join(re.escape(n) for n in WEFT_CAPTURES)
 # Tests of the library that do NOT travel, each for its own reason:
 #

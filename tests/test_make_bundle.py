@@ -233,6 +233,13 @@ def test_the_library_ships_the_capture_sets_its_own_bundle_ships() -> None:
 
     assert left_home == {"ers-7.9-work", "ers-7.9.4-5952-stack-prod",
                          "junos-doc-derived", "junos-doc-derived-ae-parents"}
+    # ...and the VOSS sets the library adds DO ship, which is the other half of
+    # the same rule: `prod-vsp7520-fe9.4.2` arrived on 2026-12-14 and is read by
+    # the library parsers this tool calls, so it travels. Its I-SID FDB is a set
+    # of its own and is in neither list - 1.6 MB that no named test reads.
+    assert "prod-vsp7520-fe9.4.2" in mb.WEFT_CAPTURES
+    assert "prod-vsp7520-fe9.4.2-isid-fdb" not in mb.WEFT_CAPTURES
+    assert "prod-vsp7520-fe9.4.2-isid-fdb" not in theirs.BUNDLED_CAPTURES
     # and the tests that read them travel no further than the captures do
     shipped = set(mb.part_files(weft))
     assert "tests/test_ers.py" not in shipped

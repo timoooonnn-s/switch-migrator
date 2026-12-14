@@ -146,7 +146,23 @@ def _check_mlts(a: SwitchAudit) -> list[Finding]:
     out = []
     for m in a.mlts:
         if not m.members:
-            continue                    # an empty MLT id is config residue
+            # Usually config residue - an id whose ports were moved away and
+            # which nobody deleted - and residue is not worth a finding. But an
+            # MLT with a SERVICE still bound to it is not residue: the
+            # production VSP-7520 has MLT 410 with no member port and I-SID
+            # 2500695 bound by `untagged-traffic mlt 410`. Skipping that
+            # silently is how a service nobody has a cable for walks out of the
+            # migration without anybody deciding it should.
+            carried = sorted({b.isid for b in m.bindings if b.isid} | set(m.isids))
+            if carried:
+                out.append(Finding(
+                    a.name, WARN, f"MLT {m.mlt_id}",
+                    f"'{m.name}' has no member port but still carries "
+                    f"I-SID(s) {', '.join(str(i) for i in carried)}",
+                    "a configured service with no cable on it - decide before "
+                    "the window whether it is recreated on the new switch, "
+                    "because no sheet row will ask you"))
+            continue
         if m.members_up is None:
             if m.in_datapath is False:
                 out.append(Finding(

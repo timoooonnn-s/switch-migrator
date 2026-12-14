@@ -172,7 +172,9 @@ def build_mlts(audits: list[SwitchAudit]) -> Table:
     for a in audits:
         for m in a.mlts:
             if not m.members:
-                # dead MLT: nothing to recreate on the new switch
+                # dead MLT. Whether there is anything to recreate depends on
+                # whether a service is still bound to it - the warning and the
+                # health finding say so; this cell states the members only.
                 t.add([a.name, m.mlt_id, m.name, m.mlt_type, m.admin,
                        "DEAD - no members", "0/0",
                        "yes" if m.is_ist else "", ""], "warn")

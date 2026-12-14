@@ -338,6 +338,57 @@ def test_a_mail_address_is_masked_not_substituted(tmp_path: Path) -> None:
     assert out == "# owner: xxxxxxxx@xxxxxxx.xxxxxxx\n"
 
 
+def test_a_running_config_banner_is_masked_in_both_spellings() -> None:
+    """`banner` is one of the `_SECRET_LINE` keywords, so a banner in a
+    running-config is masked whole on both platforms. The two production
+    captures carry 20 such lines between them, every value 'x'.
+
+    Pinned because the module docstring now CLAIMS this, and a claim about what
+    the anonymiser handles is the kind that has to be checkable - the previous
+    wording claimed the opposite and was believed for weeks.
+    """
+    anon = Anonymizer(KEY)
+    out = anon.rewrite(
+        'banner motd "Property of Acme Bank AG - unauthorised access prohibited"\n'
+        'banner 1 "Acme Bank AG, Zurich"\n'
+        "banner custom\n"
+    )
+    for leaked in ("Acme", "Zurich", "unauthorised"):
+        assert leaked not in out, leaked
+    assert out.splitlines()[2] == "banner custom"      # a keyword with no value
+
+
+def test_a_banner_printed_at_login_is_not_masked_and_is_not_reported_either() -> None:
+    """The other banner, and the gap the docstring now states plainly.
+
+    Printed at login there is no keyword in front of it - it is prose between
+    two rules of asterisks - so nothing substitutes it. The part worth pinning
+    is the SECOND half: `identifiers.py` does not report it either, because it
+    scans for identity-SHAPED text and a sentence has no shape. A line of the
+    same banner with a colon in it IS reported, which is what made the old
+    docstring's claim ("the review list is what makes that visible") look true.
+
+    Latent, not live: no capture in this repository is a session log. This test
+    exists so that the day somebody widens the review list, the thing that
+    changes is this assertion and not a surprise. `--replace` is the answer
+    until then.
+    """
+    anon = Anonymizer(KEY)
+    printed = (
+        "**************************************************\n"
+        "  Property of Acme Bank AG - unauthorised access prohibited\n"
+        "  Site contact: Jane Roe, +41 44 000 00 00\n"
+        "**************************************************\n"
+    )
+    out = anon.rewrite(printed)
+    assert "Property of Acme Bank AG" in out        # NOT masked - no keyword
+
+    reported = " ".join(
+        f.token for f in identifiers.scan({"session.log": (printed, out)}))
+    assert "Property of Acme Bank AG" not in reported   # NOT reported either
+    assert "Jane Roe" in reported                       # the colon line IS
+
+
 def test_a_neighbours_port_description_is_masked_whole() -> None:
     """A port description is free text written on a device we do not own, and
     on a managed CPE it is a service record naming a THIRD PARTY - their

@@ -116,6 +116,40 @@ Two smaller gaps stay, both covered by `--replace`: a session log's header names
 the **login** (`as gd260,`) outside any path, and an FQDN's **domain** survives
 when no `ip domain-name` line taught it.
 
+## 2b. The login banner: which one, and why it matters
+
+Two different things are called the banner and only one of them is handled.
+
+**In a running-config it is masked whole**, both spellings — `banner motd "..."`
+on VOSS, `banner <n> "..."` on ERS/BOSS — because `banner` is one of the
+keywords in `_SECRET_LINE`. The two production captures carry 20 such lines
+between them and every value in them is `x`. The bare keywords `banner custom`
+and `banner displaymotd` stay, and carry nothing.
+
+**Printed at login, in a session log, it is not.** There is no keyword in front
+of it — it is prose between two rules of asterisks — so nothing substitutes it,
+and nothing reports it either. That second half is the one to know about: the
+review list scans for identity-*shaped* text, and a sentence has no shape. Shown
+against a synthetic banner, what the review list says is:
+
+    [place] 'Site contact'                              session.log:3
+    [label] 'site: Jane Roe, +41 44 000 00 00'          session.log:3
+
+...and nothing at all about `Property of <a real company> - unauthorised access
+prohibited` on the line above. A colon is what gets a line listed. So the
+sentence that names the customer is exactly the line the review list is blind
+to, and until 2026-12-14 this document and the module docstring both claimed the
+opposite.
+
+**For a printed banner, use `--replace`,** deliberately, before the capture
+leaves. Nothing detects it for you.
+
+This is latent rather than live: **no capture in this repository is a session
+log**, so no run has met one, and every real banner held here came from a
+running-config and is masked. Widening the review list to report the prose above
+a session log's first prompt is the fix, and it waits on one real session log —
+guessing at the fence around a banner either leaks or mangles a capture.
+
 ## 3. Three things that make it checkable
 
 ### Everything goes through it

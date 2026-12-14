@@ -2597,6 +2597,55 @@ each of which lost the whole command in strict mode:
   whether the line's first word carries the colon, so a genuinely new field is
   still reported rather than folded into the description.
 
+**The production 7520's I-SID FDB is a capture set of its own, and the rest of
+that switch ships** (fabric-weft 0037, decided 2026-12-14). Committing the new
+fixtures turned the library's
+`test_only_real_capture_sets_ship_and_they_cover_every_command` red on
+`show_mlt_i-sid.txt`: a tracked command whose only capture was in a set no bundle
+carried. That set was 1.7 MB and 1.6 MB of it was one capture - `show i-sid
+mac-address-entry`, 3278 rows - with its golden, so bundling it whole would have
+taken the library's bundle from 367 KB to about 2 MB to ship two files of 12 KB.
+
+The big capture moved to `prod-vsp7520-fe9.4.2-isid-fdb/` instead. What is left
+is ~168 KB and now ships from **both** repositories: this tool vendors the
+library and runs its suite, and `test_the_vendored_library_suite_passes_from_an_
+unpacked_copy` failed until `WEFT_CAPTURES` gained it too. VOSS is the platform
+this tool migrates to and it calls those parsers, which is why this set travels
+where the library's ERS and Junos sets stay home (D48) - the two halves of that
+rule are now both pinned by a test. Bundles: **468 KB** for the library,
+**1270 KB** for this tool.
+
+**A memberless MLT is not automatically residue.** Running the production
+VSP-7520 capture through the whole offline pipeline - something no test does,
+since the end-to-end tests use the small bundled `voss`/`ers` sets - turned up
+the one piece of advice in the run that was wrong:
+
+    MLT 410 (z823): DEAD MLT - no member ports left; does not need to be
+                    recreated on the new switch
+
+The "no member ports" half is right: `show mlt` prints an empty MEMBERS cell,
+`PORTS` reads `null` and OPER `down`. The advice is not. The audit's own record
+for that MLT carries `isids: [2500695]` and a `VlanBinding` from
+`untagged-traffic mlt 410` in the running-config, and `lacp: true`. That is a
+named MLT with a configured service whose cable is out or whose port moved - not
+an id somebody freed and never deleted. **No sheet row names it either**, because
+a sheet row is a link and this MLT has none, so "does not need to be recreated"
+was the only thing standing between that service and nobody deciding about it.
+
+Three places asserted it, all from the same `not mlt.members` test:
+`collectors/switch.py` (the warning), `health.py` (which skipped such an MLT
+silently, commented "an empty MLT id is config residue"), and a stale comment in
+`report/tables.py`. Where a service is bound, the warning now names the I-SIDs
+and leaves the decision to the engineer; the health check raises a WARN instead
+of skipping; where nothing is bound, both keep the old wording, because residue
+really is residue and is not worth a finding.
+
+Checked what else reads `not mlt.members`: `plan._mark_peer_link` needs member
+ports to look at LLDP neighbours and is right to skip, and `mlt_generate` builds
+from sheet rows rather than from the audit, so nothing was being mis-generated.
+This was advice only - which is the whole of its danger, since advice is what the
+engineer acts on.
+
 **`show mlt i-sid` was a wrong dispatch, not a missing parser** (fabric-weft
 0037). `find_parser` matches the longest command and ignores the rest as
 arguments, so the capture went to `show mlt`, looked for its
