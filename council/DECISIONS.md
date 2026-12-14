@@ -2443,3 +2443,286 @@ caller's keys are a subset of the list.
 then it goes on the list with its coercion, which is the point. Nothing about
 this trades anything away: the strict reader was already the design, and the
 writer simply did not share it.
+
+---
+
+## D48. The library's suite travels to be run, so it is run here (2026-12-13)
+
+**What started it.** `test_the_library_ships_the_capture_sets_its_own_bundle_ships`
+began failing: fabric-weft had added ERS/BOSS and Junos parsers with three
+capture sets, and this repository's `WEFT_CAPTURES` had not followed. The test
+was pinning the two lists equal.
+
+**The engineer's call on the three: they stay home.** This is an ERS->VOSS
+migration and nobody at the site runs Junos, so those captures do not travel -
+and `test_ers.py` / `test_junos.py`, which read all three folders by name, stay
+home with them. A test shipped without its fixture is a failure in the one
+command that is meant to prove the install.
+
+**Then the real finding, from running what the bundle ships.** Nothing here had
+ever executed `pytest` in the unpacked `vendor/fabric-weft` - the thing the
+whole arrangement exists for (*"the only way to prove the parser on the
+server"*). Done once by hand, with the two Junos test modules already left out:
+
+    9 failed, 548 passed, 8 skipped
+
+Every failure a `FileNotFoundError`. Four capture sets that shipped library
+tests read BY NAME were in neither list -
+`fe-9.4-gns3-lab2-fe-04`, `fe-9.4-gns3-lab4-fe-01`, `fe-9.4-gns3-r1-fe-03`,
+`prod-vsp7400-dvr-controller-9.1` - and `tests/test_session_read_only.py` reads
+`tools/capture_commands.txt`, while this bundle deliberately ships nothing out
+of the library's `tools/`.
+
+So the bundle has been carrying a suite that cannot pass, under a comment
+saying running it is how the parser is proved. **Comparing two lists was the
+wrong instrument**: a list says nothing about what a test opens by name. It was
+also the only instrument, which is why nobody noticed.
+
+**What changed.**
+
+| | |
+|---|---|
+| `WEFT_CAPTURES` | + the four sets a shipped test reads by name. The bundle grew 73 KB, to 1230 KB |
+| `_LIBRARY` | + `tools/capture_commands.txt`, and - `test_make_bundle.py`, `test_ers.py`, `test_junos.py` |
+| the list test | no longer equality: it checks that what the library ships and we do not is exactly the three sets whose tests stay home, so a FOURTH name fails it and somebody decides |
+| a new test | unpacks a bundle and runs `pytest` in `vendor/fabric-weft`. **665 passed, 16 skipped** |
+
+The one data file out of `tools/` earns its place: the test that reads it
+checks that every command the library's capture tool sends passes the
+read-only guard. Of everything in that suite, that is the test a site has most
+reason to run - it is the proof that nothing in there can write to a switch.
+
+**The library's own bundle had the same hole, and it is fixed too** (its
+decision **0033**, on the engineer's instruction the same day). Those four
+capture sets were not in its `BUNDLED_CAPTURES` either and its own shipped
+tests read them, so `pytest` from its own bundle failed the same way: 8
+failures, now **721 passed, 22 skipped**, its bundle 359 -> 431 KB. It gained
+the same test - unpack, then run the suite inside. Its command-coverage check
+could not have caught this and is not at fault: those four sets' *commands* are
+covered by other sets, so coverage was satisfied while a test that opens a
+named folder still could not find it.
+
+This repository nevertheless checks only the direction it owns - what the
+library ships and we leave out - so when its list changes again, nothing here
+breaks on the mere difference. Our side is proved by running the suite.
+
+**What would reverse it:** the run test is about a second of a build that
+already happens, so cost is not a reason. If the library's suite ever needs a
+capture set the site genuinely must not have, the answer is a skip mechanism
+over there - `tests/captures.py` in this repository is the pattern - rather
+than a bundle that ships a failing test.
+
+## D49. Two production switches, five bugs, and a leak the review list did not see (2026-12-14)
+
+**What started it.** The engineer captured two switches in the DC being
+migrated and said they were anonymised: a two-unit ERS 5952GTS stack on BOSS
+7.9.4 and a VSP-7520 DC leaf on Fabric Engine 9.4.2.0 - the first production
+capture of either release family, and capture **C5** (follow-up 1) among them.
+They arrived as macOS `.textClipping` files in another repository's working
+tree; what is in `tests/fixtures/ers_794_stack/` and
+`tests/fixtures/voss_942_prod/` was extracted, run through `anonymize` here,
+and the review list read line by line.
+
+Nothing in either capture needed a new feature to be read. Everything below is
+something the tool was already doing wrong and nobody could see.
+
+### The leak: a dotted quad in brackets was kept as a software version
+
+`_VERSION_BEFORE` matched a bare `(` before the quad, and `_is_version` also
+accepted a `)` after it. The rule was there for a sysDescr's `(9.4.0.0)`. A
+session log's own first line is
+
+    # session log: <host> (10.125.36.220) as <login>, 2026-12-14 08:36:41
+
+so the **management address of the switch** matched it - and because a quad
+seen as a version anywhere is a version everywhere (D45's consistency rule,
+which is right), that one line kept the address in clear in **every** file of
+the run. `0 address(es)` on the summary line.
+
+A substitute could never have looked like that: a two-digit first octet is
+drawn from 10..99 minus itself, so an anonymised address never starts `10`.
+That is how it is known the value was never replaced rather than replaced with
+something similar.
+
+The review list DID file it, under "kept as software versions, not addresses",
+which is the list doing exactly its job - but the heading says the value is
+harmless and a reader scanning for leaks has no reason to stop. The word in
+front of the quad decides now; a release in brackets is still kept, through the
+run-wide set, because a capture that prints one in brackets prints it after
+`Build` or `software version :` somewhere as well. Test:
+`test_an_address_in_brackets_is_an_address_not_a_version`.
+
+### The leak the review list genuinely did not see: a neighbour's PortDesc
+
+On the ERS, `show lldp neighbor` carries
+
+    PortDesc:  IfType[Customer:Branch] Customer[<a real company>]
+               SID[CPE1410…] Site[ZRH6] Comment[…] IfStatus[Monitored]
+
+from a managed CPE two hops away. It is a **third party's** name, service id
+and site code; it is free text under a label no learner reads; it came through
+untouched and **is not in the review list at all**. Every structured field of
+the same block is handled correctly (`SysName: TPZ581284` -> `RFS335735`), which
+is what made it invisible: the read-back looks for the values that were learned,
+and nothing here was ever learned.
+
+**Decided the same day: mask the whole value**, both spellings - `PortDesc` on
+ERS/BOSS, `PortDescr` on VOSS - as one more entry in `_MASK_LINES`, beside
+sys-location and sys-contact. The mask keeps the length and the word spacing, so
+a fixed-width table still cuts the same way.
+
+The alternatives were masking only `Key[Value]` contents, which guesses at a
+shape, and reporting every PortDesc in the review list and leaving it to a
+person, which keeps the leak and adds reading. **The cost of masking whole is
+real and was taken knowingly:** the same field on a switch-to-switch link reads
+`Extreme Networks 5520-24T-FabricEngine - 1000BaseTX Port 1/1`, and the model
+and the far-end port go with it. Nothing in either tool reads
+`port_description`, so nothing breaks; a future parser of it needs a capture
+taken with `--replace` instead.
+
+With the value masked the capture went into both repositories - and **adding the
+field to the library's ERS parser turned up three more things 7.9.4 does**,
+each of which lost the whole command in strict mode:
+
+* the banner carries a centred `LLDP neighbor` title between two rules, which
+  was reported as content outside a neighbour block. `block` is never set back
+  to None once one opens, so that branch could only ever have been banner;
+* `PortDesc` was a field the parser did not know, so it raised on it - the
+  parser working exactly as designed, and the reason it is a field now
+  (`ErsLldpNeighbor.port_description`);
+* `SysDescr:` prints **empty** with its value on the lines below, hard wrapped
+  at 132 characters and mid-token: `Copyright (c) 199` / `6-2017`. Continuation
+  lines are rejoined with **no separator**, so that reads 1996-2017 again; a
+  space would have read `199 6-2017`. A continuation is told from a field by
+  whether the line's first word carries the colon, so a genuinely new field is
+  still reported rather than folded into the description.
+
+**`show mlt i-sid` was a wrong dispatch, not a missing parser** (fabric-weft
+0037). `find_parser` matches the longest command and ignores the rest as
+arguments, so the capture went to `show mlt`, looked for its
+MLTID/IFINDEX/NAME/MEMBERS table and reported "no table with the columns" on
+output that is perfectly well formed. Registering the three-word command fixes
+it; `MltIsid` mirrors `PortIsid` but for `mac_suni`. The records were
+cross-checked against `show i-sid` from the same switch seconds earlier and
+agree row for row - 7 endpoints, same MLT ids, customer VIDs, VLAN, name and
+origin - and that check is a test, because a column cut off by one still parses
+and still looks plausible alone.
+
+That is the **second** line on `tools/weft-sweep.py`'s list that turned out to be
+"being read wrongly" rather than "nobody needs it", which is what the tool's own
+docstring warns about. The list is down to two: `show lacp` (the bare form - the
+per-port `show lacp interface` is parsed) and `show spanning-tree mstp
+port-role`. Both are genuinely parser-less, and nothing asks for either.
+
+**The insight port cost one more fix, in the library.** `show lacp interface`
+prints `1/s1` as a row in all five of its tables, and fabric-weft's `PORT` token
+matched none of them: strict, the whole command was lost on every box with an
+insight port; lenient, 54 of 55 ports and five skipped lines. `PORT` learned the
+`sN` form (fabric-weft 0036), the capture is a fixture with a strict golden, and
+974 captures across both trees were compared old against new - that one capture
+changed and nothing else did.
+
+The two repositories answer "is the insight port a port?" **differently, on
+purpose**: the library reports what the switch printed, this tool drops it from
+a port list. A faithful parser underneath, a decision about relevance above it.
+
+**The `1/s1` half was closed the same day too.** `expand_port_list` drops an
+element it cannot read and keeps the rest, warning with the element named;
+`_port_chunks` keeps its all-or-nothing contract for `is_port_list`, whose one
+caller is the ERS continuation scan where a wrong yes reads the next column as
+ports. The insight port is dropped rather than taught to the grammar, because
+nothing collects it and a member port that is missing from the switch is a
+finding about a port nobody patches. Checked old against new over every
+running-config fixture in the tree: **no parser output changes anywhere** - the
+real lines are a `vlan members remove` on an excluded VLAN and a
+`qos queue-profile` nothing reads. A latent bug closed, not a wrong sheet fixed.
+
+**One test cannot pass until the fixtures are committed.** The library's
+`test_the_suite_passes_from_an_unpacked_copy` unpacks a bundle and runs the
+suite inside it, and a bundle packs only files under git (decision 0033). The
+new capture set is in `BUNDLED_CAPTURES` - `test_ers.py` reads it by name, which
+is the hole 0033 exists to catch - but untracked on disk, so the unpacked suite
+cannot find it. It is a true positive about an uncommitted state, not a defect,
+and it goes green on `git add tests/fixtures/ers-7.9.4-5952-stack-prod`.
+
+### Four parse bugs, each proved on the capture and each with a test that
+fails on the code before it
+
+1. **A `learned` + `LOCAL` row of the I-SID FDB names a binding, not an
+   interface** - `u:1/9`, `u:MLT-408`, `c695:MLT-401`, the same spelling
+   `show i-sid` uses. Those are the only rows that are the switch's own, and
+   all three readers (`collectors/switch.py:_read_isid_fdb`,
+   `migration_check/platforms/fabric_engine.py:_mlt_of`, and the library's own
+   `port_of`) matched them against `Port-1/7` / `MLT-403` and found neither. A
+   front port came out as the MLT-name key `name:u:1/9`. **On a real flex-UNI
+   leaf every MAC the switch learned itself landed on no port** - the one thing
+   decision 0014 was built for. `IsidMacEntry` gained `endpoint` (the interface
+   with the prefix taken off) and `customer_vid`; `port` resolves through it.
+   The doc-derived fixture had guessed the plain form and was wrong about the
+   one thing it existed to pin.
+
+2. **A wrapped `show i-sid` row with `-` above lost the whole I-SID.** An ELAN
+   prints its MLT bindings on the first line and its port bindings on the
+   continuation; `_join_wrapped` glued `-` and `u:1/4,1/9` into `-u:1/4,1/9`,
+   which is neither a binding nor a port, so the row raised and took the
+   service, its name and the only record of its two flex-UNI ports with it.
+   A lone empty marker is now replaced by the continuation, not concatenated.
+   Every other capture in both trees parses identically after the change -
+   D27's compare-first rule, re-run.
+
+3. **`show interfaces gbic-info` threw the stack unit away.** A stack prints
+   `Unit 1` on a line of its own and a BARE `Port  Number     52` under it, so
+   both uplinks are "port 52". Keyed on `52`, which is no port of a stack, one
+   module was lost and the other matched nothing - and because nothing matched,
+   `_apply_ers_modules` fell through to "every port the output does not list is
+   fixed copper" and printed **RJ45 for two 10G fibre uplinks on the cabling
+   sheet**, which is the paper the installer patches from. The padded labels
+   were a second bug in the same function: a pattern with single spaces read
+   none of them, so the TYPE was dropped from every module.
+
+4. **`show mac-address-table` threw it away too**, by a different route:
+   `Unit:1 Port:11`, and where the number is padded, `Unit:1 Port: 2`. Both
+   units' port 11 keyed as `11`. 143 MACs were read and 87 of them - the
+   `Trunk:3` rows - were the only ones that landed anywhere, which is why the
+   box came out with MACs on its two uplinks and on nothing else. **On a stack
+   being migrated that is the before side of the MAC baseline reading empty for
+   every server.** 44 ports carry MACs now.
+
+Bugs 3 and 4 are the same mistake in two unrelated functions, and the reason is
+that `tests/fixtures/ers/` is a STANDALONE box: nothing in either tree had ever
+read stack output, and both tables name a stack's ports in a way a standalone
+box never does.
+
+### Two things the library's ERS parsers got wrong, found the same way
+
+`show mlt` on 7.9.4 appends a `MODE Legend:` block whose first line was read as
+a row (`int('MODE')`), and `show interfaces` prints the SPEED with its unit
+(`1000Mbps`). In strict mode each loses the whole command. Neither parser has a
+consumer in switch-migrator - `parsers/ers_parsers.py` is what runs - so this
+changed nothing here; it is fixed because a committed capture that the package's
+own parser cannot read is worse than no capture.
+
+### What the captures did NOT settle
+
+**Follow-up 2 is not unblocked.** The ERS box is a stack, not an IST pair:
+`show ist`, `show smlt` and `show slt` are all `% Invalid input detected` on
+7.9.4 (the caret sits just past the word, so each wants a subcommand), LACP is
+`off` on every port by running-config, and its one trunk is static. So the IST
+spelling, a running LACP trunk's `show mlt` row, and `lacp key … mlt-id …` are
+all still unseen. **B1 still wants an ERS IST pair.**
+
+Follow-up 2's own first sentence - "ERS LACP state is never read" - is stale and
+has been for a while: `_apply_ers_lacp` and `_apply_ers_aggregation` read it
+from the running-config, and on this capture they correctly report `lacp=False`
+for MLT 3. What is not read is `show lacp aggr` / `show lacp port`, which the
+tool does not send and which this capture is the first and only sample of.
+
+**C4.6 / B3 is answered**: `show interfaces gbic-info`'s real shape is known,
+and `ers_doc_gbic/` is now the lesser evidence of the two. It stays, because its
+colon-and-no-unit form is a release this one does not cover and its test still
+asks something real.
+
+**What would reverse the anonymiser change.** A capture that prints its release
+in brackets and nowhere else would now have it rewritten as an address. That is
+a cosmetic wrong in a copy, against an address in clear in a file that leaves
+the building, and the review list names every quad decided either way.

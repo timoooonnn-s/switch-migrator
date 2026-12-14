@@ -1,0 +1,1716 @@
+************************************************************************************
+		Command Execution Time: Mon Dec 14 09:37:11 2026 CET
+************************************************************************************
+Preparing to Display Configuration...
+#
+# Mon Dec 14 09:37:11 2026 CET
+# box type             : 7520-48Y-8C-FabricEngine
+# software version     : 9.4.2.0
+# cli mode             : ECLI
+#
+
+#Card Info : 
+
+#  Slot 1 : 
+#	CardType          : 7520-48Y-8C-FabricEngine
+#	CardDescription   : 7520-48Y-8C-FabricEngine
+#	CardSerial#       : ZE945228S-21348
+#	CardPart#         : 801122-00-AL
+#	CardAssemblyDate  : 20251107
+#	CardHWRevision    : AL
+#	CardHWConfig      : 
+#	AdminStatus       : up
+#	OperStatus        : up
+
+#
+#!end
+#
+config terminal
+
+#
+# BOOT CONFIGURATION
+#
+
+boot config flags dvr-leaf-mode
+boot config flags sshd
+#boot config sio console baud 115200 1
+# end boot flags
+
+#
+# SPBM CONFIGURATION
+#
+
+spbm
+spbm ethertype 0x8100
+
+#
+# CLI CONFIGURATION
+#
+
+prompt "rr-39-a53-zb"
+banner custom
+banner displaymotd
+banner motd "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner motd "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+password xxxx sha2
+
+#
+# CLOCK TIME-ZONE CONFIGURATION 
+#
+
+clock time-zone Europe Zurich 
+
+#
+# SYSTEM CONFIGURATION
+#
+
+ip domain-name "payd.nsz.vt"
+ip name-server primary 44.42.26.10
+ip name-server secondary 44.93.6.33
+syslog max-hosts 3
+syslog host 1
+syslog host 1 address 44.201.6.37
+syslog host 1 severity info warning error fatal
+syslog host 1 enable
+syslog host 2
+syslog host 2 address 44.93.90.24
+syslog host 2 severity info warning error fatal
+syslog host 2 enable
+syslog host 3
+syslog host 3 address 44.93.68.194
+syslog host 3 severity info warning error fatal
+syslog host 3 enable
+
+#
+# LOG CONFIGURATION
+#
+
+logging transferFile 1 address 44.201.132.7
+logging transferFile 1 filename-prefix log_zx31s75wi
+
+#
+# LINK-FLAP-DETECT CONFIGURATION
+#
+
+
+#
+# IEEE VLAN AGING CONFIGURATION
+#
+
+
+#
+# ACCESS-POLICY CONFIGURATION
+#
+
+#
+# SSH CONFIGURATION
+#
+
+no ssh dsa-auth
+no ssh x509v3-auth enable
+no ssh authentication-type hmac-sha1 
+no ssh encryption-type 3des-cbc aes128-cbc aes192-cbc aes256-cbc blowfish-cbc rijndael128-cbc rijndael192-cbc 
+ssh encryption-type aead-aes-128-gcm-ssh aead-aes-256-gcm-ssh aes128-ctr aes192-ctr aes256-ctr 
+no ssh key-exchange-method diffie-hellman-group14-sha1 
+ssh key-exchange-method diffie-hellman-group-exchange-sha256 xxxxxxxxxxxxxxxxxxxxxxxxxxxxx diffie-hellman-group16-sha512 diffie-hellman-group18-sha512 
+ssh
+
+#
+# MCAST SOFTWARE FORWARDING CONFIGURATION
+#
+
+
+#
+# SNMP V3 GLOBAL CONFIGURATION
+#
+
+snmp-server contact "xxxxxxxxxxxxxxxxxxxxxxx"
+snmp-server location "xxxxxxx"
+snmp-server authentication-trap enable
+
+#
+# SNMP V3 GROUP MEMBERSHIP CONFIGURATION
+#
+
+snmp-server user xxx group "xxxxxxxx"
+snmp-server user xxxxxx group "xxxxxxxxxxx"
+
+#
+# SNMP V3 NOTIFY FILTER CONFIGURATION
+#
+
+
+#
+# SNMP V3 MIB VIEW CONFIGURATION
+#
+
+snmp-server view "snmpv1Objs" 1.3 
+
+#
+# SNMP V3 GROUP CONFIGURATION
+#
+
+snmp-server group "xxxxxxxx" "" auth-priv xxxxxxxxx snmpv1Objs write-view snmpv1Objs notify-view snmpv1Objs 
+snmp-server group "xxxxxxxxxxx" "" auth-priv xxxxxxxxx snmpv1Objs 
+
+#
+# SNMP V3 TARGET ADDRESS CONFIGURATION
+#
+
+snmp-server host 44.201.6.37 v3 authPriv XMC 
+
+#
+# DDI CONFIGURATION
+#
+
+pluggable-optical-module ddm-monitor
+pluggable-optical-module ddm-monitor-interval 60
+
+#
+# SLOT CONFIGURATION
+#
+
+
+#
+# MAC AGING CONFIGURATION
+#
+
+
+#
+# SMTP CONFIGURATION
+#
+
+
+#
+# WEB CONFIGURATION
+#
+
+web-server enable
+no web-server secure-only
+
+
+#
+# GLOBAL FDB FILTER CONFIGURATION
+#
+
+
+
+
+#
+# QOS CONFIGURATION - PHASE I 
+#
+
+
+#
+# LACP CONFIGURATION
+#
+
+vlacp enable
+lacp smlt-sys-id 02:00:05:bc:42:c3
+lacp enable
+
+#
+# VRF CONFIGURATION
+#
+
+
+#
+# MAINTENANCE-DOMAIN CONFIGURATION
+#
+
+
+#
+# MAINTENANCE-ASSOCIATION CONFIGURATION
+#
+
+
+#
+# MAINTENANCE-ENDPOINT CONFIGURATION
+#
+
+
+#
+# PORT CHANNELIZE CONFIGURATION
+#
+
+
+#
+# PORT CONFIGURATION - PHASE I
+#
+
+interface GigabitEthernet 1/1
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/2
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/4
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/5
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/6
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/7
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/8
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/9
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/10
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/11
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/12
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/13
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/14
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/15
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/16
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/17
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/18
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/19
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/20
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/21
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/22
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/23
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/24
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/25
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/26
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/27
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/28
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/29
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/30
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/31
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/32
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/33
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/34
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/35
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/36
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/37
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/38
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/39
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/40
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/41
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/42
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/43
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/44
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/45
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/46
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/47
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/49
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/50
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/51
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/52
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/53
+encapsulation dot1q
+
+exit
+interface GigabitEthernet 1/54
+encapsulation dot1q
+
+exit
+
+#
+# ISIS SPBM CONFIGURATION
+#
+
+router isis
+spbm 1
+spbm 1 nick-name 5.49.10
+spbm 1 b-vid 4051-4052 primary 4051
+spbm 1 smlt-virtual-bmac 02:00:05:bc:42:c3
+spbm 1 smlt-peer-system-id 0200.0542.1a92
+exit
+
+#
+# ISIS SPBM IPVPN CONFIGURATION
+#
+
+#
+# SPB-PIM-GW CONFIGURATION
+#
+
+
+#
+# GLOBAL AUTO-SENSE CONFIGURATION - PHASE I
+#
+
+auto-sense auto-mlt enable
+
+#
+# MLT CONFIGURATION
+#
+
+mlt 401 enable name "z804"
+mlt 402 enable name "z809"
+mlt 405 enable name "z808"
+mlt 406 enable name "z806"
+mlt 407 enable name "z809"
+mlt 408 enable name "z806"
+mlt 410 enable name "z823"
+
+#
+# IP PREFIX LIST CONFIGURATION - GlobalRouter
+#
+
+
+#
+# IP PREFIX LIST CONFIGURATION - VRF
+#
+
+
+#
+# IPv6 PREFIX LIST CONFIGURATION - GlobalRouter
+#
+
+
+#
+# IPv6 PREFIX LIST CONFIGURATION - VRF
+#
+
+
+#
+# RMON CONFIGURATION
+#
+
+
+#
+# VLAN CONFIGURATION
+#
+
+vlan members remove 1 1/1-1/54,1/s1 portmember
+vlan create 4051 name "BVLAN-1" type spbm-bvlan
+vlan create 4052 name "BVLAN-2" type spbm-bvlan
+
+#
+# MSTP CONFIGURATION
+#
+
+spanning-tree mstp priority 16384
+
+#
+# NLS CONFIGURATION
+#
+
+mgmt oob
+ip address 40.113.45.187/22
+ip route 44.2.7.9/8 next-hop 44.182.23.4 weight 300
+enable
+exit
+
+#
+# SERVICE PROBE CONFIGURATION
+#
+
+
+#
+# PTP CONFIGURATION
+#
+
+
+#
+# FHS CONFIGURATION
+#
+
+
+#
+# MAC ACL CONFIGURATION
+#
+
+
+#
+# IPv6 FHS ACL CONFIGURATION
+#
+
+
+#
+# RA-GUARD CONFIGURATION
+#
+
+
+#
+# DHCP-GUARD CONFIGURATION
+#
+
+
+#
+# FHS SNOOPING CONFIGURATION
+#
+
+
+#
+# SFLOW CONFIGURATION
+#
+
+
+#
+# DHCP SNOOPING CONFIGURATION
+#
+
+
+#
+# VIRTUAL IST CONFIGURATION
+#
+
+
+#
+# MLT INTERFACE CONFIGURATION
+#
+
+interface mlt 401
+smlt
+lacp enable key 401
+flex-uni enable
+exit
+interface mlt 402
+smlt
+lacp enable key 402
+flex-uni enable
+exit
+interface mlt 405
+smlt
+lacp enable key 405
+flex-uni enable
+exit
+interface mlt 406
+smlt
+lacp enable key 406
+flex-uni enable
+exit
+interface mlt 407
+smlt
+lacp enable key 407
+flex-uni enable
+exit
+interface mlt 408
+smlt
+lacp enable key 408
+flex-uni enable
+exit
+interface mlt 410
+smlt
+lacp enable key 410
+flex-uni enable
+exit
+
+#
+# DVR CONFIGURATION
+#
+
+dvr leaf 5
+dvr leaf virtual-ist 44.11.0.49 255.255.255.252 peer-ip 44.11.0.36 cluster-id 599
+
+#
+# PORT CONFIGURATION - PHASE II
+#
+
+interface GigabitEthernet 1/1
+untagged-frames-discard
+default-vlan-id 0
+no shutdown
+slpp-guard enable timeout 0
+lacp key 401 aggregation enable timeout-time short
+lacp enable
+spanning-tree bpduguard enable timeout 0
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/2
+untagged-frames-discard
+default-vlan-id 0
+no shutdown
+slpp-guard enable timeout 0
+lacp key 402 aggregation enable timeout-time short
+lacp enable
+spanning-tree bpduguard enable timeout 0
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/4
+default-vlan-id 0
+flex-uni enable
+no shutdown
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/5
+untagged-frames-discard
+default-vlan-id 0
+no shutdown
+slpp-guard enable timeout 0
+lacp key 405 aggregation enable timeout-time short
+lacp enable
+spanning-tree bpduguard enable timeout 0
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/6
+untagged-frames-discard
+default-vlan-id 0
+no shutdown
+slpp-guard enable timeout 0
+lacp key 406 aggregation enable timeout-time short
+lacp enable
+spanning-tree bpduguard enable timeout 0
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/7
+default-vlan-id 0
+no shutdown
+slpp-guard enable timeout 0
+lacp key 407 aggregation enable timeout-time short
+lacp enable
+spanning-tree bpduguard enable timeout 0
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/8
+default-vlan-id 0
+no shutdown
+slpp-guard enable timeout 0
+lacp key 408 aggregation enable timeout-time short
+lacp enable
+spanning-tree bpduguard enable timeout 0
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/9
+default-vlan-id 0
+flex-uni enable
+no shutdown
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/10
+default-vlan-id 0
+no shutdown
+slpp-guard enable timeout 0
+lacp key 410 aggregation enable timeout-time short
+lacp enable
+spanning-tree bpduguard enable timeout 0
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/11
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/12
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/13
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/14
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/15
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/16
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/17
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/18
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/19
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/20
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/21
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/22
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/23
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/24
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/25
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/26
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/27
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/28
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/29
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/30
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/31
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/32
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/33
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/34
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/35
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/36
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/37
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/38
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/39
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/40
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/41
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/42
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/43
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/44
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/45
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/46
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/47
+default-vlan-id 0
+flex-uni enable
+slpp-guard enable
+spanning-tree bpduguard enable
+no spanning-tree mstp force-port-state enable
+exit
+interface GigabitEthernet 1/48
+fec cl74
+name "Falgphgrxv"
+no shutdown
+exit
+interface GigabitEthernet 1/49
+untagged-frames-discard
+default-vlan-id 0
+name "rr-39-a53-j6"
+no shutdown
+isis
+isis spbm 1
+isis spbm 1 l1-metric 100
+isis enable
+vlacp fast-periodic-time 500 timeout short timeout-scale 5 funcmac-addr 01:80:c2:4b:98:cd
+vlacp enable
+no spanning-tree mstp force-port-state enable
+no spanning-tree mstp msti 62 force-port-state enable
+exit
+interface GigabitEthernet 1/50
+untagged-frames-discard
+default-vlan-id 0
+name "rr-39-a53-zn"
+no shutdown
+isis
+isis spbm 1
+isis spbm 1 l1-metric 100
+isis enable
+vlacp fast-periodic-time 500 timeout short timeout-scale 5 funcmac-addr 01:80:c2:4b:98:cd
+vlacp enable
+no spanning-tree mstp force-port-state enable
+no spanning-tree mstp msti 62 force-port-state enable
+exit
+interface GigabitEthernet 1/51
+untagged-frames-discard
+default-vlan-id 0
+auto-negotiate
+name "rr-39-a53-j5"
+no shutdown
+isis
+isis spbm 1
+isis spbm 1 l1-metric 100
+isis enable
+vlacp fast-periodic-time 500 timeout short timeout-scale 5 funcmac-addr 01:80:c2:4b:98:cd
+vlacp enable
+no spanning-tree mstp force-port-state enable
+no spanning-tree mstp msti 62 force-port-state enable
+exit
+interface GigabitEthernet 1/52
+untagged-frames-discard
+default-vlan-id 0
+no shutdown
+isis
+isis spbm 1
+isis spbm 1 l1-metric 100
+isis enable
+no spanning-tree mstp force-port-state enable
+no spanning-tree mstp msti 62 force-port-state enable
+exit
+interface GigabitEthernet 1/53
+untagged-frames-discard
+default-vlan-id 0
+no shutdown
+isis
+isis spbm 1
+isis spbm 1 l1-metric 100
+isis enable
+no spanning-tree mstp force-port-state enable
+no spanning-tree mstp msti 62 force-port-state enable
+exit
+interface GigabitEthernet 1/54
+untagged-frames-discard
+default-vlan-id 0
+no shutdown
+isis
+isis spbm 1
+isis spbm 1 l1-metric 100
+isis enable
+no spanning-tree mstp force-port-state enable
+no spanning-tree mstp msti 62 force-port-state enable
+exit
+
+#
+# LINK-STATE TRACKING 
+#
+
+
+#
+# IP CONFIGURATION
+#
+
+
+#
+# IP AS LIST CONFIGURATION - GlobalRouter
+#
+
+
+#
+# IP AS LIST CONFIGURATION - VRF
+#
+
+
+#
+# IP COMMUNITY LIST CONFIGURATION - GlobalRouter
+#
+
+
+#
+# IP COMMUNITY LIST CONFIGURATION - VRF
+#
+
+
+#
+# IP EXTENDED COMMUNITY LIST CONFIGURATION - GlobalRouter
+#
+
+
+#
+# IP EXTENDED COMMUNITY LIST CONFIGURATION - VRF
+#
+
+
+#
+# IP ROUTE MAP CONFIGURATION - GlobalRouter 
+#
+
+
+#
+# IP ROUTE MAP CONFIGURATION - VRF 
+#
+
+
+#
+# IP CONFIGURATION -  GlobalRouter 
+#
+
+
+#
+# IP CONFIGURATION -  VRF 
+#
+
+
+#
+# BFD CONFIGURATION -  GlobalRouter 
+#
+
+
+#
+# BFD CONFIGURATION -  VRF 
+#
+
+
+#
+# CIRCUITLESS IP INTERFACE CONFIGURATION - GlobalRouter
+#
+
+
+#
+# CIRCUITLESS IP INTERFACE CONFIGURATION - VRF
+#
+
+
+#
+# TOPOLOGY-CLIP-IP
+#
+
+
+#
+# MSDP CONFIGURATION - GlobalRouter 
+#
+
+
+#
+# VRRP CONFIGURATION - GlobalRouter
+#
+
+
+#
+# VRRP CONFIGURATION - VRF
+#
+
+
+#
+# UDP FORWARDING CONFIGURATION - GlobalRouter 
+#
+
+
+#
+# UDP FORWARDING CONFIGURATION - VRF 
+#
+
+
+#
+# UDP FORWARDING VLAN CONFIGURATION 
+#
+
+
+#
+# DHCP CONFIGURATION - GlobalRouter 
+#
+
+
+#
+# DHCP CONFIGURATION - VRF 
+#
+
+
+#
+# DHCP SERVER CONFIGURATION
+#
+
+
+#
+# RIP CONFIGURATION - GlobalRouter
+#
+
+
+#
+# RIP CONFIGURATION - VRF
+#
+
+
+#
+# RIP VLAN CONFIGURATION
+#
+
+
+#
+# IGMP CONFIGURATION - GlobalRouter 
+#
+
+
+#
+# IGMP CONFIGURATION - VRF 
+#
+
+
+#
+# MROUTE CONFIGURATION
+#
+
+
+#
+# MCAST RESOURCE USAGE CONFIGURATION
+#
+
+
+#
+# MCAST RESOURCE USAGE CONFIGURATION
+#
+
+
+#
+# TIMED PRUNE CONFIGURATION - GlobalRouter 
+#
+
+
+#
+# TIMED PRUNE CONFIGURATION - VRF 
+#
+
+
+#
+# IPFIX CONFIGURATION
+#
+
+
+#
+# RSMLT CONFIGURATION
+#
+
+
+#
+# MLD CONFIGURATION - GlobalRouter 
+#
+
+
+#
+# MROUTE6 CONFIGURATION
+#
+
+
+#
+# ISIS CONFIGURATION
+#
+
+router isis
+sys-name "rr-39-a53-zb"
+is-type l1
+system-id 0200.0599.e71d
+manual-area 49.0000 
+exit
+router isis enable
+
+#
+# LOGICAL ISIS CONFIGURATION
+#
+
+
+#
+# VTEP CONFIGURATION
+#
+
+
+#
+# REMOTE VTEP CONFIGURATIONS
+#
+
+
+#
+# VLAN NODAL MEP/MIP CONFIGURATION
+#
+
+
+#
+# QOS CONFIGURATION - PHASE II 
+#
+
+qos queue-profile 1 member add 1/1-1/54,1/s1
+
+#
+# CFM CONFIGURATION - PHASE II
+#
+
+cfm spbm enable
+
+#
+# DIAG CONFIGURATION
+#
+
+
+#
+# NTP CONFIGURATION
+#
+
+no ntp
+ntp server zsi-time1.payd.nsz.vt 
+ntp server zsi-time2.payd.nsz.vt 
+ntp
+
+#
+#  OSPF CONFIGURATION - GlobalRouter 
+#
+
+
+#
+#  OSPF CONFIGURATION - VRF 
+#
+
+
+#
+# OSPF ACCEPT CONFIGURATION - GlobalRouter 
+#
+
+
+#
+# OSPF ACCEPT CONFIGURATION - VRF 
+#
+
+
+#
+# BGP CONFIGURATION - GlobalRouter
+#
+
+
+#
+# BGP CONFIGURATION - VRF
+#
+
+
+#
+# ISIS SPBM IPVPNV6 CONFIGURATION
+#
+
+#
+# IP ISID LIST CONFIGURATION - GlobalRouter
+#
+
+
+#
+# IP ISID LIST CONFIGURATION - VRF
+#
+
+
+#
+# ISIS ACCEPT CONFIGURATION - GlobalRouter 
+#
+
+
+#
+# ISIS ACCEPT CONFIGURATION - VRF 
+#
+
+
+#
+# ISIS IPv6 ACCEPT CONFIGURATION - GlobalRouter 
+#
+
+
+#
+# ISIS IPv6 ACCEPT CONFIGURATION - VRF 
+#
+
+
+#
+# IP REDISTRIBUTION CONFIGURATION - GlobalRouter 
+#
+
+router isis
+exit
+
+#
+# IP REDISTRIBUTION CONFIGURATION - VRF 
+#
+
+
+#
+# OSPF VLAN CONFIGURATION
+#
+
+
+#
+# OSPF PORT CONFIGURATION
+#
+
+
+#
+# OSPF LOOPBACK CONFIGURATION
+#
+
+
+#
+# RIP PORT CONFIGURATION
+#
+
+
+#
+# IPVPN CONFIGURATION
+#
+
+#
+# SLPP CONFIGURATION
+#
+
+
+#
+# RATE LIMIT CONFIGURATION
+#
+
+
+#
+# FILTER CONFIGURATION
+#
+
+
+#
+# APPLICATION TELEMETRY CONFIGURATION
+#
+
+
+#
+# IPV6 TUNNEL CONFIGURATION
+#
+
+
+#
+#  IPV6 OSPFV3 CONFIGURATION - GlobalRouter 
+#
+
+
+#
+#  IPV6 OSPFV3 CONFIGURATION - VRF 
+#
+
+
+#
+# IPV6 RIPng CONFIGURATION
+#
+
+#
+# IPV6 MGMT INTERFACE CONFIGURATION
+#
+
+
+#
+# IPV6 STATIC ROUTE CONFIGURATION - GlobalRouter 
+#
+
+
+#
+# IPV6 STATIC ROUTE CONFIGURATION - VRF 
+#
+
+#
+# IPV6 MGMT INTERFACE CONFIGURATION
+#
+
+
+#
+# CIRCUITLESS IPV6 OSPF CONFIGURATION
+#
+
+
+#
+# IPV6 OSPF VLAN CONFIGURATION
+#
+
+
+#
+# IPV6 OSPF PORT CONFIGURATION
+#
+
+
+#
+# IPV6 RIP VLAN CONFIGURATION
+#
+
+
+#
+# IPV6 RIP PORT CONFIGURATION
+#
+
+
+#
+# IPV6 VRRP VLAN CONFIGURATION
+#
+
+
+#
+# IPV6 VRRP PORT CONFIGURATION
+#
+
+
+#
+# I-SID NAME CONFIGURATION
+#
+
+
+#
+# I-SID CONFIGURATION
+#
+
+i-sid 2500695 elan
+c-vid 695 mlt 401
+untagged-traffic mlt 407
+untagged-traffic mlt 408
+untagged-traffic mlt 410
+exit
+i-sid 2510735 elan
+c-vid 735 mlt 402
+untagged-traffic port 1/4,1/9
+exit
+i-sid 2512920 elan
+c-vid 2920 mlt 405
+c-vid 2920 mlt 406
+exit
+
+#
+# DHCP SNOOPING BINDING CONFIGURATION
+#
+
+
+#
+# PORT SECURITY
+#
+
+
+#
+# GLOBAL AUTO-SENSE CONFIGURATION - PHASE II
+#
+
+
+#
+# VNID CONFIGURATION
+#
+
+
+
+
+#
+# RADIUS CONFIGURATION
+#
+
+radius server host 44.201.132.7 key xxxxxx  retry 2
+no radius server host 44.201.132.7 used-by cli acct-enable
+radius server host 44.201.132.5 key xxxxxx  retry 2
+no radius server host 44.201.132.5 used-by cli acct-enable
+radius server host 44.201.132.7 key xxxxxx  used-by web  retry 2
+no radius server host 44.201.132.7 used-by web acct-enable
+radius server host 44.201.132.5 key xxxxxx  used-by web  retry 2
+no radius server host 44.201.132.5 used-by web acct-enable
+radius enable
+radius maxserver 6
+
+#
+# TACACS CONFIGURATION
+#
+
+
+#
+# LLDP  CONFIGURATION
+#
+
+
+#
+# EAP  CONFIGURATION
+#
+
+
+#
+# FABRIC ATTACH CONFIGURATION
+#
+
+
+#
+# ENDPOINT TRACKING CONFIGURATION
+#
+
+
+#
+# SPB-PIM-GW CONFIGURATION
+#
+
+
+#
+#  APPLICATION CONFIGURATION  
+#
+
+application
+no iqagent enable
+
+exit
+
+#
+#  OVSDB CONFIGURATION  
+#
+
+
+
+
+
+
+#
+# IPSEC CONFIGURATION
+#
+
+
+#
+# IPSEC POLICY TABLE CONFIGURATION
+#
+
+
+#
+# IPSEC SA TABLE CONFIGURATION
+#
+
+
+#
+# IPSEC SA POLICY LINK TABLE CONFIGURATION
+#
+
+
+#
+# IPV6 OSPFV3 IPSEC CONFIGURATION
+#
+
+
+#
+# IPV6 IPSEC INTERFACE CONFIGURATION
+#
+
+
+#
+# IP IPSEC INTERFACE CONFIGURATION
+#
+
+
+
+
+
+
+#
+# IKE CONFIGURATION
+#
+
+
+
+
+#
+# Virtual Service Configuration
+#
+
+#
+#  SYSTEM CONFIGURATION Phase 2  
+#
+
+
+#
+# ISIS MULTI-AREA CONFIGURATION
+#
+
+router isis
+exit
+
+
+
+#
+# NODE ALIAS CONFIGURATION
+#
+
+
+
+end
+
+
+
+#
+# IP REDISTRIBUTE APPLY CONFIGURATIONS
+
+#
+#
+
+
+#
+# IP ECMP APPLY CONFIGURATIONS
+
+
+
+#
+# IP MULTI-AREA APPLY CONFIGURATIONS
+#

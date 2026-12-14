@@ -85,15 +85,42 @@ WORK = ROOT.parent                      # the sibling checkout of the one librar
 # repository, pinned against the other by test_make_bundle.py.
 WEFT_CAPTURES = ("prod-vsp7254-voss8.10", "fe-9.4-gns3-lab6-fe-01",
                  "fe-9.4-gns3-lab6-fe-04", "fe-9.4-gns3-r5-node-a",
-                 "fe-9.4-gns3-factory", "fe-9.4-gns3-r1-after-paste")
+                 "fe-9.4-gns3-factory", "fe-9.4-gns3-r1-after-paste",
+                 # Read BY NAME by a test that ships, so a bundle without them
+                 # is a suite that fails - measured 2026-12-13 by running
+                 # `pytest` in the unpacked `vendor/fabric-weft`, which no test
+                 # here did until then: 9 failures, all FileNotFoundError.
+                 # They are not in the library's own BUNDLED_CAPTURES either,
+                 # so ITS bundle has the same hole - reported, not fixed here.
+                 "fe-9.4-gns3-lab2-fe-04",      # test_parsing, test_session_*
+                 "fe-9.4-gns3-lab4-fe-01",      # test_parsing
+                 "fe-9.4-gns3-r1-fe-03",        # test_counts, test_parsing
+                 "prod-vsp7400-dvr-controller-9.1")  # test_column_overflow
 _WEFT_KEPT = "|".join(re.escape(n) for n in WEFT_CAPTURES)
+# Tests of the library that do NOT travel, each for its own reason:
+#
+#   test_make_bundle.py  a vendored copy is a library, not a buildable
+#       checkout, so it cannot even import (its tools/ is not here) - and its
+#       bundle is tested in its own repository, where that is the point.
+#   test_ers.py, test_junos.py  they read `ers-7.9-work/`, `junos-doc-derived/`
+#       and `junos-doc-derived-ae-parents/` BY NAME, and those capture sets
+#       stay home (the engineer's call, 2026-12-13: this is an ERS->VOSS
+#       migration, nobody at the site runs Junos, and a capture does not leave
+#       the building to test a parser nobody there calls). Shipping the test
+#       without the fixture is five failures in the one command that is meant
+#       to prove the install.
+_WEFT_TESTS_LEFT_HOME = ("test_make_bundle.py", "test_ers.py", "test_junos.py")
+_WEFT_SKIP = "|".join(re.escape(n) for n in _WEFT_TESTS_LEFT_HOME)
 _LIBRARY = (r"^(pyproject\.toml|README\.md|LICENSE|src/"
-            # everything of its suite except the tests for ITS OWN bundling: a
-            # vendored copy is a library, not a buildable checkout, so they
-            # cannot even import (its tools/ is not here) - and its bundle is
-            # tested in its own repository, where that is the point.
-            r"|tests/(?!test_make_bundle\.py$)(?:[^/]+\.py|fixtures/README\.md)$"
-            rf"|tests/fixtures/(?:{_WEFT_KEPT})/)")
+            rf"|tests/(?!(?:{_WEFT_SKIP})$)(?:[^/]+\.py|fixtures/README\.md)$"
+            rf"|tests/fixtures/(?:{_WEFT_KEPT})/"
+            # ...and one data file out of its tools/: the list of commands its
+            # capture tool sends, which `tests/test_session_read_only.py`
+            # reads to prove that every one of them passes the read-only
+            # guard. Of everything in that suite this is the test a site has
+            # most reason to run - it is the proof that nothing here can write
+            # to a switch - and without the file it is a FileNotFoundError.
+            r"|tools/capture_commands\.txt$)")
 # The capture sets the suite is shipped with. `tests/` goes in - the suite run from the
 # unpacked copy is how an install is proved on a machine we cannot see - but of
 # `tests/fixtures/` only these: the rest is our archive of release shapes and lab runs,

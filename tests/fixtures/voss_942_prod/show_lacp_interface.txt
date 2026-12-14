@@ -1,0 +1,369 @@
+************************************************************************************
+		Command Execution Time: Mon Dec 14 09:37:08 2026 CET
+************************************************************************************
+
+====================================================================================================
+                                  Actor Admin
+====================================================================================================
+INDEX    SYS   SYS               KEY   PORT    PORT  STATE
+         PRIO  ID                              PRIO  
+-----------------------------------------------------------------------------------------------------------
+1/1      32768 02:00:05:bc:42:c3 401   0xc0    32768 act short aggr                     
+1/2      32768 02:00:05:bc:42:c3 402   0xc1    32768 act short aggr                     
+1/3      32768 30:f8:56:a7:f1:7a 1218  0xc2    32768 act long indi                     
+1/4      32768 30:f8:56:a7:f1:7a 1219  0xc3    32768 act long indi                     
+1/5      32768 02:00:05:bc:42:c3 405   0xc4    32768 act short aggr                     
+1/6      32768 02:00:05:bc:42:c3 406   0xc5    32768 act short aggr                     
+1/7      32768 02:00:05:bc:42:c3 407   0xc6    32768 act short aggr                     
+1/8      32768 02:00:05:bc:42:c3 408   0xc7    32768 act short aggr                     
+1/9      32768 30:f8:56:a7:f1:7a 1224  0xc8    32768 act long indi                     
+1/10     32768 02:00:05:bc:42:c3 410   0xc9    32768 act short aggr              (Churn)
+1/11     32768 30:f8:56:a7:f1:7a 1226  0xca    32768 act long indi                     
+1/12     32768 30:f8:56:a7:f1:7a 1227  0xcb    32768 act long indi                     
+1/13     32768 30:f8:56:a7:f1:7a 1228  0xcc    32768 act long indi                     
+1/14     32768 30:f8:56:a7:f1:7a 1229  0xcd    32768 act long indi                     
+1/15     32768 30:f8:56:a7:f1:7a 1230  0xce    32768 act long indi                     
+1/16     32768 30:f8:56:a7:f1:7a 1231  0xcf    32768 act long indi                     
+1/17     32768 30:f8:56:a7:f1:7a 1232  0xd0    32768 act long indi                     
+1/18     32768 30:f8:56:a7:f1:7a 1233  0xd1    32768 act long indi                     
+1/19     32768 30:f8:56:a7:f1:7a 1234  0xd2    32768 act long indi                     
+1/20     32768 30:f8:56:a7:f1:7a 1235  0xd3    32768 act long indi                     
+1/21     32768 30:f8:56:a7:f1:7a 1236  0xd4    32768 act long indi                     
+1/22     32768 30:f8:56:a7:f1:7a 1237  0xd5    32768 act long indi                     
+1/23     32768 30:f8:56:a7:f1:7a 1238  0xd6    32768 act long indi                     
+1/24     32768 30:f8:56:a7:f1:7a 1239  0xd7    32768 act long indi                     
+1/25     32768 30:f8:56:a7:f1:7a 1240  0xd8    32768 act long indi                     
+1/26     32768 30:f8:56:a7:f1:7a 1241  0xd9    32768 act long indi                     
+1/27     32768 30:f8:56:a7:f1:7a 1242  0xda    32768 act long indi                     
+1/28     32768 30:f8:56:a7:f1:7a 1243  0xdb    32768 act long indi                     
+1/29     32768 30:f8:56:a7:f1:7a 1244  0xdc    32768 act long indi                     
+1/30     32768 30:f8:56:a7:f1:7a 1245  0xdd    32768 act long indi                     
+1/31     32768 30:f8:56:a7:f1:7a 1246  0xde    32768 act long indi                     
+1/32     32768 30:f8:56:a7:f1:7a 1247  0xdf    32768 act long indi                     
+1/33     32768 30:f8:56:a7:f1:7a 1248  0xe0    32768 act long indi                     
+1/34     32768 30:f8:56:a7:f1:7a 1249  0xe1    32768 act long indi                     
+1/35     32768 30:f8:56:a7:f1:7a 1250  0xe2    32768 act long indi                     
+1/36     32768 30:f8:56:a7:f1:7a 1251  0xe3    32768 act long indi                     
+1/37     32768 30:f8:56:a7:f1:7a 1252  0xe4    32768 act long indi                     
+1/38     32768 30:f8:56:a7:f1:7a 1253  0xe5    32768 act long indi                     
+1/39     32768 30:f8:56:a7:f1:7a 1254  0xe6    32768 act long indi                     
+1/40     32768 30:f8:56:a7:f1:7a 1255  0xe7    32768 act long indi                     
+1/41     32768 30:f8:56:a7:f1:7a 1256  0xe8    32768 act long indi                     
+1/42     32768 30:f8:56:a7:f1:7a 1257  0xe9    32768 act long indi                     
+1/43     32768 30:f8:56:a7:f1:7a 1258  0xea    32768 act long indi                     
+1/44     32768 30:f8:56:a7:f1:7a 1259  0xeb    32768 act long indi                     
+1/45     32768 30:f8:56:a7:f1:7a 1260  0xec    32768 act long indi                     
+1/46     32768 30:f8:56:a7:f1:7a 1261  0xed    32768 act long indi                     
+1/47     32768 30:f8:56:a7:f1:7a 1262  0xee    32768 act long indi                     
+1/48     32768 30:f8:56:a7:f1:7a 1263  0xef    32768 act long indi                     
+1/49     32768 30:f8:56:a7:f1:7a 1280  0x100   32768 act long indi                     
+1/50     32768 30:f8:56:a7:f1:7a 1281  0x101   32768 act long indi                     
+1/51     32768 30:f8:56:a7:f1:7a 1282  0x102   32768 act long indi                     
+1/52     32768 30:f8:56:a7:f1:7a 1286  0x106   32768 act long indi                     
+1/53     32768 30:f8:56:a7:f1:7a 1287  0x107   32768 act long indi                     
+1/54     32768 30:f8:56:a7:f1:7a 1288  0x108   32768 act long indi                     
+1/s1     32768 30:f8:56:a7:f1:7a 1344  0x140   32768 act long indi                     
+
+
+====================================================================================================
+                                   Actor Oper
+====================================================================================================
+INDEX KEY   SELECTED ATTACHED AGGR  STATE
+            AGGR ID  AGGR ID        
+-----------------------------------------------------------------------------------------------------------
+1/1      401   6544     6544     true  act short aggr sync  col  dis                   
+1/2      402   6545     6545     true  act short aggr sync  col  dis                   
+1/3      1218  0        0        false act long indi                     
+1/4      1219  0        0        false act long indi                     
+1/5      405   6548     6548     true  act short aggr sync  col  dis                   
+1/6      406   6549     6549     true  act short aggr sync  col  dis                   
+1/7      407   6550     6550     true  act short aggr sync  col  dis                   
+1/8      408   6551     6551     true  act short aggr sync  col  dis                   
+1/9      1224  0        0        false act long indi                     
+1/10     410   201      201      true  act short aggr sync    def           (Churn)
+1/11     1226  0        0        false act long indi                     
+1/12     1227  0        0        false act long indi                     
+1/13     1228  0        0        false act long indi                     
+1/14     1229  0        0        false act long indi                     
+1/15     1230  0        0        false act long indi                     
+1/16     1231  0        0        false act long indi                     
+1/17     1232  0        0        false act long indi                     
+1/18     1233  0        0        false act long indi                     
+1/19     1234  0        0        false act long indi                     
+1/20     1235  0        0        false act long indi                     
+1/21     1236  0        0        false act long indi                     
+1/22     1237  0        0        false act long indi                     
+1/23     1238  0        0        false act long indi                     
+1/24     1239  0        0        false act long indi                     
+1/25     1240  0        0        false act long indi                     
+1/26     1241  0        0        false act long indi                     
+1/27     1242  0        0        false act long indi                     
+1/28     1243  0        0        false act long indi                     
+1/29     1244  0        0        false act long indi                     
+1/30     1245  0        0        false act long indi                     
+1/31     1246  0        0        false act long indi                     
+1/32     1247  0        0        false act long indi                     
+1/33     1248  0        0        false act long indi                     
+1/34     1249  0        0        false act long indi                     
+1/35     1250  0        0        false act long indi                     
+1/36     1251  0        0        false act long indi                     
+1/37     1252  0        0        false act long indi                     
+1/38     1253  0        0        false act long indi                     
+1/39     1254  0        0        false act long indi                     
+1/40     1255  0        0        false act long indi                     
+1/41     1256  0        0        false act long indi                     
+1/42     1257  0        0        false act long indi                     
+1/43     1258  0        0        false act long indi                     
+1/44     1259  0        0        false act long indi                     
+1/45     1260  0        0        false act long indi                     
+1/46     1261  0        0        false act long indi                     
+1/47     1262  0        0        false act long indi                     
+1/48     1263  0        0        false act long indi                     
+1/49     1280  0        0        false act long indi                     
+1/50     1281  0        0        false act long indi                     
+1/51     1282  0        0        false act long indi                     
+1/52     1286  0        0        false act long indi                     
+1/53     1287  0        0        false act long indi                     
+1/54     1288  0        0        false act long indi                     
+1/s1     1344  0        0        false act long indi                     
+
+
+====================================================================================================
+                                 Partner Admin
+====================================================================================================
+INDEX    SYS   SYS               KEY   PORT    PORT  STATE
+         PRIO  ID                              PRIO  
+-----------------------------------------------------------------------------------------------------------
+1/1      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/2      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/3      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/4      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/5      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/6      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/7      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/8      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/9      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/10     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi              (Churn)
+1/11     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/12     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/13     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/14     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/15     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/16     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/17     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/18     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/19     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/20     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/21     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/22     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/23     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/24     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/25     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/26     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/27     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/28     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/29     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/30     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/31     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/32     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/33     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/34     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/35     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/36     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/37     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/38     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/39     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/40     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/41     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/42     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/43     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/44     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/45     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/46     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/47     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/48     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/49     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/50     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/51     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/52     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/53     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/54     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/s1     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+
+
+====================================================================================================
+                              Partner Operational
+====================================================================================================
+INDEX    SYS   SYS               KEY   PORT    PORT  STATE
+         PRIO  ID                              PRIO  
+-----------------------------------------------------------------------------------------------------------
+1/1      65535 48:df:37:86:40:47 0     0x7     255   act short aggr sync  col  dis                   
+1/2      65535 48:df:37:31:9a:ff 0     0x5     255   act short aggr sync  col  dis                   
+1/3      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/4      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/5      65535 48:df:37:78:5e:f7 0     0x8     255   act short aggr sync  col  dis                   
+1/6      65535 48:df:37:0e:e8:cc 0     0x8     255   act short aggr sync  col  dis                   
+1/7      65535 48:df:37:01:5a:ef 0     0x3     255   act short aggr sync  col  dis                   
+1/8      65535 48:df:37:2a:12:9b 0     0x3     255   act short aggr sync  col  dis                   
+1/9      0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/10     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi              (Churn)
+1/11     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/12     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/13     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/14     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/15     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/16     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/17     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/18     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/19     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/20     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/21     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/22     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/23     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/24     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/25     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/26     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/27     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/28     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/29     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/30     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/31     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/32     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/33     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/34     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/35     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/36     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/37     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/38     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/39     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/40     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/41     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/42     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/43     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/44     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/45     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/46     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/47     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/48     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/49     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/50     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/51     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/52     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/53     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/54     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+1/s1     0     00:00:00:4f:0a:fb 0     0x0     0     pas long indi                     
+
+
+====================================================================================================
+                                 LACP Extension
+====================================================================================================
+INDEX    ADMIN   OPER    FAST   SLOW   AGGRWAIT TIMEOUT FAST   SLOW   AGGRWAIT TIMEOUT
+         ENABLED ENABLED TIME   TIME   TIME     SCALE   TIME   TIME   TIME     SCALE  
+                         ADMIN  ADMIN  ADMIN    ADMIN   OPER   OPER   OPER     OPER   
+-----------------------------------------------------------------------------------------------------------
+1/1      true    true    1000   30000  2000     3       1000   30000  2000     3      
+1/2      true    true    1000   30000  2000     3       1000   30000  2000     3      
+1/3      false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/4      false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/5      true    true    1000   30000  2000     3       1000   30000  2000     3      
+1/6      true    true    1000   30000  2000     3       1000   30000  2000     3      
+1/7      true    true    1000   30000  2000     3       1000   30000  2000     3      
+1/8      true    true    1000   30000  2000     3       1000   30000  2000     3      
+1/9      false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/10     true    true    1000   30000  2000     3       1000   30000  2000     3      
+1/11     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/12     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/13     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/14     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/15     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/16     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/17     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/18     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/19     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/20     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/21     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/22     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/23     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/24     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/25     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/26     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/27     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/28     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/29     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/30     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/31     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/32     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/33     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/34     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/35     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/36     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/37     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/38     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/39     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/40     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/41     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/42     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/43     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/44     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/45     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/46     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/47     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/48     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/49     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/50     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/51     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/52     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/53     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/54     false   false   1000   30000  2000     3       1000   30000  2000     3      
+1/s1     false   false   1000   30000  2000     3       1000   30000  2000     3      
+
+
+====================================================================================================
+                          LACP Aggregator Information
+====================================================================================================
+                    MAC               COLLECTOR     AGGR    PORT
+MLTID IFINDEX       ADDR              MAXDELAY     ORINDI   MEMBERS
+-----------------------------------------------------------------------------------------------------------
+401   6544       30:f8:56:a7:f1:7a    32768        aggr    1/1              
+402   6545       30:f8:56:a0:da:12    32768        aggr    1/2              
+405   6548       30:f8:56:ae:55:15    32768        aggr    1/5              
+406   6549       30:f8:56:68:db:35    32768        aggr    1/6              
+407   6550       30:f8:56:33:02:cc    32768        aggr    1/7              
+408   6551       30:f8:56:b1:59:6b    32768        aggr    1/8              
+410   6553       00:00:00:4f:0a:fb    32768        aggr                     
+
+-----------------------------------------------------------------------------------------------------------
+                    OPER             OPERLAST
+MLTID IFINDEX       STATE             CHANGE
+-----------------------------------------------------------------------------------------------------------
+401   6544            up              0 day(s), 00:01:10 (0 day(s), 20:04:42 ago)
+402   6545            up              0 day(s), 00:01:11 (0 day(s), 20:04:41 ago)
+405   6548            up              0 day(s), 00:01:11 (0 day(s), 20:04:41 ago)
+406   6549            up              0 day(s), 00:01:11 (0 day(s), 20:04:41 ago)
+407   6550            up              0 day(s), 00:01:10 (0 day(s), 20:04:42 ago)
+408   6551            up              0 day(s), 00:01:10 (0 day(s), 20:04:42 ago)
+410   6553            down            0 day(s), 00:00:00
+
+-----------------------------------------------------------------------------------------------------------
+                  ACTOR      ACTOR          ACTOR      ACTOR
+MLTID IFINDEX    SYSPRIO     SYSID         ADMINKEY   OPERKEY
+-----------------------------------------------------------------------------------------------------------
+401   6544       32768   02:00:05:bc:42:c3    401     401    
+402   6545       32768   02:00:05:bc:42:c3    402     402    
+405   6548       32768   02:00:05:bc:42:c3    405     405    
+406   6549       32768   02:00:05:bc:42:c3    406     406    
+407   6550       32768   02:00:05:bc:42:c3    407     407    
+408   6551       32768   02:00:05:bc:42:c3    408     408    
+410   6553       32768   02:00:05:bc:42:c3    410     410    
+
+-----------------------------------------------------------------------------------------------------------
+                 PARTNER      PARTNER        PARTNER
+MLTID IFINDEX    SYSPRIO      SYSID          OPERKEY
+-----------------------------------------------------------------------------------------------------------
+401   6544       65535   48:df:37:86:40:47    0       
+402   6545       65535   48:df:37:31:9a:ff    0       
+405   6548       65535   48:df:37:78:5e:f7    0       
+406   6549       65535   48:df:37:0e:e8:cc    0       
+407   6550       65535   48:df:37:01:5a:ef    0       
+408   6551       65535   48:df:37:2a:12:9b    0       
+410   6553       0       00:00:00:4f:0a:fb    0

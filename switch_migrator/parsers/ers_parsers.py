@@ -200,24 +200,46 @@ def parse_ist(output: str) -> IstState | None:
 # a capture of ours - request B3 in docs/CAPTURE-REQUESTS.md. The value may or
 # may not follow a ':'.
 _GBIC_PORT = re.compile(r"^\s*(?:unit/)?port(?:\s+number)?\s*:?\s*(\d+(?:/\d+)?)\s*$", re.I)
-_GBIC_FIELD = re.compile(r"^\s*(gbic type|sfp type|vendor name|vendor part\s*(?:#|no\.?|number)?)"
+# A STACK prints 'Unit 1' on a line of its own and then a BARE port number under
+# it - 'Port  Number     52' - so the same number appears once per unit. Read
+# without the unit, both 10G uplinks of a two-unit stack collapsed onto the key
+# '52', which matches no port of a stack (its ports are '1/52', '2/52'): one
+# module was lost, the other landed nowhere, and - because nothing matched - the
+# collector then called EVERY port of the box fixed copper, printing 'RJ45' on
+# the cabling sheet for two fibre uplinks. Real capture, ERS 5952GTS 7.9.4.
+_GBIC_UNIT = re.compile(r"^\s*unit\s*:?\s*(\d+)\s*$", re.I)
+# The label's own spacing is the switch's, not ours: the real output pads it into
+# columns ('GBIC   Type      10GB-SR'), and a label pattern with single spaces
+# matched none of it - so the TYPE was dropped from every module and a
+# 'No GBIC present' line would have read as a module nobody could name.
+_GBIC_FIELD = re.compile(r"^\s*(gbic\s+type|sfp\s+type|vendor\s+name"
+                         r"|vendor\s+part\s*(?:#|no\.?|number)?)"
                          r"\s*:?\s+(\S.*?)\s*$", re.I)
 # a GBIC Type that says nothing is plugged in
 _NO_MODULE = re.compile(r"\b(none|not present|no gbic|no sfp|empty|absent)\b", re.I)
 
 
 def parse_gbic_info(output: str) -> dict[str, str | None]:
-    """{port: module} for every port the output lists - the module as
+    """{port: module} for every port the output lists, keyed the way the rest of
+    the tool keys a port ('1/52' on a stack, '52' on a standalone box) - the module as
     'type vendor part', '' when the type says nothing is plugged in, None
     when none of the port's lines could be read (unknown, never 'none').
     A type the switch calls 'Unsupported' (an optic it has no name for) is
     still a module: its vendor and part number name it."""
     blocks: dict[str, dict[str, str]] = {}
     current: dict[str, str] | None = None
+    unit = ""
     for line in output.splitlines():
+        stack = _GBIC_UNIT.match(line)
+        if stack:
+            unit, current = stack.group(1), None
+            continue
         head = _GBIC_PORT.match(line)
         if head:
-            current = blocks.setdefault(head.group(1), {})
+            port = head.group(1)
+            if unit and "/" not in port:
+                port = f"{unit}/{port}"
+            current = blocks.setdefault(port, {})
             continue
         field = _GBIC_FIELD.match(line)
         if field and current is not None:

@@ -77,8 +77,10 @@ def is_port_list(raw: str) -> bool:
     return bool(_port_chunks(raw))
 
 
-def _port_chunks(raw: str) -> list[str]:
-    """Split a port list into validated elements, or [] if it is not one.
+def _port_elements(raw: str) -> list[str]:
+    """Split a port list into its elements, validating none of them.
+
+    '1/1-1/10,1/12,' -> ['1/1-1/10', '1/12']
 
     Empty elements are dropped rather than failing the whole list: a device
     that wraps a long port list leaves a trailing comma on the first line, and
@@ -94,8 +96,19 @@ def _port_chunks(raw: str) -> list[str]:
         return []
     if raw.endswith("-"):
         raw = raw[:-1]
-    chunks = [c.strip() for c in raw.split(",")]
-    chunks = [c for c in chunks if c]
+    return [c for c in (p.strip() for p in raw.split(",")) if c]
+
+
+def _port_chunks(raw: str) -> list[str]:
+    """The elements of a port list, or [] unless EVERY one of them is a port.
+
+    All-or-nothing on purpose: this is what `is_port_list` answers with, and
+    there the question is whether a token is a port list at all. `is_port_list`
+    has one caller, the ERS continuation-line scan, where a wrong yes reads the
+    next column as ports. `expand_port_list` does NOT go through here - it
+    drops an unreadable element and keeps the rest.
+    """
+    chunks = _port_elements(raw)
     if not chunks or not all(_PORT_CHUNK_RE.match(c) for c in chunks):
         return []
     return chunks
@@ -166,9 +179,40 @@ def expand_port_list(raw: str, span_subports: bool = False) -> list[str]:
 
     A trailing comma (a list the device wrapped onto a continuation line) is
     tolerated and expands to the ports named so far.
+
+    An element this parser cannot read loses ITSELF and nothing else, with a
+    warning. It used to fail the whole list, and the one that proved that is
+    the insight port: a VSP-7520 on 9.4.2.0 writes
+
+        vlan members remove 1 1/1-1/54,1/s1 portmember
+        qos queue-profile 1 member add 1/1-1/54,1/s1
+
+    where `1/s1` is the internal port to the Insight VM, not a front port.
+    `expand_port_list` returned [] for both lines - 54 ports lost to the one
+    element that is not a number. It cost nothing on that capture, because
+    VLAN 1 is excluded anyway, but any VLAN naming the insight port lost every
+    port it had.
+
+    The insight port is DROPPED rather than kept, deliberately: nothing
+    collects it, so carrying it through would show up later as a member port
+    that is missing from the switch - a finding about a port that was never
+    supposed to be there. A list whose elements are ALL unreadable still comes
+    back empty, because at that point there is nothing to tell a port list from
+    any other token.
     """
     ports: list[str] = []
-    for chunk in _port_chunks(raw):
+    elements = _port_elements(raw)
+    readable = [c for c in elements if _PORT_CHUNK_RE.match(c)]
+    if not readable:
+        return []
+    unreadable = [c for c in elements if not _PORT_CHUNK_RE.match(c)]
+    if unreadable:
+        log.warning("port list '%s' names %s this parser cannot read (%s) - "
+                    "dropping those and keeping the rest; '1/sN' is the "
+                    "insight port, which is internal and is not collected",
+                    raw, "an element" if len(unreadable) == 1 else "elements",
+                    ", ".join(f"'{u}'" for u in unreadable))
+    for chunk in readable:
         if "-" not in chunk:
             ports.append(chunk)
             continue
@@ -218,6 +262,14 @@ _FDB_KEYWORDS = {
 _IFACE_PORT_RE = re.compile(r"^Port[-: ]?(\d+(?:/\d+){0,2})$", re.IGNORECASE)
 # 'Mlt-35', 'MLT:35', 'Trunk:1'
 _IFACE_MLT_RE = re.compile(r"^(?:Mlt|Trunk)[-: ]?(\d+)$", re.IGNORECASE)
+# A STACK names the unit in a column of its own: 'Unit:1 Port:11', and with the
+# number padded, 'Unit:1 Port: 2'. Read as the Port half alone, 1/11 and 2/11
+# both keyed as '11' - which is no port of a stack, whose ports are '1/11' and
+# '2/11' - so EVERY access-port MAC of the box was filed under a key nothing
+# matches. On a stack being migrated that empties the before side of the MAC
+# baseline: every server reads as one that was never there. Real capture, ERS
+# 5952GTS 7.9.4, 143 MACs of which 56 are on an access port.
+_FDB_UNIT_PORT = re.compile(r"(?i)\bunit\s*:?\s*(\d+)\s+port\s*:?\s*(\d+)\b")
 
 
 def parse_mac_table(output: str) -> dict[str, list[tuple[str, int | None]]]:
@@ -235,6 +287,10 @@ def parse_mac_table(output: str) -> dict[str, list[tuple[str, int | None]]]:
       3. on ERS the port column can be a bare number, which is ambiguous with
          the VLAN column - the LAST bare number is the port, the first is the
          VLAN;
+
+    Before any of that, a stack's 'Unit:<n> Port:<p>' pair is folded into the
+    single 'Port-<n>/<p>' token rule 1 reads, so the unit survives.
+
       4. anything else non-numeric that is not a status word is an MLT NAME
          (real VOSS prints the MLT's name, not 'Mlt-<id>') and is returned as
          'name:<name>' for the caller to resolve against the known MLTs.
@@ -244,7 +300,9 @@ def parse_mac_table(output: str) -> dict[str, list[tuple[str, int | None]]]:
     """
     result: dict[str, list[tuple[str, int | None]]] = {}
     for line in output.splitlines():
-        tokens = line.split()
+        # a stack's two columns become the one token the rules below already
+        # read, so the unit is carried instead of thrown away
+        tokens = _FDB_UNIT_PORT.sub(lambda m: f"Port-{m[1]}/{m[2]}", line).split()
         macs = [t for t in tokens if MAC_RE.match(t)]
         if len(macs) != 1:
             continue

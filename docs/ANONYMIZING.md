@@ -57,6 +57,7 @@ short still matches the full one (the mapping is prefix-preserving).
 | MAC addresses | the vendor part (OUI) is kept, the host half replaced. Includes the IS-IS system id form `0c03.5436.0084.00`, whose trailing selector byte stays |
 | mail addresses | masked (`xxx@xxxx.xx`) — a mail address names a person and no parser reads it |
 | sys-location, sys-contact | masked |
+| an LLDP neighbour's `PortDesc` / `PortDescr` | masked **whole** — free text written on a device we do not own; on a managed CPE it is a service record naming a third party |
 | keys, passwords, communities, SNMP users | masked with `x` |
 
 | Kept, on purpose | Why |
@@ -69,12 +70,51 @@ short still matches the full one (the mapping is prefix-preserving).
 | bare CLI words | `end`, `exit`, `show`, `static`, ... — rewriting a keyword damages the capture without hiding anything |
 
 A dotted quad is decided **once for the whole run**: seen in a version's place
-anywhere (`software version : 9.4.0.0`, `Build 9.4.0.0`, `(9.4.0.0)`), it is a
-version everywhere. Before that, `9.4.0.0` was kept under its label in one file
-and rewritten as an address in a sentence in the next — one value with two
+anywhere (`software version : 9.4.0.0`, `Build 9.4.0.0`, `SW:v7.6.9.012`), it
+is a version everywhere. Before that, `9.4.0.0` was kept under its label in one
+file and rewritten as an address in a sentence in the next — one value with two
 answers. The review list names every value decided that way.
 
+**A version's place is the WORD in front of it, and brackets are not that
+word** (2026-12-14, D49). `(9.4.0.0)` used to count on its own, because that is
+how a sysDescr prints a release. A session log's own header line is
+`# session log: <host> (10.125.36.220) as <login>`, so the switch's management
+address counted too — and, by the rule above, one such line kept it in clear in
+every file of the run, filed under "kept as software versions" where a reader
+scanning for leaks has no reason to stop. A release printed in brackets is still
+kept: a capture that prints one prints it after `Build` or `software version :`
+somewhere as well, and the run-wide set carries that everywhere. The cost is
+that a capture printing its release in brackets and nowhere else now has it
+rewritten as an address — a cosmetic wrong in a copy, against an address that
+leaves the building.
+
 ---
+
+## 2a. The field that is masked whole, and what that costs
+
+An LLDP neighbour's **`PortDesc`** (VOSS spells it `PortDescr`) is free text
+written on a device we do not own. On a managed CPE it is a service record:
+
+    PortDesc:  IfType[Customer:Branch] Customer[<a real company>]
+               SID[CPE1410…] Site[ZRH6] Comment[…] IfStatus[Monitored]
+
+That is a **third party's** name, service id and site code. Until 2026-12-14 it
+came through untouched and was **not on the review list at all** — every
+structured field of the same block (`SysName`, `ChassisId`, the addresses) was
+substituted correctly, which is exactly what hid it: the read-back looks for the
+values that were *learned*, and free text under a label is never learned (D49).
+
+It is masked whole now, on the engineer's decision. **The cost is real and was
+taken knowingly:** the same field on a switch-to-switch link reads
+`Extreme Networks 5520-24T-FabricEngine - 1000BaseTX Port 1/1`, and the model
+and the far-end port go with it. Nothing in either tool reads
+`port_description`, so nothing breaks today; a future parser of it would have to
+ask for a capture taken with `--replace` instead. The mask keeps the length and
+the word spacing, so a fixed-width table still cuts the same way.
+
+Two smaller gaps stay, both covered by `--replace`: a session log's header names
+the **login** (`as gd260,`) outside any path, and an FQDN's **domain** survives
+when no `ip domain-name` line taught it.
 
 ## 3. Three things that make it checkable
 

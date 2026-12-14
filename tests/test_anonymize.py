@@ -338,6 +338,42 @@ def test_a_mail_address_is_masked_not_substituted(tmp_path: Path) -> None:
     assert out == "# owner: xxxxxxxx@xxxxxxx.xxxxxxx\n"
 
 
+def test_a_neighbours_port_description_is_masked_whole() -> None:
+    """A port description is free text written on a device we do not own, and
+    on a managed CPE it is a service record naming a THIRD PARTY - their
+    company, their service id, their site. It sits under a label nothing
+    learns, so it used to come through untouched while every structured field
+    of the same LLDP block was substituted correctly, and it was not on the
+    review list either: the read-back looks for the values that were learned
+    (D49, real ERS capture 2026-12-14).
+
+    Masked whole, which is a decision and not a free win: the other spelling of
+    the same field, VOSS's `PortDescr`, carries the neighbour's MODEL and PORT
+    and those go too. Nothing in either tool reads `port_description`.
+    """
+    anon = Anonymizer(KEY)
+    out = anon.rewrite(
+        "        PortDesc:  IfType[Customer:Branch] Customer[Acme Ltd] Site[ZRH6]\n"
+        "                PortDescr: Extreme Networks 5520-24T - 1000BaseTX Port 1/1\n"
+    )
+    for leaked in ("Acme", "ZRH6", "Customer[", "5520-24T", "Port 1/1"):
+        assert leaked not in out, leaked
+    # the label stays, and so does every column position: a value one character
+    # shorter would shift a fixed-width table (section 1 of docs/ANONYMIZING.md)
+    assert out.splitlines()[0].startswith("        PortDesc:  x")
+    assert [len(line) for line in out.splitlines()] == [72, 74]
+
+
+def test_both_spellings_of_the_label_are_caught() -> None:
+    """VOSS prints `PortDescr`, ERS/BOSS `PortDesc`, and the padding is the
+    switch's: a pattern that assumed one spelling or one space would have left
+    every neighbour of the other platform in clear."""
+    anon = Anonymizer(KEY)
+    for label in ("PortDesc", "PortDescr", "Port Desc", "portdescr"):
+        out = anon.rewrite(f"  {label}:   Customer[Acme Ltd]\n")
+        assert "Acme" not in out, label
+
+
 # --------------------------------------------------------------------------
 # the two things the person running it controls
 # --------------------------------------------------------------------------
@@ -800,6 +836,32 @@ def test_the_far_end_of_a_link_is_a_name_too(line: str) -> None:
     anon.learn_from(line)
 
     assert "esx-prod-07" in anon.names
+
+
+def test_an_address_in_brackets_is_an_address_not_a_version(tmp_path: Path) -> None:
+    """A session log opens with `host (10.x.y.z) as <login>`, and a sysDescr
+    prints its release the same way - `(9.4.0.0)`. The bracket used to decide
+    for both, so the switch's management address was filed under "kept as
+    software versions" and came out in clear; worse, one such line entered it
+    into the run-wide version set, so EVERY later occurrence was kept too.
+
+    The word in front decides now. The release is still kept, because a capture
+    that prints one in brackets prints it after a cue somewhere as well.
+    """
+    raw = tmp_path / "raw"
+    (raw / "fe-01").mkdir(parents=True)
+    (raw / "fe-01" / "session.log").write_text(
+        "# session log: acc-sw-01.example.net (10.125.36.220) as jdoe9\n"
+        "Warning: Permanently added '10.125.36.220' (RSA) to the known hosts.\n"
+        "\tSysDescr     : 5520-24T-FabricEngine (9.4.0.0)\n"
+        "# software version     : 9.4.0.0\n")
+    out = tmp_path / "anon"
+    anonymize_tree(raw, out, KEY)
+
+    # the folder is a device name, so the copy renames it (decision D45)
+    text = "".join(f.read_text() for f in out.rglob("*") if f.is_file())
+    assert "10.125.36.220" not in text          # both occurrences, the header too
+    assert text.count("9.4.0.0") == 2           # the release is still a release
 
 
 def test_a_far_end_with_no_sysname_stays_an_address() -> None:

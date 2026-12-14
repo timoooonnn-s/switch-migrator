@@ -63,9 +63,10 @@ to handle:
 | # | What | What it unblocks |
 |---|---|---|
 | **C1** | A new FE switch fresh from your ZTP: `show running-config`, `show sys-info`, `show interfaces gigabitEthernet state`, `show isis interface`, `show interfaces gigabitEthernet auto-sense` | **nothing is blocked on it** (2026-12-05): the baseline check is built as `--preflight`, reading the switch live. It would *verify* that path against a real ZTP'd box - which ports arrive NNI, and whether auto-sense is still on when a switch is handed over (`plan.auto_sense_off` is off by default since D36) |
-| **C5** | One production flex-UNI leaf's I-SID MAC table: `show i-sid mac-address-entry`, `show interfaces gigabitEthernet i-sid`, `show mlt` | the `LOCAL` FDB row the GNS3 image cannot produce |
+| ~~**C5**~~ | ~~One production flex-UNI leaf's I-SID MAC table~~ | **ARRIVED 2026-12-14** (`tests/fixtures/voss_942_prod`, a VSP-7520 on 9.4.2.0). The `LOCAL` row does not name an interface, it names the BINDING (`u:1/9`, `u:MLT-408`), and all three readers found neither - so every MAC a flex-UNI leaf learned itself landed on no port. Fixed; D49 |
 | **(DvR)** | the **full** `show dvr interfaces` of a Controller, unmasked or masked at fixed width | the fixture's rows are reconstructed: the capture was anonymised by replacing digits with `**`, which shortens values and shifts every column to their right. The header is real and is what the parser needs, so this is nice-to-have, not blocking |
-| **B1–B3** | ERS from work: one ERS in an IST pair with an LACP/SMLT server, a standalone ERS access switch, and `show interfaces gbic-info` | no production ERS capture exists at all, and ERS is the main source platform |
+| **B1** | ERS from work: one ERS **in an IST pair** with an LACP/SMLT server | **still open after 2026-12-14.** A production ERS arrived (`tests/fixtures/ers_794_stack`, a 5952GTS stack on BOSS 7.9.4) and it is a STACK: `show ist`, `show smlt` and `show slt` are all `% Invalid input detected` on that release and LACP is `off` on every port, so the IST spelling, a running LACP trunk's `show mlt` row and `lacp key … mlt-id …` are all still unseen (FOLLOW-UPS #2) |
+| ~~**B2–B3**~~ | ~~a standalone ERS access switch, and `show interfaces gbic-info`~~ | **B3 answered 2026-12-14**: the real shape has `Unit 1` on its own line and a BARE port number under it, and the labels padded into columns - both of which were bugs (two 10G uplinks printed as RJ45 on the cabling sheet). D49 |
 | **(AixBOMS, two small ones)** | an export as **`.xlsx`**, and any export holding a **channelised port** (`2/1/1`) | the XLSX reader is tested against a workbook the suite writes, not against AixBOMS; and `s<NN>x<PP>` has no third level, so a breakout port reconciles as `SWITCH ONLY` until an export shows how AixBOMS spells one (D37) |
 
 **Answered on 2026-11-30, nothing more needed:** C4.1 (ZTP sets
@@ -396,10 +397,18 @@ pair's running-config settles it - and if a release turns out to print no
 binding, the fallback above is what a plan would be built on, which is exactly
 the thing to check rather than trust.
 
-### C5. One production flex-UNI leaf's I-SID MAC table
-Unblocks: the MAC check on flex-UNI new switches (FOLLOW-UPS #1) - the
+### C5. One production flex-UNI leaf's I-SID MAC table — **ARRIVED 2026-12-14**
+Unblocked: the MAC check on flex-UNI new switches (FOLLOW-UPS #1) - the
 `LOCAL` row the GNS3 image cannot produce (round 6). Any leaf with servers on
 flex-UNI ports; anonymise as usual.
+
+**What arrived** is `tests/fixtures/voss_942_prod/`, a VSP-7520 on Fabric
+Engine 9.4.2.0: 3278 FDB rows, three of them `learned` + `LOCAL`. The
+doc-derived fixture had guessed `Port-1/2` and `MLT-403`; the real rows name the
+binding (`u:1/9`, `u:MLT-408`, and `c695:MLT-401` on an `IST_PEER` row), so the
+readers found neither form. See D49. The request stays in this file because what
+it asked for is exactly what settled it, and the next person reading the list
+should see that a doc-derived fixture agreed with itself for weeks.
 
 ```
 show i-sid mac-address-entry

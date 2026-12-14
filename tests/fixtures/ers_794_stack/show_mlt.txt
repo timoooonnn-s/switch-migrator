@@ -1,0 +1,73 @@
+
+******************************************************************************
+        Command Execution Time: 2026-12-14 09:30:23 GMT+01:00    UTC time: 2026-12-14 08:30:23
+******************************************************************************
+                                                                         LACP
+Id  Name             Members                Bpdu   Mode  Status   Type   Key
+--- ---------------- ---------------------- ------ ----- -------- ------ ----
+1   Trunk #1         NONE                   All    B     Disabled        NONE
+2   Trunk #2         NONE                   All    B     Disabled        NONE
+3   e359.154         1/52,2/52              All    A     Enabled  Trunk  NONE
+4   Trunk #4         NONE                   All    B     Disabled        NONE
+5   Trunk #5         NONE                   All    B     Disabled        NONE
+6   Trunk #6         NONE                   All    B     Disabled        NONE
+7   Trunk #7         NONE                   All    B     Disabled        NONE
+8   Trunk #8         NONE                   All    B     Disabled        NONE
+9   Trunk #9         NONE                   All    B     Disabled        NONE
+10  Trunk #10        NONE                   All    B     Disabled        NONE
+11  Trunk #11        NONE                   All    B     Disabled        NONE
+12  Trunk #12        NONE                   All    B     Disabled        NONE
+13  Trunk #13        NONE                   All    B     Disabled        NONE
+14  Trunk #14        NONE                   All    B     Disabled        NONE
+15  Trunk #15        NONE                   All    B     Disabled        NONE
+16  Trunk #16        NONE                   All    B     Disabled        NONE
+17  Trunk #17        NONE                   All    B     Disabled        NONE
+18  Trunk #18        NONE                   All    B     Disabled        NONE
+19  Trunk #19        NONE                   All    B     Disabled        NONE
+20  Trunk #20        NONE                   All    B     Disabled        NONE
+21  Trunk #21        NONE                   All    B     Disabled        NONE
+22  Trunk #22        NONE                   All    B     Disabled        NONE
+23  Trunk #23        NONE                   All    B     Disabled        NONE
+24  Trunk #24        NONE                   All    B     Disabled        NONE
+25  Trunk #25        NONE                   All    B     Disabled        NONE
+26  Trunk #26        NONE                   All    B     Disabled        NONE
+27  Trunk #27        NONE                   All    B     Disabled        NONE
+28  Trunk #28        NONE                   All    B     Disabled        NONE
+29  Trunk #29        NONE                   All    B     Disabled        NONE
+30  Trunk #30        NONE                   All    B     Disabled        NONE
+31  Trunk #31        NONE                   All    B     Disabled        NONE
+32  Trunk #32        NONE                   All    B     Disabled        NONE
+33  Trunk #33        NONE                   All    B     Disabled        NONE
+34  Trunk #34        NONE                   All    B     Disabled        NONE
+35  Trunk #35        NONE                   All    B     Disabled        NONE
+36  Trunk #36        NONE                   All    B     Disabled        NONE
+37  Trunk #37        NONE                   All    B     Disabled        NONE
+38  Trunk #38        NONE                   All    B     Disabled        NONE
+39  Trunk #39        NONE                   All    B     Disabled        NONE
+40  Trunk #40        NONE                   All    B     Disabled        NONE
+41  Trunk #41        NONE                   All    B     Disabled        NONE
+42  Trunk #42        NONE                   All    B     Disabled        NONE
+43  Trunk #43        NONE                   All    B     Disabled        NONE
+44  Trunk #44        NONE                   All    B     Disabled        NONE
+45  Trunk #45        NONE                   All    B     Disabled        NONE
+46  Trunk #46        NONE                   All    B     Disabled        NONE
+47  Trunk #47        NONE                   All    B     Disabled        NONE
+48  Trunk #48        NONE                   All    B     Disabled        NONE
+49  Trunk #49        NONE                   All    B     Disabled        NONE
+50  Trunk #50        NONE                   All    B     Disabled        NONE
+51  Trunk #51        NONE                   All    B     Disabled        NONE
+52  Trunk #52        NONE                   All    B     Disabled        NONE
+53  Trunk #53        NONE                   All    B     Disabled        NONE
+54  Trunk #54        NONE                   All    B     Disabled        NONE
+55  Trunk #55        NONE                   All    B     Disabled        NONE
+56  Trunk #56        NONE                   All    B     Disabled        NONE
+57  Trunk #57        NONE                   All    B     Disabled        NONE
+58  Trunk #58        NONE                   All    B     Disabled        NONE
+59  Trunk #59        NONE                   All    B     Disabled        NONE
+60  Trunk #60        NONE                   All    B     Disabled        NONE
+61  Trunk #61        NONE                   All    B     Disabled        NONE
+62  Trunk #62        NONE                   All    B     Disabled        NONE
+63  Trunk #63        NONE                   All    B     Disabled        NONE
+64  Trunk #64        NONE                   All    B     Disabled        NONE
+MODE Legend:
+B=Basic, A=Advance, E=Enhanced, Man=ManLag, Dyn=DynLag

@@ -206,7 +206,7 @@ def _isid_sighting(
     CVLAN I-SID on this switch; else 0 - untagged traffic of an ELAN I-SID has no
     VLAN, and the comparison matches it by I-SID instead.
     """
-    mlt = _mlt_of(entry.interface, mlts) if entry.port is None else None
+    mlt = _mlt_of(entry.endpoint, mlts) if entry.port is None else None
     ports = (entry.port,) if entry.port else (mlt.members if mlt else ())
     cvids = {
         endpoint.customer_vid
@@ -233,7 +233,13 @@ def _isid_sighting(
 
 
 def _mlt_of(interface: str, mlts: tuple[Mlt, ...]) -> Mlt | None:
-    """'MLT-403' (the doc-derived form) by id, else by name as the VLAN FDB prints it."""
+    """'MLT-403' by id, else by name as the VLAN FDB prints it.
+
+    Called with `IsidMacEntry.endpoint`, never `.interface`: a row learned on
+    this switch's own flex-UNI names the BINDING ('u:MLT-408', 'c695:MLT-401' -
+    production VSP-7520, 9.4.2.0), which matches neither form here, so the
+    sighting came out with no MLT and no ports at all.
+    """
     found = re.fullmatch(r"mlt-?(\d+)", interface.strip().lower())
     if found:
         return next((m for m in mlts if m.mlt_id == int(found[1])), None)

@@ -1,0 +1,46 @@
+
+******************************************************************************
+        Command Execution Time: 2026-12-14 09:30:29 GMT+01:00    UTC time: 2026-12-14 08:30:29
+******************************************************************************
+-------------------------------------------------------------------------------
+                            LLDP neighbor                                      
+-------------------------------------------------------------------------------
+Port: 1/48  Index: 3                  Time: 0 days, 00:01:14
+        ChassisId: MAC address        c0:42:d0:45:6b:32
+        PortId:    Locally assigned   536
+        SysName:   RFS335735
+        SysCap:    rB / rB            (Supported/Enabled)
+        PortDesc:  xxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxx xxxxxxxxxxxxxxxxx xxxxxxxxxx xxxxxxxxxxxxx xxxxxxxxxxxxxxxxxxx
+        SysDescr: 
+Juniper Networks, Inc. ex3400-24t Ethernet Switch, kernel JUNOS 15.1X53-D57.3, Build date: 2017-09-18 18:59:47 UTC Copyright (c) 199
+6-2017 Juniper Networks, Inc.
+-------------------------------------------------------------------------------
+Port: 1/47  Index: 6                  Time: 4 days, 18:27:01
+        ChassisId: MAC address        c0:42:d0:45:6b:32
+        PortId:    Locally assigned   516
+        SysName:   RFS335735
+        SysCap:    rB / rB            (Supported/Enabled)
+        PortDesc:  xxxxxxxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxx xxxxxxxxxxxxxxxxx xxxxxxxxxx xxxxxxxxxxxxxxxx xxxx
+        SysDescr: 
+Juniper Networks, Inc. ex3400-24t Ethernet Switch, kernel JUNOS 15.1X53-D57.3, Build date: 2017-09-18 18:59:47 UTC Copyright (c) 199
+6-2017 Juniper Networks, Inc.
+-------------------------------------------------------------------------------
+Port: 1/52  Index: 7                  Time: 139 days, 17:34:41
+        ChassisId: MAC address        20:9e:f7:49:da:c9
+        PortId:    Interface name     1/23
+        SysName:   rr-39-a53-92
+        SysCap:    rB / rB            (Supported/Enabled)
+        PortDesc:  xxxxxxx xxxxxxxx xxxxxxx xxxxxxxx xxxxxxxx xxxxxxxxxxx x xxxxxx xxxx xxxx
+        SysDescr:  VSP-7400-48Y-8C (9.4.2.0)
+-------------------------------------------------------------------------------
+Port: 2/52  Index: 8                  Time: 139 days, 17:34:41
+        ChassisId: MAC address        20:9e:f7:49:da:c9
+        PortId:    Interface name     1/47
+        SysName:   rr-39-a53-92
+        SysCap:    rB / rB            (Supported/Enabled)
+        PortDesc:  xxxxxxx xxxxxxxx xxxxxxx xxxxxxxx xxxxxxxx xxxxxxxxxxx x xxxxxx xxxx xxxx
+        SysDescr:  VSP-7400-48Y-8C (9.4.2.0)
+-------------------------------------------------------------------------------
+Sys capability: O-Other; R-Repeater; B-Bridge; W-WLAN accesspoint; r-Router;
+T-Telephone; D-DOCSIS cable device; S-Station only.
+Total neighbors: 4

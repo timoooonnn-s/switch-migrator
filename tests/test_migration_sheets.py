@@ -96,6 +96,30 @@ def test_parse_mac_table_ers_bare_ports_and_trunk():
     assert "mlt:1" in t                                # 'Trunk 1'
 
 
+def test_parse_mac_table_keeps_the_stack_unit(fixture):
+    """Real capture, ERS 5952GTS on 7.9.4: a stack prints the source as
+    'Unit:1 Port:11' - and, where the number is padded, 'Unit:1 Port: 2'.
+
+    Reading the Port half alone keyed both units' port 11 as '11', which is no
+    port of a stack, so every access-port MAC was filed where nothing looks.
+    Only the 'Trunk:3' rows survived, which is why the box came out with MACs
+    on its two uplinks and on nothing else - and on a migration that is the
+    before side of the MAC baseline reading empty for every server.
+    """
+    t = parse_mac_table(fixture("ers_794_stack", "show_mac_address_table.txt"))
+    assert "11" not in t                                  # no bare keys left
+    assert "2" not in t
+    assert [m for m, _ in t["1/11"]] == ["00:10:db:be:58:a7"]
+    assert len(t["1/2"]) == 2                            # 'Port: 2', padded
+    assert "2/1" in t                                     # both units are read
+    assert "1/47" in t
+    assert "mlt:3" in t                                   # 'Trunk:3' still works
+    assert sum(len(v) for v in t.values()) == ERS_STACK_MACS
+
+
+ERS_STACK_MACS = 143        # 'Number of addresses: 145' less the two 'Self' rows
+
+
 def test_the_lacp_table_is_found_despite_its_two_line_header(fixture):
     # real VOSS header spans two lines ('... LACP LACP' then 'MLTID IFINDEX ...')
     lacp = {mlt.mlt_id: mlt.lacp for mlt in mlts_from(fixture("voss", "show_mlt.txt"))}

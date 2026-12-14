@@ -1,0 +1,38 @@
+
+******************************************************************************
+        Command Execution Time: 2026-12-14 09:30:18 GMT+01:00    UTC time: 2026-12-14 08:30:18
+******************************************************************************
+Operation Mode:        Stack, Unit # 1
+Size Of Stack:         2
+Base Unit:             1
+Enhanced Secure Mode:  Disabled
+MAC Address:           70-7C-69-A4-10-D3
+Reset Count:           16
+Last Reset Type:       Power Cycle
+Power Supply 1:        AC-DC-12V-450W-B2F
+Power Supply 2:        AC-DC-12V-450W-B2F
+Power Status :         1- OK 2- OK 
+Autotopology:          Enabled
+Pluggable Port 49:     None
+Pluggable Port 50:     None
+Pluggable Port 51:     None
+Pluggable Port 52:     SR
+Base Unit Selection:   Base unit using rear-panel switch
+sysDescr:              Ethernet Routing Switch 5952GTS         
+                       HW:07       FW:7.5.0.4   SW:v7.9.4.013
+                       Mfg Date:20161011    HW Dev:     
+Serial #:              03VI6736W384
+Operational Software:  FW:7.5.0.4   SW:v7.9.4.013
+Installed software:    FW:7.5.0.4   SW:v7.9.4.013
+Operational license:   Base Software
+Installed license:     Base Software
+sysObjectID:           1.3.6.1.4.1.45.3.81.3
+sysUpTime:             140 days, 17:19:48
+sysNtpTime:            2026-12-14 09:30:18 GMT+01:00
+sysRtcTime:            Monday 2015/02/16 14:44:45
+sysServices:           6
+sysContact:            xxxxxxxxxxxx xxxx xxxxx
+sysName:               rr-39-a21-29
+sysLocation:           xxxxxxx
+Stack sysAssetId:      
+Unit sysAssetId:

@@ -2,7 +2,16 @@
 
 The adapter test builds an after snapshot from real 9.4 lab captures plus the
 doc-derived I-SID FDB (tests/fixtures/voss_94_doc): the GNS3 image never learned
-a MAC on its own flex-UNI port (lab round 6), so LOCAL rows are still doc-derived.
+a MAC on its own flex-UNI port (lab round 6), so its LOCAL rows are doc-derived.
+
+Capture C5 arrived on 2026-12-14 (tests/fixtures/voss_942_prod, a production
+VSP-7520 on 9.4.2.0) and the doc-derived guess was wrong about the one thing it
+existed to pin. A `learned` + `LOCAL` row - the only kind that is this switch's
+own - does not name an interface at all. It names the BINDING the MAC came in
+on, the way `show i-sid` does: `u:1/9`, `u:MLT-408`, `c695:MLT-401`. Both
+readers matched that against `Port-1/7` / `MLT-403` and found neither, so every
+flex-UNI MAC of a real leaf came out on no port. See
+test_the_real_local_rows_name_a_binding_not_an_interface below.
 """
 
 from __future__ import annotations
@@ -12,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from captures import needs
+from isid_reads import isid_fdb
 from mac_check_samples import FE_LAB2
 from migration_check.compare import LoadedSnapshot, Verdict, compare, load
 from migration_check.model import DeviceState, MacSighting, Platform, Role
@@ -58,6 +68,28 @@ def test_a_flex_uni_leaf_reads_its_macs_from_the_isid_fdb(tmp_path: Path) -> Non
     remote = by_mac["00:50:79:66:68:02"]
     assert (remote.remote_beb, remote.role) == ("node-b", Role.FABRIC)
     assert by_mac["0c:63:ca:7a:00:81"].role is Role.SWITCH  # Port-cpp, 'self'
+
+
+PROD = FIXTURES / "voss_942_prod"
+
+
+@needs("voss_942_prod")
+def test_the_real_local_rows_name_a_binding_not_an_interface(tmp_path: Path) -> None:
+    """Capture C5: the production I-SID FDB of a flex-UNI leaf, 3278 rows.
+
+    Three of them are `learned` + `LOCAL` - this switch's own - and every one
+    names a binding: `u:MLT-408`, `u:MLT-407`, `u:1/9`. Read as an interface,
+    the port became the MLT-name key 'name:u:1/9' and the two MLTs 'name:u:MLT-408',
+    none of which matches anything: the sheet's ports, the plan and the
+    migration-night comparison all look for '1/9' and 'mlt:408'.
+
+    The other 3275 rows must stay out: 3192 NON-LOCAL (learned over the uplink,
+    so counting them would pile the whole fabric onto Port-1/49), 4 IST_PEER on
+    the vIST peer's leg, and 79 `self` rows on Port-cpp and Port-mgmt.
+    """
+    table = isid_fdb((PROD / "show_i_sid_mac_address_entry.txt").read_text())
+    assert sorted(table) == ["1/9", "mlt:407", "mlt:408"]
+    assert all(len(macs) == 1 for macs in table.values())
 
 
 def _snapshot(day: int, device: DeviceState) -> LoadedSnapshot:

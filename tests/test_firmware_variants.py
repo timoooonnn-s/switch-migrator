@@ -9,6 +9,7 @@ Every change these guard is tolerance-only - nothing here narrows what an 8.x
 box already parses correctly.
 """
 
+import logging
 from pathlib import Path
 
 from fabric_weft import parse_vlans
@@ -108,6 +109,50 @@ def test_the_fallback_does_not_invent_vlans_from_other_output():
     assert ers_parsers.parse_vlans("Number of addresses: 1655\n") == []
     assert ers_parsers.parse_vlans(
         "0011.2200.0011       735 Dynamic Port:7\n") == []
+
+
+def test_an_unreadable_element_loses_itself_and_not_the_whole_list(caplog):
+    """A VSP-7520 on 9.4.2.0 names the INSIGHT port in two running-config
+    lines, and it is the one port element that is not a number:
+
+        vlan members remove 1 1/1-1/54,1/s1 portmember
+        qos queue-profile 1 member add 1/1-1/54,1/s1
+
+    `_port_chunks` is all-or-nothing, so both lines expanded to [] - 54 ports
+    lost to the one element nobody could read. It cost nothing on that capture
+    because VLAN 1 is excluded anyway, which is exactly why it went unnoticed;
+    any other VLAN naming the insight port lost every port it had.
+    """
+    with caplog.at_level(logging.WARNING):
+        assert expand_port_list("1/1-1/4,1/s1") == ["1/1", "1/2", "1/3", "1/4"]
+    assert "1/s1" in caplog.text        # dropped out loud, not silently
+
+    # the insight port is DROPPED, not carried: nothing collects it, so keeping
+    # it would later read as a member port missing from the switch
+    assert "1/s1" not in expand_port_list("1/1-1/4,1/s1")
+
+    # a list of nothing BUT unreadable elements is still no port list at all
+    assert expand_port_list("1/s1") == []
+    assert expand_port_list("not a port list") == []
+
+
+def test_the_production_7520_keeps_all_54_ports_of_its_insight_port_lines():
+    """The two real lines, read off the capture rather than retyped."""
+    config = (capture_set("voss_942_prod") / "show_running_config.txt").read_text()
+    named = [ln.split()[-2] if ln.endswith("portmember") else ln.split()[-1]
+             for ln in config.splitlines() if "1/s1" in ln]
+    assert named == ["1/1-1/54,1/s1", "1/1-1/54,1/s1"]
+    for spec in named:
+        assert len(expand_port_list(spec)) == 54
+
+
+def test_is_port_list_stays_all_or_nothing():
+    """`expand_port_list` got tolerant; `is_port_list` did NOT, and the reason
+    is its one caller - the ERS continuation-line scan, where a wrong yes reads
+    the next column as ports (the test below this one). ERS boxes have no
+    insight port, so nothing asks it this question."""
+    assert common.is_port_list("1/1-1/4")
+    assert not common.is_port_list("1/1-1/54,1/s1")
 
 
 def test_a_break_inside_a_range_does_not_read_the_next_column():

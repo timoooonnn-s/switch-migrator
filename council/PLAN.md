@@ -264,6 +264,52 @@ caller. The generated new-switch config got D46's `NOT ANONYMISED` line as
 well: it names more devices than either file that already had it - the switch,
 the old switches, the SMLT peer and, per port, the far end.
 
+**2026-12-13:** the bundle (**D48**). fabric-weft grew ERS/BOSS and Junos
+parsers with three capture sets; on the engineer's call those stay home, and
+the two test modules that read them by name stay home with them. Running
+`pytest` in the unpacked `vendor/fabric-weft` for the first time - the thing
+the arrangement exists for - showed nine failures, all missing fixtures: four
+more capture sets that shipped tests read by name were in neither repository's
+list, and the read-only-guard test reads a data file out of a `tools/` the
+bundle ships nothing from. Fixed here, and a test now unpacks a bundle and runs
+that suite (665 passed). The library's own bundle has the same hole and that is
+its own repository's call.
+
+### Done 2026-12-14 — two production switches, five bugs (D49)
+
+The engineer captured an ERS 5952GTS stack (BOSS 7.9.4) and a VSP-7520 DC leaf
+(Fabric Engine 9.4.2.0) - the first production capture of either release family,
+and **capture C5** among them. Nothing needed building; five things were already
+wrong and invisible:
+
+* **the anonymiser kept a dotted quad in brackets as a software version**, so a
+  session log's `host (10.x.y.z) as <login>` header carried the switch's
+  management address out in clear - and, by the run-wide consistency rule, every
+  other occurrence with it. The word in front decides now.
+* **a `learned` + `LOCAL` I-SID FDB row names a BINDING** (`u:1/9`,
+  `u:MLT-408`), not an interface, so every MAC a flex-UNI leaf learned itself
+  landed on no port - in the collection, the baseline and the night's
+  comparison. `IsidMacEntry.endpoint` is what all three read now.
+* **a wrapped `show i-sid` row with `-` above lost the entire I-SID**, service,
+  name and the only record of its two flex-UNI ports.
+* **`gbic-info` threw the stack unit away**, so two 10G fibre uplinks printed as
+  RJ45 on the cabling sheet.
+* **`show mac-address-table` threw it away too**: 56 access-port MACs of a
+  stack filed under keys nothing matches.
+
+Also: two of the library's ERS parsers could not read the capture at all
+(a `MODE Legend:` trailer, a SPEED with its unit). Neither has a consumer here.
+
+**Not settled, and now known not to be:** follow-up 2. The ERS box is a stack -
+`show ist` / `show smlt` / `show slt` are not valid commands on 7.9.4 and LACP
+is off on every port - so B1 still wants an IST pair. One more leak was found and
+**decided the same day**: `show lldp neighbor` carries a third party's name and
+service id in a PortDesc the anonymiser neither masked nor reported. It is
+masked whole now, knowing that the same field on a switch-to-switch link carries
+the neighbour's model and far-end port and loses those too. Adding the field to
+the library's ERS parser then turned up three more things 7.9.4 does that it
+could not read.
+
 ### Phase 4 — verify against the plan
 
 1. `--verify-migration` reads the plan, not only the sheet.

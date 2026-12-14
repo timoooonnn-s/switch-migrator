@@ -136,10 +136,16 @@ needs no network at all. On an update the steps are printed again only when
   before anything is written.
 * **What goes in:** every file git tracks, as it is on disk (uncommitted edits
   are listed while building), minus `council/`; of fabric-weft its
-  `pyproject.toml`, `README.md`, `LICENSE`, `src/`, **its test suite and six of
-  its capture sets** (`WEFT_CAPTURES`) - since D27 the library reads the whole
-  migration-night path, so `pytest` in `vendor/fabric-weft` is the only way to
-  prove the parser on the server. `migration_check/` and its decision records
+  `pyproject.toml`, `README.md`, `LICENSE`, `src/`, **its test suite and ten of
+  its capture sets** (`WEFT_CAPTURES`), plus the one data file out of its
+  `tools/` that its read-only-guard test reads - since D27 the library reads
+  the whole migration-night path, so `pytest` in `vendor/fabric-weft` is the
+  only way to prove the parser on the server, and since 2026-12-13 a test here
+  actually runs it that way (**D48**). Left out of its suite:
+  `test_make_bundle.py` (a vendored copy is not a buildable checkout) and
+  `test_ers.py` / `test_junos.py`, with the three ERS/BOSS and Junos capture
+  sets they read by name - this is an ERS->VOSS migration and nobody at the
+  site runs Junos. `migration_check/` and its decision records
   are switch-migrator's own files and go in with the rest. **A file git does not
   have stops the build**, named, rather than being quietly left out: the shipped
   suite would otherwise fail on the server over a module or a fixture that only

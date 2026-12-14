@@ -189,6 +189,30 @@ def test_parse_gbic_info_names_the_module_of_each_port(fixture):
     assert ers_parsers.parse_gbic_info("% Invalid input detected at '^' marker.") == {}
 
 
+def test_a_stacks_gbic_blocks_are_keyed_by_unit_and_port(fixture):
+    """Real output (ERS 5952GTS, 7.9.4, two units). A stack prints 'Unit 1' on
+    its own line and a BARE port number under it, so both uplinks are 'Port
+    Number 52'. Read without the unit they collapsed onto one key, '52', which
+    is no port of a stack: one module was lost and the other matched nothing -
+    and a port that matches nothing is called fixed copper, so the cabling
+    sheet printed RJ45 for two 10G fibre uplinks.
+
+    The padded labels are the switch's too ('GBIC   Type      10GB-SR'): a
+    pattern with single spaces read none of them and dropped every TYPE.
+    """
+    modules = ers_parsers.parse_gbic_info(
+        fixture("ers_794_stack", "show_interfaces_gbic_info.txt"))
+    assert modules == {"1/52": "10GB-SR Extreme Networks PLRXPL-SC-S43-AY",
+                       "2/52": "10GB-SR Extreme Networks FTLX8571D3BCL-N2"}
+
+
+def test_a_standalone_boxs_gbic_blocks_stay_bare():
+    """No 'Unit' line, so nothing is prefixed: a standalone box numbers its
+    ports without a unit and the collector keys them that way."""
+    assert ers_parsers.parse_gbic_info(
+        "Port Number 49\n  GBIC Type  1000BaseSX\n") == {"49": "1000BaseSX"}
+
+
 def test_a_gbic_block_nothing_could_be_read_from_is_unknown_not_empty():
     modules = ers_parsers.parse_gbic_info("Port Number 49\n  Mystery Label  X\n"
                                           "Port Number 50\n  GBIC Type  1000BaseSX\n")

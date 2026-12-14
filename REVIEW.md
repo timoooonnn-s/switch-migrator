@@ -742,6 +742,13 @@ had a key list and the writer did not. Prose in this repository is unusually
 careful, which is exactly why it is worth checking which half of a claim the
 code actually implements.
 
+**D48 is the same lesson one step further out:** there the check existed and
+measured a *proxy*. `test_make_bundle.py` compared two capture lists to prove
+that the library's suite can pass inside our bundle - a list says nothing about
+what a test opens by name, and the suite had been unable to pass for a while.
+It is now proved by unpacking a bundle and running it. Worth asking of any
+guard in here: does it measure the thing, or something that correlates with it?
+
 I also chased and **dropped** several hypotheses rather than report them, which
 is worth recording so they are not re-chased:
 

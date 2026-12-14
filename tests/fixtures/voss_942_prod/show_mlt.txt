@@ -1,0 +1,59 @@
+************************************************************************************
+		Command Execution Time: Mon Dec 14 09:37:50 2026 CET
+************************************************************************************
+
+==========================================================================================================================================================================
+                                                                                 Mlt Info
+==========================================================================================================================================================================
+                                     PORT    MLT   MLT       PORT                                                  VLAN 
+MLTID IFINDEX NAME                   TYPE   ADMIN CURRENT   MEMBERS                                   ORIGIN        IDS 
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+401   6544    z804                  trunk   smlt   smlt     1/1                                       CONFIG        6
+402   6545    z809                  trunk   smlt   smlt     1/2                                       CONFIG        9
+405   6548    z808                  trunk   smlt   smlt     1/5                                       CONFIG       
+406   6549    z806                  trunk   smlt   smlt     1/6                                       CONFIG       
+407   6550    z809                  trunk   smlt   norm     1/7                                       CONFIG        6
+408   6551    z806                  trunk   smlt   norm     1/8                                       CONFIG        6
+410   6553    z823                  trunk   smlt   norm                                               CONFIG       
+
+All 7 out of 7 Total Num of mlt displayed
+
+               DESIGNATED   LACP      LACP
+MLTID IFINDEX  PORTS        ADMIN     OPER
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+401    6544    1/1          enable      up
+402    6545    1/2          enable      up
+405    6548    1/5          enable      up
+406    6549    1/6          enable      up
+407    6550    1/7          enable      up
+408    6551    1/8          enable      up
+410    6553    null         enable    down
+
+All 7 out of 7 Total Num of mlt displayed
+
+                                                                                                                         WHICH PORTS
+                             WHERE     LOCAL                                    REMOTE                                   PROGRAMMED
+MLTID NAME                  CREATED    PORT MEMBERS                             PORT MEMBERS                             IN DATA PATH
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+401   z804                  LOC & REM  1/1                                      1/1                                      LOCAL & REMOTE
+402   z809                  LOC & REM  1/2                                      1/2                                      LOCAL & REMOTE
+405   z808                  LOC & REM  1/5                                      1/5                                      LOCAL & REMOTE
+406   z806                  LOC & REM  1/6                                      1/6                                      LOCAL & REMOTE
+407   z809                  LOC & REM  1/7                                                                               LOCAL         
+408   z806                  LOC & REM  1/8                                                                               LOCAL         
+410   z823                  LOC & REM                                                                                    NONE          
+
+All 7 out of 7 Total Num of mlt displayed
+
+               ENCAP                          PVLAN        VID
+MLTID IFINDEX  DOT1Q     LOSSLESS   PVLAN     TYPE         TYPE         FLEX-UNI
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+401   6544     enable    disable    disable   -            -            enable   
+402   6545     enable    disable    disable   -            -            enable   
+405   6548     enable    disable    disable   -            -            enable   
+406   6549     enable    disable    disable   -            -            enable   
+407   6550     enable    disable    disable   -            -            enable   
+408   6551     enable    disable    disable   -            -            enable   
+410   6553     enable    disable    -         -            -            enable   
+
+All 7 out of 7 Total Num of mlt displayed

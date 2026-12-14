@@ -308,6 +308,28 @@ def test_ers_modules_come_from_gbic_info(tmp_path, cfg):
     assert not [w for w in audit.warnings if "gbic" in w]
 
 
+def test_a_stacks_fibre_uplinks_are_not_called_copper(tmp_path, cfg):
+    """The consequence of losing the stack unit, measured where the engineer
+    sees it. Keyed on a bare '52' nothing matched a port of the stack, so
+    `_apply_ers_modules` fell through to "every port the output does not list
+    is fixed copper" and put RJ45 on BOTH 10G uplinks - on the cabling sheet,
+    which is the paper the installer patches from.
+    """
+    d = tmp_path / "ers1"
+    shutil.copytree(capture_set("ers_794_stack"), d)
+    audit = collect_switch(SwitchTarget("ers1", "ers1", Platform.ERS),
+                           OfflineRunner("ers1", tmp_path), cfg, Reads(macs=True))
+    ports = {p.port: p for p in audit.ports}
+    for uplink in ("1/52", "2/52"):
+        assert ports[uplink].cable == "sfp", uplink
+        assert "10GB-SR" in ports[uplink].transceiver
+        assert ports[uplink].media != "RJ45 (no module)"
+    # and a cage the output does not list is still copper, which is the point
+    # of reading gbic-info at all
+    assert ports["1/1"].media == "RJ45 (no module)"
+    assert ports["1/1"].cable == "rj45"
+
+
 # --------------------------------------------------------------------------- #
 # the DvR table that could not be read at all (production, 2026-12-03)
 # --------------------------------------------------------------------------- #

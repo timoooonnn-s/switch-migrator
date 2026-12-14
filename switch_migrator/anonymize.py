@@ -21,11 +21,14 @@ the other switch's own sysname):
   name a table cut short still matches the full one.
 * IPv4 addresses - octet by octet with the same number of digits, prefix-
   preserving (hosts of one subnet stay in one subnet). Masks and software
-  versions ('(9.4.0.0)', 'SW:v7.6.9.012') are left alone.
+  versions ('software version : 9.4.0.0', 'SW:v7.6.9.012') are left alone -
+  by the word in front of them, once for the whole run. Brackets alone are not
+  that word: '(10.125.36.220)' is how a session log names the switch it opened.
 * IPv6 addresses - group by group, same width, same `::`. An all-zero address
   is left alone: that is how LLDP says a neighbour has none.
 * MAC addresses - the vendor part (OUI) is kept, the rest replaced.
-* mail addresses, location and contact: masked.
+* mail addresses, location and contact, and an LLDP neighbour's port
+  description: masked.
 * secrets - keys, passwords, communities, SNMP users: masked with 'x'.
 
 What is NOT touched: port numbers, VLAN ids, I-SIDs, MLT ids, models,
@@ -172,6 +175,19 @@ _NAME_LIST_LINES = (
 _MASK_LINES = (
     re.compile(r"(?im)^[ \t]*sys\s*(?:location|contact)\s*:[ \t]*(\S.*?)[ \t]*$"),
     re.compile(r'(?m)^[ \t]*snmp-server (?:location|contact)\s+"([^"]*)"'),
+    # An LLDP neighbour's port description is free text written on a device we
+    # do not own, and on a managed CPE it is a service record:
+    #     PortDesc:  IfType[Customer:Branch] Customer[<a real company>]
+    #                SID[CPE1410...] Site[ZRH6] Comment[...]
+    # That is a THIRD PARTY's name, service id and site code. It sits under a
+    # label nothing learns, so it came through untouched and was not even on the
+    # review list, while every structured field of the same block - SysName,
+    # ChassisId, the addresses - was substituted correctly, which is what hid it
+    # (D49). Masked WHOLE, on the engineer's decision 2026-12-14. Nothing in
+    # either tool reads `port_description`, so the price is a capture losing a
+    # neighbour's model and port, against a customer's name leaving the site.
+    # VOSS spells the label `PortDescr`, ERS/BOSS `PortDesc`.
+    re.compile(r"(?im)^[ \t]*port[ \t]*descr?[ \t]*:[ \t]*(\S.*?)[ \t]*$"),
 )
 # config lines that carry secrets, and the words a secret follows
 # `snmp-server name` is the device's OWN name on ERS/BOSS: masking it would
@@ -260,8 +276,17 @@ _MASK_OCTETS = {"0", "128", "192", "224", "240", "248", "252", "254", "255"}
 # copy would be misled by a substitute
 _KEPT_IPV4 = {"0.0.0.0", "127.0.0.1", "255.255.255.255", "224.0.0.5", "224.0.0.6",
               "224.0.0.1", "224.0.0.2", "224.0.0.9", "224.0.0.13", "224.0.0.22"}
+# A WORD before the quad says it is a release. Brackets used to count too -
+# '(9.4.0.0)' is how a sysDescr prints one - and that rule kept the management
+# address of every switch read through a session log: TRuffle writes its header
+# as 'host (10.x.y.z) as <login>', and one such line entered the address into
+# `versions` for the WHOLE run, so the review list filed it under "kept as
+# software versions" and every later occurrence came through in clear as well.
+# A release printed in brackets is still kept, by the run-wide set below: a
+# capture that prints one always prints it after a cue somewhere too
+# ('software version :', 'Build', 'SW:'). A bracket on its own no longer does.
 _VERSION_BEFORE = re.compile(
-    r"(?i)(?:\(|\bv|sw:|fw:|(?:version|release|build|image|rel)\s*[:=]?\s*)$")
+    r"(?i)(?:\bv|sw:|fw:|(?:version|release|build|image|rel)\s*[:=]?\s*)$")
 _MAC_COLON = re.compile(r"(?<![\w:-])([0-9a-fA-F]{2}([:-])[0-9a-fA-F]{2}\2[0-9a-fA-F]{2})"
                         r"((?:\2[0-9a-fA-F]{2}){3})(?![\w:-])")
 # dotted form, and the IS-IS system id built from it: SPBM log lines and
@@ -654,9 +679,13 @@ def _walk_json(node: object, path: tuple[str, ...], out: list[str]) -> None:
 
 
 def _is_version(m: re.Match[str]) -> bool:
-    """Is this dotted quad a software version rather than an address?"""
-    return bool(_VERSION_BEFORE.search(m.string[max(0, m.start() - _VERSION_LOOKBACK):m.start()])
-                or m.string[m.end():m.end() + 1] == ")")
+    """Is this dotted quad a software version rather than an address?
+
+    By the word before it only. A closing bracket after it is NOT a cue: a
+    session log's own header line ends the management address the same way.
+    """
+    return bool(_VERSION_BEFORE.search(
+        m.string[max(0, m.start() - _VERSION_LOOKBACK):m.start()]))
 
 
 _VERSION_LOOKBACK = 30

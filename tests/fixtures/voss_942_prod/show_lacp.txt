@@ -1,0 +1,19 @@
+************************************************************************************
+		Command Execution Time: Mon Dec 14 09:37:04 2026 CET
+************************************************************************************
+
+====================================================================================================
+                            Lacp Global Information
+====================================================================================================
+               SystemId: 30:f8:56:a7:f1:7a
+           SmltSystemId: 02:00:05:bc:42:c3
+                   Lacp: enable
+        system-priority: 32768
+                timeout-admin: 3
+     fast-periodic-time-admin: 1000
+     slow-periodic-time-admin: 30000
+         aggr-wait-time-admin: 2000
+                timeout-oper: 3
+     fast-periodic-time-oper: 1000
+     slow-periodic-time-oper: 30000
+         aggr-wait-time-oper: 2000

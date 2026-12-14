@@ -37,9 +37,12 @@ pass. In a checkout nothing skips.
 Fixtures come in two kinds, and every folder's README says which:
 
 * **Captured**: `voss/`, `voss_94/`, `voss_prod/`, `ers/`, `mac-check/`,
-  `aixboms/` (the production AixBOMS export of capture C3), and
-  `voss_94_lab3/`, the GNS3 9.4 lab rounds of docs/CAPTURE-REQUESTS.md, kept
-  with their transcripts.
+  `aixboms/` (the production AixBOMS export of capture C3), `voss_94_lab3/`,
+  the GNS3 9.4 lab rounds of docs/CAPTURE-REQUESTS.md kept with their
+  transcripts, and - production, 2026-12-14 - `ers_794_stack/` (a two-unit ERS
+  5952GTS stack on BOSS 7.9.4) and `voss_942_prod/` (a VSP-7520 flex-UNI leaf on
+  Fabric Engine 9.4.2.0, capture C5). Each of those two carries a README saying
+  what it proved and, for the ERS, which file is deliberately not in it.
 * **Doc-derived, not captured from a device**: `voss_9x/`, `ers_boss8x/`,
   `voss_94_doc/` (I-SID FDB rows) and `ers_doc_pair/` (ERS IST/SMLT/SLT/LACP
   config). They pin behaviour for shapes no capture exists for yet. Replace

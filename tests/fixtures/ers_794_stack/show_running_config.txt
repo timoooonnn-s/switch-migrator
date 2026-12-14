@@ -1,0 +1,538 @@
+
+******************************************************************************
+        Command Execution Time: 2026-12-14 09:30:18 GMT+01:00    UTC time: 2026-12-14 08:30:18
+******************************************************************************
+! Embedded ASCII Configuration Generator Script
+! Base model = Ethernet Routing Switch 5952GTS
+! Base Software version = v7.9.4.013
+!Stack Base Unit = 1
+! Stack info: 
+!Unit# Switch Model     Pluggable Pluggable Pluggable  Pluggable SW Version
+!                         Port      Port      Port       Port              
+!----- ---------------- --------- --------- --------- ---------- ----------
+!1     5952GTS          (49) None (50) None (51) None  (52) SR   v7.9.4.013
+!2     5952GTS          (49) None (50) None (51) None  (52) SR   v7.9.4.013
+!
+! Displaying only parameters different to default
+!================================================
+enable
+configure terminal
+!
+! *** AAA ***
+!
+!
+! *** CORE (Phase 1) ***
+!
+no autosave enable
+sntp server primary address 44.201.132.7
+sntp server secondary address 44.201.132.5
+sntp enable
+ntp server 44.201.132.7 
+ntp server 44.201.132.5 
+ntp
+terminal width 132
+terminal length 0
+! cli password serial radius
+! cli password telnet radius
+tftp-server 44.201.132.7
+!
+! *** RADIUS ***
+!
+radius server host 44.201.132.7 
+radius server host 44.201.132.5 secondary
+!
+! *** RADIUS Dynamic Server ***
+!
+radius dynamic-server replay-protection
+!
+! *** TACACS+ ***
+!
+!
+! *** SNMP ***
+!
+snmp-server contact "xxxxxxxxxxxxxxxxxxxxxxx"
+snmp-server name "rr-39-a21-29"
+snmp-server location "xxxxxxx"
+! snmp-server host 44.201.6.93 "********"
+! snmp-server user XMC md5 ******** aes ******** read-view snmpv1Objs notify-view snmpv1Objs
+! snmp-server user XMC md5 ******** aes ******** read-view snmpv1Objs notify-view snmpv1Objs
+! snmp-server user NAGIOS md5 ******** aes ******** read-view snmpv1Objs
+snmp-server host 44.201.6.37 port 162 v3 auth-priv "xxx" inform
+!
+! *** IP  ***
+!
+ip mgmt netmask 255.255.255.0
+ip mgmt address stack 40.113.118.73
+ip mgmt default-gateway 44.182.229.1
+!
+! *** IP Manager ***
+!
+telnet-access disable
+no ipmgr telnet
+no ipmgr snmp
+no ipmgr web
+no ipmgr ssh
+!
+! *** ASSET ID ***
+!
+!
+! *** IPFIX ***
+!
+!
+! *** System Logging ***
+!
+logging remote address 44.93.68.194
+logging remote secondary-address 44.201.6.37
+logging remote enable
+logging remote level informational
+!
+! *** STACK ***
+!
+stack forced-mode
+!
+! *** Custom Banner ***
+!
+banner custom
+banner 1 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 2 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 3 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 4 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 5 "x"
+banner 6 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 7 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 8 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 9 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 10 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 11 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 12 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 13 "x"
+banner 14 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+banner 15 "x"
+!
+! *** Certificates Settings ***
+!
+!
+! --- Certificate Subject ---
+!
+
+!
+! --- Certificate Authority ---
+!
+!
+! --- Certificate Key ---
+!
+
+!
+! --- Certificates in CA ---
+!
+
+!
+! --- Certificates in TrustStore ---
+!
+
+!
+! *** SSH ***
+!
+no ssh dsa-auth
+no ssh rsa-auth
+ssh
+!
+! *** SSL ***
+!
+ssl
+!
+! *** SSHC ***
+!
+sshc authentication password 
+sftp-server 44.201.6.37
+!
+! *** MSTP (Phase 1) ***
+!
+spanning-tree mstp priority 7000
+!
+! *** LACP (Phase 1) ***
+!
+!LACP mode is set to OFF on all interfaces to enable manipulation of
+!ports with LACP enabled
+interface Ethernet ALL
+lacp mode port 1/ALL,2/ALL off
+exit
+!
+! *** VLAN ***
+!
+vlan create 99,1007,1010,1051-1052,1054,1056-1057,1062,1064,1067-1086,1093-1098 type port cist
+vlan name 99 "quarantine"
+vlan name 1007 "pa_nafIcai_fen"
+vlan name 1010 "pa_nblk_rhw"
+vlan name 1051 "pa_pop_ueyp"
+vlan name 1052 "pa_pop_ida"
+vlan name 1054 "pa_pgexplo_opyl"
+vlan name 1056 "pa_nwk-oq_zwk"
+vlan name 1057 "pa_nwk-xr_tbn"
+vlan name 1062 "pa_pnrdwkv_cvt"
+vlan name 1064 "pa_pnrdwkv_cvt2"
+vlan name 1067 "pa_wqrv_fpd"
+vlan name 1068 "pa_gjbwfk_hmr"
+vlan name 1069 "pa_hcnpxs_kog"
+vlan name 1070 "pa_nafiao-ad_mvj"
+vlan name 1071 "pa_na-thrgz_hlm"
+vlan name 1072 "pa_weldbqjt_zlu"
+vlan name 1073 "pa_nkyius_xfv"
+vlan name 1074 "pa_nkyius_itue"
+vlan name 1075 "pa_hjtjkz-lc_wzy"
+vlan name 1076 "pa_njt_ral"
+vlan name 1077 "pa_gju-mbbzm_uml"
+vlan name 1078 "pa_ntdktojgh_xfb"
+vlan name 1079 "pa_naf-dcgon_sgp"
+vlan name 1080 "pa_pgeCtrt_jex"
+vlan name 1081 "pa_wjehtejgv_rvr"
+vlan name 1082 "pa_yceij1_oif"
+vlan name 1083 "pa_yceij7_hyp"
+vlan name 1084 "pa_nwqf_cnn"
+vlan name 1085 "pa_eljwlle_hmb"
+vlan name 1086 "pa_nkmc-qw_ciw"
+vlan name 1093 "pa_ucpi_twz_dzb"
+vlan name 1094 "pa_gccm_hnv_swe"
+vlan name 1095 "rbkp-vau"
+vlan name 1096 "pa_xku7_iky"
+vlan name 1097 "pa_xpskvqx_rnl"
+vlan name 1098 "pa_xku8_gms"
+vlan ports 1/7,1/52,2/51-52 tagging tagAll filter-untagged-frame enable 
+vlan configcontrol flexible
+vlan members 1 NONE
+vlan members 99 1/1,1/5-6,1/14,1/23-24,1/46,1/49-51,2/29-32,2/48-50
+vlan members 1007 1/11-12,1/52,2/52
+vlan members 1010 1/2,1/52,2/52
+vlan members 1051 1/48,1/52,2/52
+vlan members 1052 1/47,1/52,2/52
+vlan members 1054 1/19,1/25-45,1/52,2/51-52
+vlan members 1056 1/16,1/52,2/52
+vlan members 1057 1/13,1/52,2/52
+vlan members 1062 1/8,1/52,2/52
+vlan members 1064 1/3,1/52,2/52
+vlan members 1067-1068 1/52,2/51-52
+vlan members 1069 1/15,1/52,2/52
+vlan members 1070,1077,1079,1086,1093-1094 1/7,1/52,2/52
+vlan members 1071 1/10,1/52,2/51-52
+vlan members 1072,1076,1078,1081-1083,1085,1095-1098 1/52,2/52
+vlan members 1073 1/17,1/52,2/52
+vlan members 1074 1/18,1/52,2/52
+vlan members 1075 1/21,1/52,2/52
+vlan members 1080 1/20,1/22,1/52,2/1-28,2/33-47,2/52
+vlan members 1084 1/9,1/52,2/52
+vlan ports 1/1 pvid 99
+vlan ports 1/2 pvid 1010
+vlan ports 1/3 pvid 1064
+vlan ports 1/5-6 pvid 99
+vlan ports 1/7 pvid 1070
+vlan ports 1/8 pvid 1062
+vlan ports 1/9 pvid 1084
+vlan ports 1/10 pvid 1071
+vlan ports 1/11-12 pvid 1007
+vlan ports 1/13 pvid 1057
+vlan ports 1/14 pvid 99
+vlan ports 1/15 pvid 1069
+vlan ports 1/16 pvid 1056
+vlan ports 1/17 pvid 1073
+vlan ports 1/18 pvid 1074
+vlan ports 1/19 pvid 1054
+vlan ports 1/20 pvid 1080
+vlan ports 1/21 pvid 1075
+vlan ports 1/22 pvid 1080
+vlan ports 1/23-24 pvid 99
+vlan ports 1/25-45 pvid 1054
+vlan ports 1/46 pvid 99
+vlan ports 1/47 pvid 1052
+vlan ports 1/48 pvid 1051
+vlan ports 1/49-50 pvid 99
+vlan ports 1/51-52 pvid 1007
+vlan ports 2/1-28 pvid 1080
+vlan ports 2/29-32 pvid 99
+vlan ports 2/33-47 pvid 1080
+vlan ports 2/48-50 pvid 99
+vlan ports 2/51 pvid 1054
+vlan ports 2/52 pvid 1007
+vlan configcontrol automatic
+!
+! *** 802.1ab ***
+!
+!
+! *** 802.1ab vendor-specific TLVs config ***
+!
+!
+! *** 802.1AB MED Voice Network Policies ***
+!
+!
+! *** QOS ***
+!
+!
+! *** RMON ***
+!
+!
+! *** SPBM (Phase 1) ***
+!
+!
+! *** EAP Guest VLAN ***
+!
+!
+! *** EAP ***
+!
+!
+! *** EAP Fail Open VLAN ***
+!
+!
+! *** EAP Voip VLAN ***
+!
+!
+! *** Interface ***
+!
+interface Ethernet ALL
+auto-negotiation-advertisements port 1/7,1/9 100-full 1000-full asymm-pause-frame 
+auto-negotiation-advertisements port 1/10 100-full 1000-full 
+auto-negotiation-advertisements port 1/11-12 10-full 10-half 100-full 100-half 1000-full 
+speed port 1/1,1/5 1000
+speed port 1/8,1/15-16 100
+speed port 1/17-18 1000
+shutdown port 1/1,1/4-6,1/14,1/23-24,1/46,1/49-51,2/29-32,2/48-50 
+speed port 2/35-47 100
+flowcontrol port 1/5,1/49-52,2/49-50 disable
+duplex port 1/1,1/5,1/8,1/15-18,2/35-47 full
+name port 1/2 sors
+name port 1/7 "ztarxfox-aw-zqwj hpc-mmlhjxcww piqct"
+name port 1/8 "or zict"
+name port 1/9 "yfaugvth pyfb gxhkqajr"
+name port 1/10 "ztarxfox vlxyb"
+name port 1/11-12 swift
+name port 1/13 "ztx fpywiciax"
+name port 1/14 "Yfaugvth PYFB Obvakhc ygoumpm"
+name port 1/15 "vcr hqkrd"
+name port 1/16 "ztx fhmrjdxz"
+name port 1/17-18 "otptqdsdj kpfq"
+name port 1/19-20 "ygghttp-wl"
+name port 1/21 viseca
+name port 1/22,1/25-45 "ygghttp-wl"
+name port 1/47-48 "ygghttp-wc"
+name port 1/52 "rr-39-a53-74"
+name port 2/1-28,2/33-47 "ygghttp-wl"
+name port 2/52 "rr-39-a53-74"
+exit
+!
+! *** Rate-Limit ***
+!
+!
+! *** MLT (Phase 1) ***
+!
+mlt 3 name "e359.154" enable member 1/52,2/52 
+mlt 3 loadbalance advance
+!
+! *** MAC-Based Security ***
+!
+!
+! *** LACP (Phase 2) ***
+!
+!
+! *** ADAC ***
+!
+!
+! *** MSTP (Phase 2) ***
+!
+interface Ethernet ALL
+spanning-tree mstp port 1/9,1/11-12,1/15,1/21 learning disable
+spanning-tree mstp port 1/2-7,1/10,1/13-14,1/19-20,1/22-23,1/25-45,1/47-48 edge-port true
+spanning-tree mstp port 2/1-28,2/33-48,2/51 edge-port true
+spanning-tree bpdu-filtering port 1/13,1/20,1/22,1/25-45,1/47 enable 
+spanning-tree bpdu-filtering port 2/1-28,2/33-40 enable 
+exit
+!
+! *** Port Mirroring ***
+!
+!
+! *** VLAN Phase 2***
+!
+!
+! *** MLT (Phase 2) ***
+!
+!
+! *** PoE ***
+!
+!
+! *** RTC ***
+!
+! clock set 15:44:47 16 February 2015
+clock summer-time recurring last Sunday March 02:00 last Sunday October 03:00 60
+clock time-zone CET 1 0
+!
+! *** Extreme Networks Energy Saver ***
+!
+!
+! *** AUR ***
+!
+!
+! *** AAUR ***
+!
+!
+! *** L3 ***
+!
+!
+! --- ECMP ---
+!
+! No license for ECMP.
+! Access not granted. Contact www.extremenetworks.com to update Software license.
+!
+!
+! *** Brouter Port ***
+!
+!
+! *** CORE (Phase 2) ***
+!
+!
+! *** IPV6 ***
+!
+!
+! *** MLD ***
+!
+!
+! *** FHS ***
+!
+!
+! --- FHS Global settings ---
+!
+!
+! --- IPV6 access list settings ---
+!
+!
+! --- IPv6 mac access list settings ---
+!
+!
+! --- IPV6 dhcp guard  settings ---
+!
+!
+! --- IPV6 RA Guard settings ---
+!
+!
+! --- IPV6 Policy Port Map settings ---
+!
+!
+! --- IPV6 FHS ND SBT Table settings ---
+!
+!
+! --- IPV6 Source Guard Interface settings ---
+!
+!
+! *** RIPNG ***
+!
+!
+! *** VRRPV3 ***
+!
+!
+! *** IPsec ***
+!
+!
+! *** IKE ***
+!
+!
+! *** VLACP ***
+!
+vlacp enable
+vlacp macaddress 180.c200.f
+interface Ethernet ALL
+vlacp port 1/21,1/24,1/49,1/51-52,2/49,2/52 timeout short
+vlacp port 1/21,1/24,1/49,1/51-52,2/49,2/52 timeout-scale 5
+vlacp port 1/49,1/51-52,2/49,2/52 enable
+exit
+!
+! *** DHCP Relay ***
+!
+!
+! *** L3 Source Interface ***
+!
+!
+!
+! *** L3 Protocols ***
+!
+!
+! --- IP Directed Broadcast ---
+!
+!
+! --- Proxy ARP ---
+!
+!
+! --- UDP Broadcast Forwarding --- 
+!
+!
+! --- VRRP ---
+!
+!
+! --- Route Policies ---
+!
+!
+! --- OSPF ---
+!
+router ospf
+router-id 122.174.214.2
+exit
+!
+! --- RIP ---
+!
+!
+! *** SPBM (Phase 2) ***
+!
+!
+! *** IP Forwarding Next-Hop ***
+!
+!
+! *** DHCP SNOOPING ***
+!
+!
+! *** ARP INSPECTION ***
+!
+!
+! *** IP SOURCE GUARD ***
+!
+!
+! *** IGMP ***
+!
+!
+! *** MVR ***
+!
+!
+! *** STACK MONITOR ***
+!
+stack-monitor enable
+stack-monitor trap-interval 30
+!
+! *** SLPP ***
+!
+!
+! *** SLPP-guard ***
+!
+!
+! *** PIM ***
+!
+!
+! *** CFM ***
+!
+!
+! *** SLAMON ***
+!
+!
+! *** STORM CONTROL ***
+!
+!
+! *** LINK STATE TRACKING ***
+!
+!
+! *** SFLOW ***
+!
+!
+! *** Application Telemetry ***
+!
+!
+! *** ZTP+ ***
+!
+!
+! *** Fabric Attach ***
+!
+!
+! *** MACsec ***
+!

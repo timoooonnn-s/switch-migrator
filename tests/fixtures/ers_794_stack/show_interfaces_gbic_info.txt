@@ -1,0 +1,61 @@
+
+******************************************************************************
+        Command Execution Time: 2026-12-14 09:31:29 GMT+01:00    UTC time: 2026-12-14 08:31:29
+******************************************************************************
+Unit 1
+	Port  Number     52
+	GBIC   Type      10GB-SR
+	Wavelength       850 nm
+	Vendor Name      Extreme Networks
+	Vendor OUI       00019C
+	Vendor Part #    PLRXPL-SC-S43-AY
+	Vendor Revision  2   
+	Vendor Serial    JDSUCNCF03HB0LB 
+	HW Options       TX_DISABLE TX_FAULT RX_LOSS
+	Date Code        01/15/2015
+	CLEI Code        IPU3ADZFAA
+	Product Code     AA1403015-E6   
+
+Digital Diagnostic Interface supported
+
+Calibration: Internal
+Rx Power Measurement: Average
+
+-------------------------------------------------------------------------------
+	     LOW_ALARM    LOW_WARN    ACTUAL   HIGH_WARN   HIGH_ALARM   STATUS
+	     THRESHOLD    THRESHOLD   VALUE    THRESHOLD   THRESHOLD          
+-------------------------------------------------------------------------------
+Temp(C)         0.0000      5.0000   44.7570    73.0000     78.0000     NORMAL
+Voltage(V)      3.0350      3.1000    3.2765     3.5000      3.5650     NORMAL
+Bias(mA)        2.6000      3.0000    8.3640     8.5000     10.0000     NORMAL
+TxPower(dBm)   -9.2996     -8.3003   -2.5352     0.0000      0.9999     NORMAL
+RxPower(dBm)  -12.8988    -11.8976   -2.5173    -1.9997     -1.0001     NORMAL
+
+Unit 2
+	Port  Number     52
+	GBIC   Type      10GB-SR
+	Wavelength       850 nm
+	Vendor Name      Extreme Networks
+	Vendor OUI       009065
+	Vendor Part #    FTLX8571D3BCL-N2
+	Vendor Revision  A   
+	Vendor Serial    FNSRMYAM31HEU   
+	HW Options       TX_DISABLE TX_FAULT RX_LOSS
+	Date Code        01/20/2012
+	CLEI Code        IPU3ADZFAA
+	Product Code     AA1403015-E6   
+
+Digital Diagnostic Interface supported
+
+Calibration: Internal
+Rx Power Measurement: Average
+
+-------------------------------------------------------------------------------
+	     LOW_ALARM    LOW_WARN    ACTUAL   HIGH_WARN   HIGH_ALARM   STATUS
+	     THRESHOLD    THRESHOLD   VALUE    THRESHOLD   THRESHOLD          
+-------------------------------------------------------------------------------
+Temp(C)         0.0000      5.0000   42.9760    73.0000     78.0000     NORMAL
+Voltage(V)      3.0350      3.1000    3.2499     3.5000      3.5650     NORMAL
+Bias(mA)        4.0000      5.0000    7.7880    10.8000     11.8000     NORMAL
+TxPower(dBm)   -9.2996     -8.3003   -2.1331     0.0000      0.9999     NORMAL
+RxPower(dBm)  -12.8988    -11.8976   -1.7411    -1.9997     -1.0001  HIGH_WARN

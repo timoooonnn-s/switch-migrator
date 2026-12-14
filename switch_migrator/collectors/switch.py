@@ -737,6 +737,14 @@ def _read_isid_fdb(audit: SwitchAudit, out: str
     whole fabric's MACs on one uplink port and make a re-patched link look
     alive wherever it landed.
 
+    Those are also the rows that name a BINDING rather than an interface -
+    'u:1/9', 'u:MLT-408', 'c695:MLT-401' (production VSP-7520, 9.4.2.0) - so
+    every one of them is read through `endpoint`, which fabric-weft strips the
+    prefix off. Read through `interface` they keyed as 'name:u:1/9': a front
+    port filed under an MLT name nothing could match, and a flex-UNI leaf's own
+    MACs landed on no port at all. `_read_port_fdb` below keeps `interface`:
+    the VLAN FDB names a port or an MLT and never a binding.
+
     No VLAN is returned with the MAC (the `None`): this table names the I-SID,
     and the VLAN a c-vid maps to is the sheets' business, not the FDB's.
     """
@@ -751,13 +759,13 @@ def _read_isid_fdb(audit: SwitchAudit, out: str
     for row in result:
         if row.status.lower() != "learned" or row.entry_type.upper() != "LOCAL":
             continue
-        mlt = _FDB_MLT.match(row.interface)
+        mlt = _FDB_MLT.match(row.endpoint)
         if row.port:
             key = row.port
         elif mlt:
             key = f"mlt:{mlt.group(1)}"      # fanned out to the members later
         else:
-            key = f"name:{row.interface}"    # real VOSS prints the MLT's NAME
+            key = f"name:{row.endpoint}"     # real VOSS prints the MLT's NAME
         found.setdefault(key, []).append((row.mac, None))
     for skipped in result.skipped:
         audit.warnings.append(

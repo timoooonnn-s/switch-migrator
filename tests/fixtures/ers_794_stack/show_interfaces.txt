@@ -1,0 +1,111 @@
+
+******************************************************************************
+        Command Execution Time: 2026-12-14 09:30:22 GMT+01:00    UTC time: 2026-12-14 08:30:22
+******************************************************************************
+Unit          Status                    Auto                        Flow  
+Port Trunk Admin   Oper Link LinkTrap Negotiation  Speed   Duplex Control
+---- ----- ------- ---- ---- -------- ----------- -------- ------ -------
+1/1        Disable Down Down Enabled  Disabled    1000Mbps Full   Asymm   
+1/2        Enable  Up   Up   Enabled  Enabled     100Mbps  Full   Disable 
+1/3        Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/4        Disable Down Down Enabled  Enabled                             
+1/5        Disable Down Down Enabled  Disabled    1000Mbps Full   Disable 
+1/6        Disable Down Down Enabled  Enabled                             
+1/7        Enable  Up   Up   Enabled  Custom      1000Mbps Full   Disable 
+1/8        Enable  Up   Up   Enabled  Disabled    100Mbps  Full   Disable 
+1/9        Enable  Down Down Enabled  Custom                              
+1/10       Enable  Up   Up   Enabled  Custom      1000Mbps Full   Disable 
+1/11       Enable  Up   Up   Enabled  Custom      1000Mbps Full   Disable 
+1/12       Enable  Up   Up   Enabled  Custom      1000Mbps Full   Disable 
+1/13       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+1/14       Disable Down Down Enabled  Enabled                             
+1/15       Enable  Up   Up   Enabled  Disabled    100Mbps  Full   Disable 
+1/16       Enable  Up   Up   Enabled  Disabled    100Mbps  Full   Disable 
+1/17       Enable  Down Down Enabled  Disabled    1000Mbps Full   Asymm   
+1/18       Enable  Down Down Enabled  Disabled    1000Mbps Full   Asymm   
+1/19       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/20       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/21       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+1/22       Enable  Up   Up   Enabled  Enabled     100Mbps  Full   Disable 
+1/23       Disable Down Down Enabled  Enabled                             
+1/24       Disable Down Down Enabled  Enabled                             
+1/25       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/26       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/27       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/28       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/29       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/30       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/31       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/32       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/33       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/34       Enable  Down Down Enabled  Enabled                             
+1/35       Enable  Down Down Enabled  Enabled                             
+1/36       Enable  Down Down Enabled  Enabled                             
+1/37       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/38       Enable  Down Down Enabled  Enabled                             
+1/39       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/40       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/41       Enable  Down Down Enabled  Enabled                             
+1/42       Enable  Down Down Enabled  Enabled                             
+1/43       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+1/44       Enable  Down Down Enabled  Enabled                             
+1/45       Enable  Up   Up   Enabled  Enabled     10Mbps   Full   Asymm   
+1/46       Disable Down Down Enabled  Enabled                             
+1/47       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+1/48       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+1/49       Disable Down Down Enabled  Disabled    10Gbps   Full   Disable 
+1/50       Disable Down Down Enabled  Disabled    10Gbps   Full   Disable 
+1/51       Disable Down Down Enabled  Disabled    10Gbps   Full   Disable 
+1/52 3     Enable  Up   Up   Enabled  Disabled    10Gbps   Full   Disable 
+2/1        Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/2        Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/3        Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/4        Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/5        Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+2/6        Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+2/7        Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+2/8        Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+2/9        Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/10       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/11       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+2/12       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+2/13       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+2/14       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/15       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/16       Enable  Down Down Enabled  Enabled                             
+2/17       Enable  Down Down Enabled  Enabled                             
+2/18       Enable  Down Down Enabled  Enabled                             
+2/19       Enable  Down Down Enabled  Enabled                             
+2/20       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/21       Enable  Down Down Enabled  Enabled                             
+2/22       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/23       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/24       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/25       Enable  Down Down Enabled  Enabled                             
+2/26       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Asymm   
+2/27       Enable  Down Down Enabled  Enabled                             
+2/28       Enable  Up   Up   Enabled  Enabled     10Mbps   Full   Asymm   
+2/29       Disable Down Down Enabled  Enabled                             
+2/30       Disable Down Down Enabled  Enabled                             
+2/31       Disable Down Down Enabled  Enabled                             
+2/32       Disable Down Down Enabled  Enabled                             
+2/33       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+2/34       Enable  Up   Up   Enabled  Enabled     1000Mbps Full   Disable 
+2/35       Enable  Down Down Enabled  Disabled    100Mbps  Full   Disable 
+2/36       Enable  Down Down Enabled  Disabled    100Mbps  Full   Disable 
+2/37       Enable  Down Down Enabled  Disabled    100Mbps  Full   Disable 
+2/38       Enable  Down Down Enabled  Disabled    100Mbps  Full   Disable 
+2/39       Enable  Up   Up   Enabled  Disabled    100Mbps  Full   Disable 
+2/40       Enable  Down Down Enabled  Disabled    100Mbps  Full   Disable 
+2/41       Enable  Up   Up   Enabled  Disabled    100Mbps  Full   Disable 
+2/42       Enable  Up   Up   Enabled  Disabled    100Mbps  Full   Disable 
+2/43       Enable  Up   Up   Enabled  Disabled    100Mbps  Full   Disable 
+2/44       Enable  Down Down Enabled  Disabled    100Mbps  Full   Disable 
+2/45       Enable  Up   Up   Enabled  Disabled    100Mbps  Full   Disable 
+2/46       Enable  Down Down Enabled  Disabled    100Mbps  Full   Disable 
+2/47       Enable  Up   Up   Enabled  Disabled    100Mbps  Full   Disable 
+2/48       Disable Down Down Enabled  Enabled                             
+2/49       Disable Down Down Enabled  Disabled    10Gbps   Full   Disable 
+2/50       Disable Down Down Enabled  Disabled    10Gbps   Full   Disable 
+2/51       Enable  Down Down Enabled  Enabled                             
+2/52 3     Enable  Up   Up   Enabled  Disabled    10Gbps   Full   Asymm

@@ -1,0 +1,155 @@
+
+******************************************************************************
+        Command Execution Time: 2026-12-14 09:30:33 GMT+01:00    UTC time: 2026-12-14 08:30:33
+******************************************************************************
+Mac Address Table Aging Time: 300
+Learning Enabled Ports 1/ALL,2/ALL
+Number of addresses: 145
+
+   MAC Address    Vid   Type       Source    
+----------------- ---- ------- -------------- 
+70-7C-69-A4-10-D3    1 Self                  
+70-7C-69-2B-E4-80    1 Self                  
+00-10-DB-45-8E-90 1007 Dynamic Trunk:3
+00-10-DB-BE-58-A7 1007 Dynamic Unit:1 Port:11
+20-9E-F7-4A-B8-3A 1007 Dynamic Trunk:3
+20-9E-F7-0F-80-ED 1007 Dynamic Trunk:3
+00-00-0C-AE-C9-AE 1010 Dynamic Unit:1 Port: 2
+00-10-DB-45-8E-90 1010 Dynamic Trunk:3
+44-03-A7-71-6B-EA 1010 Dynamic Trunk:3
+50-3D-E5-B5-60-6D 1010 Dynamic Unit:1 Port: 2
+08-96-AD-FF-2F-04 1051 Dynamic Trunk:3
+2C-D0-2D-7F-89-40 1051 Dynamic Unit:1 Port:48
+C0-42-D0-17-9E-49 1051 Dynamic Unit:1 Port:48
+00-00-5E-99-0C-57 1052 Dynamic Unit:1 Port:47
+00-10-DB-45-8E-90 1052 Dynamic Trunk:3
+2C-D0-2D-7F-89-40 1052 Dynamic Unit:1 Port:47
+C0-42-D0-0A-59-8B 1052 Dynamic Unit:1 Port:47
+00-10-DB-7A-19-11 1054 Dynamic Trunk:3
+1C-98-EC-F0-78-73 1054 Dynamic Unit:1 Port:29
+1C-98-EC-55-EF-0C 1054 Dynamic Trunk:3
+1C-98-EC-28-A7-7B 1054 Dynamic Trunk:3
+20-67-7C-03-C1-B4 1054 Dynamic Trunk:3
+20-67-7C-F0-38-DE 1054 Dynamic Trunk:3
+20-67-7C-05-50-66 1054 Dynamic Trunk:3
+20-67-7C-E1-3B-12 1054 Dynamic Trunk:3
+68-B5-99-A3-60-61 1054 Dynamic Unit:1 Port:33
+68-B5-99-52-0D-79 1054 Dynamic Unit:1 Port:40
+68-B5-99-30-AA-6F 1054 Dynamic Unit:1 Port:37
+68-B5-99-A7-B4-29 1054 Dynamic Trunk:3
+68-B5-99-97-E7-0C 1054 Dynamic Trunk:3
+68-B5-99-B2-5A-CA 1054 Dynamic Unit:1 Port:43
+80-30-E0-00-A9-8F 1054 Dynamic Trunk:3
+80-30-E0-4F-DA-79 1054 Dynamic Trunk:3
+94-18-82-EE-DA-C4 1054 Dynamic Unit:1 Port:28
+94-18-82-01-0B-F6 1054 Dynamic Trunk:3
+D4-85-64-44-3A-1B 1054 Dynamic Unit:1 Port:39
+F4-03-43-B0-5E-A7 1054 Dynamic Unit:1 Port:31
+F4-03-43-0B-72-1F 1054 Dynamic Trunk:3
+F4-03-43-02-10-05 1054 Dynamic Unit:1 Port:32
+00-00-0C-32-A0-40 1056 Dynamic Unit:1 Port:16
+00-10-DB-45-8E-90 1056 Dynamic Trunk:3
+B0-8B-D0-0A-B4-77 1056 Dynamic Trunk:3
+F0-4A-02-2A-ED-53 1056 Dynamic Unit:1 Port:16
+00-00-0C-32-A0-40 1057 Dynamic Unit:1 Port:13
+00-10-DB-45-8E-90 1057 Dynamic Trunk:3
+28-AF-FD-3B-15-80 1057 Dynamic Trunk:3
+34-73-2D-F1-06-36 1057 Dynamic Unit:1 Port:13
+00-00-0C-F1-B3-7A 1062 Dynamic Unit:1 Port: 8
+00-10-DB-45-8E-90 1062 Dynamic Trunk:3
+70-01-B5-2E-22-91 1062 Dynamic Unit:1 Port: 8
+C4-B3-6A-5F-5C-7C 1062 Dynamic Trunk:3
+00-00-0C-98-C8-8C 1064 Dynamic Unit:1 Port: 3
+00-10-DB-45-8E-90 1064 Dynamic Trunk:3
+70-01-B5-F4-F7-A0 1064 Dynamic Unit:1 Port: 3
+C4-B3-6A-39-12-76 1064 Dynamic Trunk:3
+00-00-5E-79-53-45 1067 Dynamic Trunk:3
+00-00-5E-79-53-45 1068 Dynamic Trunk:3
+04-69-8F-A0-07-3F 1068 Dynamic Trunk:3
+4C-6D-58-9D-BD-59 1068 Dynamic Trunk:3
+00-10-DB-45-8E-90 1069 Dynamic Trunk:3
+00-00-5E-F4-D8-FD 1070 Dynamic Trunk:3
+00-00-0C-20-CC-2E 1071 Dynamic Unit:1 Port:10
+00-6B-F1-41-20-16 1071 Dynamic Unit:1 Port:10
+00-78-88-6D-43-E0 1071 Dynamic Trunk:3
+00-00-0C-32-A0-40 1072 Dynamic Trunk:3
+00-10-DB-45-8E-90 1072 Dynamic Trunk:3
+48-2E-72-26-F1-5D 1072 Dynamic Trunk:3
+48-2E-72-2E-59-B2 1072 Dynamic Trunk:3
+00-00-5E-6C-0C-47 1073 Dynamic Trunk:3
+00-10-DB-45-8E-90 1075 Dynamic Trunk:3
+00-1C-7F-0D-3A-9E 1075 Dynamic Unit:1 Port:21
+00-10-DB-45-8E-90 1076 Dynamic Trunk:3
+24-A4-3C-FA-93-AC 1076 Dynamic Trunk:3
+00-10-DB-45-8E-90 1077 Dynamic Trunk:3
+00-00-5E-79-53-45 1078 Dynamic Trunk:3
+AE-9E-B7-0A-50-00 1078 Dynamic Trunk:3
+BA-79-0D-98-60-CF 1078 Dynamic Trunk:3
+00-00-0C-00-DB-07 1079 Dynamic Unit:1 Port: 7
+00-10-DB-45-8E-90 1079 Dynamic Trunk:3
+00-6B-F1-0A-B2-6A 1079 Dynamic Unit:1 Port: 7
+00-78-88-A5-A9-6B 1079 Dynamic Trunk:3
+08-F1-EA-2B-7F-25 1080 Dynamic Trunk:3
+08-F1-EA-05-94-C6 1080 Dynamic Trunk:3
+1C-98-EC-3B-BE-C2 1080 Dynamic Unit:2 Port: 9
+1C-98-EC-2A-00-A2 1080 Dynamic Unit:2 Port:10
+1C-98-EC-3F-B7-3D 1080 Dynamic Trunk:3
+1C-98-EC-79-26-52 1080 Dynamic Trunk:3
+1C-98-EC-DF-D9-BE 1080 Dynamic Unit:2 Port:13
+1C-98-EC-3F-30-46 1080 Dynamic Trunk:3
+1C-98-EC-DD-49-D8 1080 Dynamic Trunk:3
+1C-98-EC-A7-A9-99 1080 Dynamic Unit:2 Port:12
+20-67-7C-F8-D2-44 1080 Dynamic Trunk:3
+20-67-7C-AD-F8-C0 1080 Dynamic Trunk:3
+20-67-7C-39-64-01 1080 Dynamic Trunk:3
+20-67-7C-00-A7-11 1080 Dynamic Trunk:3
+20-67-7C-61-48-59 1080 Dynamic Trunk:3
+20-67-7C-BE-C7-C5 1080 Dynamic Trunk:3
+20-67-7C-90-00-FC 1080 Dynamic Trunk:3
+20-67-7C-25-23-F0 1080 Dynamic Trunk:3
+30-E1-71-F8-0A-58 1080 Dynamic Unit:2 Port: 3
+30-E1-71-F8-7C-98 1080 Dynamic Unit:2 Port: 2
+30-E1-71-0F-D4-08 1080 Dynamic Unit:2 Port: 1
+30-E1-71-B6-F9-16 1080 Dynamic Trunk:3
+30-E1-71-05-0C-19 1080 Dynamic Trunk:3
+30-E1-71-0A-AD-1A 1080 Dynamic Trunk:3
+30-E1-71-21-88-0F 1080 Dynamic Unit:2 Port: 8
+30-E1-71-16-88-0D 1080 Dynamic Trunk:3
+30-E1-71-42-48-2D 1080 Dynamic Unit:2 Port: 7
+30-E1-71-4E-F7-58 1080 Dynamic Unit:2 Port: 6
+30-E1-71-5A-46-06 1080 Dynamic Unit:2 Port: 5
+30-E1-71-5D-C1-FD 1080 Dynamic Trunk:3
+30-E1-71-12-00-0B 1080 Dynamic Trunk:3
+4C-77-6D-5C-13-64 1080 Dynamic Unit:2 Port:11
+68-B5-99-FC-82-6A 1080 Dynamic Unit:2 Port:24
+68-B5-99-1B-F4-55 1080 Dynamic Unit:2 Port:23
+68-B5-99-18-E0-96 1080 Dynamic Unit:2 Port:20
+68-B5-99-EA-0C-F0 1080 Dynamic Trunk:3
+68-B5-99-09-A1-AF 1080 Dynamic Trunk:3
+68-B5-99-1A-C9-2E 1080 Dynamic Unit:2 Port:26
+80-30-E0-8A-53-2A 1080 Dynamic Trunk:3
+80-30-E0-73-95-CC 1080 Dynamic Trunk:3
+94-18-82-B3-B3-73 1080 Dynamic Unit:2 Port: 4
+94-18-82-C0-91-0D 1080 Dynamic Trunk:3
+94-18-82-F3-5C-8F 1080 Dynamic Trunk:3
+A4-5D-36-23-B0-D4 1080 Dynamic Trunk:3
+A4-5D-36-26-EF-EF 1080 Dynamic Unit:2 Port:47
+F4-03-43-07-00-AD 1080 Dynamic Unit:2 Port:14
+F4-03-43-9D-FA-EA 1080 Dynamic Unit:2 Port:33
+F4-03-43-7A-CE-64 1080 Dynamic Trunk:3
+F4-03-43-28-76-62 1080 Dynamic Unit:2 Port:34
+F4-03-43-C6-C1-7B 1080 Dynamic Trunk:3
+F4-03-43-46-20-A4 1080 Dynamic Trunk:3
+F4-03-43-3A-71-42 1080 Dynamic Unit:2 Port:15
+F4-03-43-AE-0D-E8 1080 Dynamic Trunk:3
+00-00-5E-3B-60-38 1084 Dynamic Trunk:3
+F0-7F-06-48-AC-09 1085 Dynamic Trunk:3
+00-00-5E-0B-F0-23 1086 Dynamic Trunk:3
+00-10-DB-45-8E-90 1086 Dynamic Trunk:3
+00-00-0C-55-76-07 1093 Dynamic Unit:1 Port: 7
+00-6B-F1-0A-B2-6A 1093 Dynamic Unit:1 Port: 7
+00-78-88-A5-A9-6B 1093 Dynamic Trunk:3
+00-00-0C-AD-A8-02 1094 Dynamic Unit:1 Port: 7
+00-10-DB-45-8E-90 1094 Dynamic Trunk:3
+00-6B-F1-0A-B2-6A 1094 Dynamic Unit:1 Port: 7
+00-78-88-A5-A9-6B 1094 Dynamic Trunk:3

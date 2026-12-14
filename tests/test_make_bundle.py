@@ -193,11 +193,29 @@ def test_a_file_the_bundle_would_carry_but_git_has_not_is_refused(
 
 
 def test_the_library_ships_the_capture_sets_its_own_bundle_ships() -> None:
-    """Two lists, one fact: `WEFT_CAPTURES` here decides which of fabric-weft's
-    captures travel inside OUR bundle, and `BUNDLED_CAPTURES` over there decides
-    which travel in its own. Its suite is written to pass on exactly that set, so
-    a list that drifts means a shipped test that cannot pass - or a capture
-    nobody reads, carried to a server that has no use for it.
+    """Which of fabric-weft's captures travel inside OUR bundle, against which
+    travel in its own - and the three that deliberately do not (D48).
+
+    This used to assert the two lists were EQUAL, which stopped being the
+    truth when the library added ERS/BOSS and Junos: `parsers/ers_parsers.py`
+    is what reads ERS here and nobody at the site runs Junos, so the library's
+    captures for those stay home and `test_ers.py` / `test_junos.py` - which
+    read them by name - stay home with them. What is left is the question
+    equality was asking: is a set the library adds one we have decided about?
+    A new name here fails this test, and deciding is the point.
+
+    It worked. `ers-7.9.4-5952-stack-prod` is the fourth, added by the library
+    on 2026-12-14, and this test is what made somebody decide about it: it is
+    the production ERS stack, `test_ers.py` reads it by name, and the same
+    reasoning sends it home. switch-migrator has its own copy of that switch in
+    `tests/fixtures/ers_794_stack/`, read by the parsers that actually run
+    here, and whether THAT travels is `captures.BUNDLED`'s question, not this
+    one.
+
+    Only this direction is checked. The reverse is not empty, because the
+    library's own list is missing four sets its own shipped tests read by name
+    - its bundle's hole, reported there, and ours is proved by actually
+    running the suite below rather than by comparing lists.
     """
     mb = _load()
     weft = next(p for p in mb.PARTS if p.label == "fabric-weft")
@@ -210,7 +228,44 @@ def test_the_library_ships_the_capture_sets_its_own_bundle_ships() -> None:
     theirs = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = theirs
     spec.loader.exec_module(theirs)
-    assert set(mb.WEFT_CAPTURES) == set(theirs.BUNDLED_CAPTURES)
+
+    left_home = set(theirs.BUNDLED_CAPTURES) - set(mb.WEFT_CAPTURES)
+
+    assert left_home == {"ers-7.9-work", "ers-7.9.4-5952-stack-prod",
+                         "junos-doc-derived", "junos-doc-derived-ae-parents"}
+    # and the tests that read them travel no further than the captures do
+    shipped = set(mb.part_files(weft))
+    assert "tests/test_ers.py" not in shipped
+    assert "tests/test_junos.py" not in shipped
+    assert "tests/test_parsing.py" in shipped          # the core one still does
+
+
+def test_the_vendored_library_suite_passes_from_an_unpacked_copy(
+        bundle: tuple[ModuleType, Path], tmp_path: Path) -> None:
+    """`pytest` in `vendor/fabric-weft` of an unpacked bundle, which is the
+    stated reason its suite travels at all: *"the only way to prove the parser
+    there"*.
+
+    No test ran it until 2026-12-13, and it had stopped passing - nine
+    failures, every one a FileNotFoundError for a capture set or a data file
+    the bundle did not carry. Comparing the two capture lists was meant to
+    catch exactly that and could not, because a list says nothing about what a
+    test reads BY NAME (D48).
+    """
+    mb, script = bundle
+    _run(script, cwd=tmp_path)
+    weft = tmp_path / mb.FOLDER / "vendor" / "fabric-weft"
+    assert weft.is_dir(), "the library did not unpack"
+
+    done = subprocess.run([sys.executable, "-m", "pytest", "-q",
+                           "-p", "no:cacheprovider"],
+                          cwd=weft, env={**os.environ, "PYTHONPATH": str(weft / "src")},
+                          capture_output=True, text=True, check=False)
+
+    assert done.returncode == 0, done.stdout[-3000:]
+    summary = done.stdout.strip().splitlines()[-1]
+    assert "failed" not in summary, summary
+    assert "error" not in summary, summary
 
 
 def test_the_library_suite_ships_but_not_its_own_bundle_tests() -> None:
@@ -226,4 +281,7 @@ def test_the_library_suite_ships_but_not_its_own_bundle_tests() -> None:
     assert "tests/test_tables.py" in shipped
     assert "tests/conftest.py" in shipped
     assert "tests/test_make_bundle.py" not in shipped
-    assert not any(n.startswith("tools/") for n in shipped)
+    # nothing executable out of tools/ - but one data file, the command list
+    # test_session_read_only.py reads to prove the read-only guard (D48)
+    assert [n for n in shipped if n.startswith("tools/")] == [
+        "tools/capture_commands.txt"]
